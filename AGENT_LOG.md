@@ -1,0 +1,23 @@
+# AlphaVN Terminal — Rolling Engineering Log
+
+## Architecture Decisions
+- **Runtime & Dual-Engine Persistence**: Python 3.12 (`venv` + `requirements.txt`), FastAPI + Asyncio WebSocket hub (`/ws/stream`), DuckDB (`storage/alphavn_ohlcv.duckdb`) pre-seeded with 509–510 daily bars across 18 liquid Vietnamese tickers + `VNINDEX`, paired with WAL-mode SQLite (`storage/alphavn_state.sqlite3`).
+- **Live DNSE OpenAPI V2, Server-Side `STOP` Orders & Autonomous Bot (`backend/brokers/dnse_adapter.py`, `backend/brokers/live_auto_bot.py`)**:
+  - Production connection to `https://openapi.dnse.com.vn` (`version: 2026-07-23`) using RFC-1123 `Date` + UUID4 `nonce` + Base64 URL-encoded `HMAC-SHA256` `X-Signature`.
+  - Persistent 8-hour 2FA `trading-token` stored in SQLite `system_kv` (`dnse_trading_token_session`).
+  - **DNSE Server-Side `STOP` Orders (`orderCategory=STOP`)**: Automated & manual arming/cancellation of exchange-hosted GTD conditional stop-loss/take-profit orders running directly on DNSE's servers even when the user's PC is powered off.
+- **Multithreaded 4-Pillar Quant Brain: 104 Global Legends + 108 Mathematical Formulas (`backend/quant/world_knowledge.py`, `backend/quant/math_formulas.py`, `backend/quant/deep_brain.py`)**:
+  - **104 Authoritative Global Legends** across 8 schools (Growth/Momentum Titans, Market Wizards & Macro, Systematic CTA, Quant Hedge Funds, Nobel Laureates & Academic Finance, Indicator/DSP Inventors, Tape/VSA/Market Profile, Tail Risk & Sniper Discipline) with normalized weights (`sum == 1.0`).
+  - **108 Peer-Reviewed Mathematical & Econometric Formulas** (`F001`–`F108`) across 9 domains (Stochastic Volatility/GARCH, Microstructure/VPIN, Fractals/Kalman/OU, Information Entropy, Ehlers DSP, EVT/CVaR/Probabilistic Sharpe PSR, Multi-Factor Regression, Robust Non-Parametrics, Quantitative Momentum/POC).
+  - **Multithreaded Execution (`ThreadPoolExecutor`)**: Parallel symbol evaluation across up to 8 CPU workers + thread-safe tuple caching (`~860ms` cold / `~4ms` warm across 18 stocks) + `BAN_TIA_XAC_SUAT_CAO` Sniper Confluence Mode.
+- **Live-Verified 2026 Zero-Cost, No-Visa Cloud Execution (`Dockerfile`, `render.yaml`, `backend/cloud_runner.py`, `.github/workflows/serverless_autobot.yml`, `DEPLOY_FREE_CLOUD.md`)**:
+  - Replaced Hugging Face Docker Spaces (now paid PRO) with **GitHub Actions Serverless Auto-Bot** (free 4 CPU / 16 GB RAM runner, 2,000 mins/month on Private repos, `actions/cache@v4` persisting 8-hour DNSE token) and **Render Free Web Service** (`$0/month`, no card required, `Dockerfile` tuned with `MALLOC_ARENA_MAX=2` & `OMP_NUM_THREADS=2` to fit cleanly inside 512 MB RAM).
+- **Zero Inline Comments**: Strictly enforced across all `.py`, `.ts`, and `.tsx` source files.
+
+## Completed Phases & Upgrades
+- **Phase 1–4 Core Platform & Upgrades v1.1–v5.0**: Complete & verified.
+- **Upgrade v6.0 (104 Global Legends + 108 Math Formulas + Multithreaded Sniper Mode + Verified Free No-Visa Cloud)**: Complete & verified.
+
+## Verified Automated Tests
+- `pytest -v`: **19/19 passed** (`test_deep_brain_and_budget.py`, `test_phase1_vn_rules_and_data.py`, `test_phase2_quant_and_risk.py`, `test_phase3_api_brokers_ai.py`, `test_phase4_e2e_replay.py`, `test_no_comments.py`).
+- `npm run build` (`tsc -b && vite build`): **Passed** with zero TypeScript errors.

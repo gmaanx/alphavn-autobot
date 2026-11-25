@@ -1,0 +1,21 @@
+name: Keep Render Web App Awake (VN Market Hours)
+
+on:
+  schedule:
+    - cron: "*/12 1-8 * * 1-5"
+  workflow_dispatch:
+
+jobs:
+  ping-alphavn:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Render Health Endpoint
+        env:
+          ALPHAVN_CLOUD_URL: ${{ secrets.ALPHAVN_CLOUD_URL }}
+        run: |
+          if [ -z "$ALPHAVN_CLOUD_URL" ]; then
+            echo "Skipping: ALPHAVN_CLOUD_URL secret is not set."
+            exit 0
+          fi
+          curl -fsS --max-time 25 "${ALPHAVN_CLOUD_URL%/}/api/health"
+          echo ""

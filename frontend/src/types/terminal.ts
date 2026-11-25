@@ -1,0 +1,565 @@
+export type ExchangeCode = "HOSE" | "HNX" | "UPCOM";
+export type ExecutionMode = "SEMI_AUTO" | "FULL_AUTO";
+export type BrokerMode = "DNSE_LIGHTSPEED_V2" | "PAPER";
+export type DNSEOtpType = "smart_otp" | "email_otp";
+export type OrderSide = "BUY" | "SELL";
+export type AIDecisionType = "APPROVE" | "WAIT" | "VETO";
+export type WorkspaceId = "beginner" | "terminal" | "quantlab" | "execution";
+export type RiskProfileCode = "AN_TOAN" | "CAN_BANG" | "TAP_TRUNG_VON_NHO" | "BAN_TIA_XAC_SUAT_CAO";
+
+export interface DNSEConnectionStatus {
+  configured: boolean;
+  live_trading_enabled: boolean;
+  connected: boolean;
+  base_url: string;
+  account_no: string;
+  custody_code: string;
+  investor_name: string;
+  available_cash_vnd: number;
+  total_cash_vnd: number;
+  order_secured_vnd: number;
+  nav_vnd: number;
+  trading_token_active: boolean;
+  trading_token_expires_at: string | null;
+  trading_token_minutes_left: number;
+  last_sync_at: string | null;
+  last_error: string;
+}
+
+export interface LiveAutoBotStatus {
+  enabled: boolean;
+  loop_running: boolean;
+  interval_seconds: number;
+  in_trading_session: boolean;
+  session_code: string;
+  session_label_vi: string;
+  scan_count: number;
+  auto_orders_placed: number;
+  last_scan_at: string | null;
+  next_scan_at: string | null;
+  last_best_symbol: string;
+  last_best_score: number;
+  last_market_badge_vi: string;
+  last_action_vi: string;
+}
+
+export interface DNSEStopOrderRecord {
+  order_id: string;
+  symbol: string;
+  side: OrderSide;
+  quantity: number;
+  stop_price_vnd: number;
+  order_price_vnd: number;
+  condition_operator: "<=" | ">=";
+  status: string;
+  duration_date_time: string;
+  created_at: string;
+}
+
+export interface SymbolMeta {
+  symbol: string;
+  exchange: ExchangeCode;
+  company_name: string;
+  sector: string;
+}
+
+export interface SignalFactorContribution {
+  factor_key: string;
+  label: string;
+  raw_value: number;
+  normalized_score: number;
+  weight: number;
+  weighted_points: number;
+  rationale: string;
+}
+
+export interface AlphaSignal {
+  symbol: string;
+  exchange: ExchangeCode;
+  as_of: string;
+  action: "BUY" | "HOLD" | "AVOID";
+  conviction_score: number;
+  ml_probability: number;
+  deterministic_score: number;
+  entry_price_vnd: number;
+  stop_loss_vnd: number;
+  take_profit_vnd: number;
+  risk_reward_ratio: number;
+  atr_vnd: number;
+  ema_20_vnd: number;
+  ema_50_vnd: number;
+  rsi_14: number;
+  rel_volume: number;
+  regime_hash: string;
+  factor_breakdown: SignalFactorContribution[];
+}
+
+export interface SanitizedNewsItem {
+  source: string;
+  title: string;
+  summary: string;
+  published_at: string;
+  url: string;
+}
+
+export interface AIDecisionVerdict {
+  decision: AIDecisionType;
+  ai_confidence: number;
+  catalyst_summary: string;
+  bull_thesis: string[];
+  risk_red_flags: string[];
+  execution_note: string;
+}
+
+export interface AIAnalysisEnvelope {
+  symbol: string;
+  regime_hash: string;
+  verdict: AIDecisionVerdict;
+  provider: string;
+  model: string;
+  latency_ms: number;
+  cached: boolean;
+  news_sources: SanitizedNewsItem[];
+  analyzed_at: string;
+}
+
+export interface ScannerOpportunity extends AlphaSignal {
+  company_name: string;
+  sector: string;
+  change_pct: number;
+  ai_analysis: AIAnalysisEnvelope | null;
+}
+
+export interface ChartCandlePoint {
+  time: string | number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  ema20: number | null;
+  ema50: number | null;
+  atrStopBand: number | null;
+  atrUpperBand: number | null;
+}
+
+export interface ChartExecutionMarker {
+  time: string | number;
+  position: "belowBar" | "aboveBar";
+  color: string;
+  shape: "arrowUp" | "arrowDown";
+  text: string;
+}
+
+export interface ChartSeriesResponse {
+  symbol: string;
+  exchange: ExchangeCode;
+  timeframe: string;
+  candles: ChartCandlePoint[];
+  markers: ChartExecutionMarker[];
+  signal: AlphaSignal | null;
+  ai_analysis: AIAnalysisEnvelope | null;
+}
+
+export interface TickerHoldingBreakdown {
+  symbol: string;
+  exchange: ExchangeCode;
+  pending_t0: number;
+  pending_t1: number;
+  pending_t2: number;
+  sellable_qty: number;
+  total_qty: number;
+  avg_cost_vnd: number;
+  market_price_vnd: number;
+  market_value_vnd: number;
+  unrealized_pnl_vnd: number;
+  unrealized_pnl_pct: number;
+  active_stop_loss_vnd: number | null;
+  active_take_profit_vnd: number | null;
+}
+
+export interface PortfolioSummary {
+  as_of: string;
+  nav_vnd: number;
+  cash_vnd: number;
+  market_value_vnd: number;
+  unrealized_pnl_vnd: number;
+  unrealized_pnl_pct: number;
+  daily_drawdown_pct: number;
+  high_water_nav_vnd: number;
+  total_exposure_pct: number;
+  execution_mode: ExecutionMode;
+  kill_switch_active: boolean;
+  kill_switch_reason: string;
+  holdings: TickerHoldingBreakdown[];
+}
+
+export interface RiskConfigState {
+  risk_per_trade_pct: number;
+  max_single_position_weight_pct: number;
+  max_total_exposure_pct: number;
+  daily_drawdown_kill_pct: number;
+  min_conviction_score: number;
+  execution_mode: ExecutionMode;
+  ai_veto_blocks_auto_execution: boolean;
+  allow_ato_atc_automation: boolean;
+  allow_odd_lot: boolean;
+}
+
+export interface TradeProposal {
+  proposal_id: string;
+  symbol: string;
+  exchange: ExchangeCode;
+  side: OrderSide;
+  quantity: number;
+  entry_price_vnd: number;
+  stop_loss_vnd: number;
+  take_profit_vnd: number;
+  risk_reward: number;
+  conviction_score: number;
+  status: "PENDING" | "APPROVED" | "REJECTED" | "EXECUTED" | "VETOED_DOWNGRADED";
+  ai_verdict: AIAnalysisEnvelope | null;
+  signal_payload: Record<string, unknown>;
+  created_at: string;
+  decided_at: string | null;
+}
+
+export interface OrderRecord {
+  order_id: string;
+  client_order_id: string;
+  symbol: string;
+  exchange: ExchangeCode;
+  side: OrderSide;
+  order_type: string;
+  quantity: number;
+  requested_price_vnd: number;
+  fill_price_vnd: number | null;
+  fee_vnd: number;
+  tax_vnd: number;
+  slippage_vnd: number;
+  status: "PENDING" | "FILLED" | "REJECTED" | "CANCELLED";
+  mode: string;
+  conviction_score: number | null;
+  stop_loss_vnd: number | null;
+  take_profit_vnd: number | null;
+  ai_decision: string | null;
+  reason: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ReplayStatus {
+  running: boolean;
+  paused: boolean;
+  symbol: string;
+  timeframe: string;
+  speed_multiplier: number;
+  cursor_index: number;
+  total_bars: number;
+  current_timestamp: string | null;
+  current_price_vnd: number;
+}
+
+export interface BacktestConfigPayload {
+  symbols: string[];
+  initial_capital_vnd: number;
+  train_window_bars: number;
+  test_window_bars: number;
+  horizon_bars: number;
+  conviction_threshold: number;
+  risk_per_trade_pct: number;
+  max_single_position_weight_pct: number;
+  max_total_exposure_pct: number;
+  stop_atr_mult: number;
+  tp_atr_mult: number;
+  slippage_bps: number;
+}
+
+export interface BacktestKPIs {
+  initial_capital_vnd: number;
+  final_nav_vnd: number;
+  total_return_pct: number;
+  cagr_pct: number;
+  sharpe_ratio: number;
+  sortino_ratio: number;
+  profit_factor: number;
+  max_drawdown_pct: number;
+  win_rate_pct: number;
+  expectancy_vnd: number;
+  expectancy_pct: number;
+  total_trades: number;
+  benchmark_return_pct: number;
+  benchmark_alpha_pct: number;
+  total_fees_and_tax_vnd: number;
+}
+
+export interface EquityCurvePoint {
+  date: string;
+  strategy_nav: number;
+  benchmark_nav: number;
+  drawdown_pct: number;
+  cash_vnd: number;
+}
+
+export interface BacktestTradeRecord {
+  trade_id: string;
+  symbol: string;
+  exchange: ExchangeCode;
+  entry_date: string;
+  exit_date: string;
+  quantity: number;
+  entry_price_vnd: number;
+  exit_price_vnd: number;
+  gross_pnl_vnd: number;
+  fees_and_tax_vnd: number;
+  net_pnl_vnd: number;
+  net_return_pct: number;
+  holding_bars: number;
+  conviction_score: number;
+  exit_reason: string;
+}
+
+export interface WalkForwardFoldInfo {
+  symbol: string;
+  fold_index: int_alias;
+  train_start: string;
+  train_end_purged: string;
+  test_start: string;
+  test_end: string;
+  train_samples: number;
+  positive_rate: number;
+}
+
+type int_alias = number;
+
+export interface BacktestReport {
+  config: BacktestConfigPayload;
+  kpis: BacktestKPIs;
+  equity_curve: EquityCurvePoint[];
+  trades: BacktestTradeRecord[];
+  folds: WalkForwardFoldInfo[];
+}
+
+export interface AuditLogEntry {
+  log_id: number;
+  timestamp: string;
+  category: string;
+  severity: string;
+  message: string;
+  payload: Record<string, unknown>;
+}
+
+export interface CandlePatternReading {
+  pattern_code: string;
+  pattern_name_vi: string;
+  bias: "BULLISH" | "BEARISH" | "NEUTRAL";
+  strength: number;
+  explanation_vi: string;
+}
+
+export interface AIModelVotes {
+  lgbm_prob_pct: number;
+  linear_factor_prob_pct: number;
+  forest_regime_prob_pct: number;
+  ensemble_prob_pct: number;
+  consensus_score_pct: number;
+  kelly_fraction_pct: number;
+}
+
+export interface MarketRegimeSnapshot {
+  market_phase_vi: string;
+  breadth_above_ema20_pct: number;
+  breadth_above_ema50_pct: number;
+  vnindex_last: number;
+  vnindex_change_5d_pct: number;
+  symbol_rs_rating: number;
+  symbol_beta_60d: number;
+  symbol_alpha_20d_pct: number;
+  trend_efficiency_ratio: number;
+  trend_quality_vi: string;
+}
+
+export interface PeerComparisonItem {
+  rank: number;
+  symbol: string;
+  company_name?: string;
+  exchange: ExchangeCode;
+  sector: string;
+  price_vnd: number;
+  master_score: number;
+  math_score?: number;
+  confluence_prob_pct?: number;
+  conviction_score: number;
+  rs_rating: number;
+  risk_reward: number;
+  min_100_lot_vnd: number;
+  fits_100_lot_in_budget: boolean;
+  trigger_buy_price_vnd?: number;
+  verdict_short_vi: string;
+}
+
+export interface WorldMasterVote {
+  framework_id: string;
+  master_name: string;
+  origin_book_or_school: string;
+  school_vi?: string;
+  signal: "MUA_MANH" | "UNG_HO_MUA" | "TRUNG_LAP" | "CANH_BAO_BAN";
+  score: number;
+  weight: number;
+  finding_vi: string;
+  core_lesson_vi: string;
+}
+
+export interface LegendSchoolSummary {
+  school_code: string;
+  school_name_vi: string;
+  master_count: number;
+  avg_score: number;
+  bullish_count: number;
+  bearish_count: number;
+}
+
+export interface WorldKnowledgeSynthesis {
+  composite_world_score: number;
+  bullish_masters_count: number;
+  bearish_masters_count: number;
+  total_masters: number;
+  weinstein_stage: 1 | 2 | 3 | 4;
+  weinstein_stage_name_vi: string;
+  elder_impulse_color: "GREEN" | "BLUE" | "RED";
+  elder_impulse_vi: string;
+  adx_14: number;
+  cmf_20: number;
+  vcp_contraction_ratio: number;
+  pocket_pivot_detected: boolean;
+  wyckoff_spring_detected: boolean;
+  bollinger_squeeze_detected: boolean;
+  darvas_box_top_vnd: number;
+  darvas_box_bottom_vnd: number;
+  chandelier_trailing_stop_vnd: number;
+  turtle_20d_high_vnd: number;
+  turtle_10d_low_exit_vnd: number;
+  asymmetric_upside_target_vnd: number;
+  school_summaries?: LegendSchoolSummary[];
+  master_votes: WorldMasterVote[];
+}
+
+export interface MathFormulaResult {
+  formula_id: string;
+  name_vi: string;
+  domain_vi: string;
+  citation: string;
+  raw_value: number;
+  score: number;
+  signal: "MUA_MANH" | "UNG_HO_MUA" | "TRUNG_LAP" | "CANH_BAO_BAN";
+}
+
+export interface MathDomainSummary {
+  domain_code: string;
+  domain_name_vi: string;
+  formula_count: number;
+  avg_score: number;
+  bullish_count: number;
+  bearish_count: number;
+}
+
+export interface QuantitativeMathReport {
+  composite_math_score: number;
+  total_formulas: number;
+  bullish_formulas_count: number;
+  bearish_formulas_count: number;
+  neutral_formulas_count: number;
+  probabilistic_sharpe_pct: number;
+  omega_ratio: number;
+  hurst_exponent: number;
+  ou_half_life_bars: number;
+  shannon_entropy_norm: number;
+  kalman_velocity_pct: number;
+  vpin_order_toxicity: number;
+  cvar_95_pct: number;
+  regression_r2: number;
+  domain_summaries: MathDomainSummary[];
+  formulas: MathFormulaResult[];
+}
+
+export interface PositionExitAdvice {
+  symbol: string;
+  buy_price_vnd: number;
+  current_price_vnd: number;
+  quantity: number;
+  days_held: number;
+  settled_t25: boolean;
+  gross_pnl_pct: number;
+  net_pnl_vnd: number;
+  action_code:
+    | "CHO_HANG_VE_T25"
+    | "CAT_LO_NGAY"
+    | "CHOT_LOI_TOAN_BO"
+    | "CHOT_LOI_MOT_NUA"
+    | "GONG_LAI_THEO_SONG"
+    | "GIU_QUAN_SAT";
+  headline_vi: string;
+  instruction_vi: string;
+  trailing_stop_vnd: number;
+  hard_stop_vnd: number;
+  next_profit_target_vnd: number;
+  reasons_vi: string[];
+}
+
+export interface FinalOrderDecision {
+  symbol: string;
+  company_name?: string;
+  sector?: string;
+  exchange: ExchangeCode;
+  budget_vnd: number;
+  risk_profile: RiskProfileCode;
+  should_place_order: boolean;
+  verdict_code: "MUA_NGAY" | "MUA_THAM_DO" | "CHO_THEM" | "KHONG_MUA";
+  verdict_title_vi: string;
+  verdict_summary_vi: string;
+  entrade_steps_vi?: string[];
+  master_score: number;
+  confluence_win_prob_pct?: number;
+  sniper_tier_vi?: string;
+  parallel_workers_used?: number;
+  recommended_shares: number;
+  preview_shares_if_triggered: number;
+  lot_type: "LO_CHAN" | "LO_LE" | "KHONG_DAT";
+  lot_explanation_vi: string;
+  recommended_entry_vnd: number;
+  stop_loss_vnd: number;
+  take_profit_vnd: number;
+  big_wave_target_vnd?: number;
+  chandelier_Lock_profit_vnd?: number;
+  risk_reward_ratio: number;
+  estimated_total_cost_vnd: number;
+  estimated_fee_and_slippage_vnd: number;
+  remaining_budget_vnd: number;
+  budget_utilization_pct: number;
+  max_loss_if_stopped_vnd: number;
+  max_loss_pct_of_budget: number;
+  expected_profit_at_tp_vnd: number;
+  expected_profit_pct_of_budget: number;
+  reasons_vi: string[];
+  warnings_vi: string[];
+  candle_patterns: CandlePatternReading[];
+  ai_votes: AIModelVotes;
+  market_regime: MarketRegimeSnapshot;
+  world_knowledge?: WorldKnowledgeSynthesis | null;
+  math_report?: QuantitativeMathReport | null;
+  symbol_rank: number;
+  universe_size: number;
+  top_alternatives: PeerComparisonItem[];
+  compute_latency_ms: number;
+}
+
+export interface BeginnerAutopilotPlan {
+  budget_vnd: number;
+  market_status_badge_vi: string;
+  market_advice_plain_vi: string;
+  has_actionable_buy: boolean;
+  best_pick: FinalOrderDecision;
+  watchlist_candidates: PeerComparisonItem[];
+  holding_sell_advices: PositionExitAdvice[];
+  compute_latency_ms: number;
+}

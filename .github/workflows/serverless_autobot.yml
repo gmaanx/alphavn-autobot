@@ -1,0 +1,89 @@
+name: AlphaVN Serverless Auto-Bot (Free 16GB RAM - No Visa)
+
+on:
+  schedule:
+    - cron: "*/15 2-4 * * 1-5"
+    - cron: "*/15 6-7 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      dnse_otp_code:
+        description: "Nhập 6 số Smart OTP Entrade X (Mở khóa tự động 8 tiếng trên Cloud)"
+        required: false
+        default: ""
+      otp_type:
+        description: "Loại OTP"
+        required: false
+        default: "smart_otp"
+        type: choice
+        options:
+          - smart_otp
+          - email_otp
+      notify_summary:
+        description: "Gửi báo cáo kết quả quét ngay về điện thoại (ntfy)"
+        required: false
+        default: true
+        type: boolean
+
+jobs:
+  quant-autobot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check DNSE Secret Configured
+        id: check_cfg
+        env:
+          DNSE_API_KEY: ${{ secrets.DNSE_API_KEY }}
+        run: |
+          if [ -z "$DNSE_API_KEY" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Chưa nạp DNSE_API_KEY trong GitHub Secrets — bỏ qua chu kỳ Serverless."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout Repository
+        if: steps.check_cfg.outputs.configured == 'true'
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12 with Pip Cache
+        if: steps.check_cfg.outputs.configured == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install Dependencies
+        if: steps.check_cfg.outputs.configured == 'true'
+        run: pip install -r requirements.txt
+
+      - name: Restore Persistent 8-Hour Token & Market DB Cache
+        if: steps.check_cfg.outputs.configured == 'true'
+        uses: actions/cache@v4
+        with:
+          path: storage
+          key: alphavn-state-${{ github.run_id }}
+          restore-keys: |
+            alphavn-state-
+
+      - name: Run 104-Legend + 108-Formula Live Auto-Bot Cycle
+        if: steps.check_cfg.outputs.configured == 'true'
+        env:
+          LIVE_TRADING_ENABLED: "true"
+          EXECUTION_MODE: "FULL_AUTO"
+          DNSE_API_BASE_URL: "https://openapi.dnse.com.vn"
+          DNSE_API_KEY: ${{ secrets.DNSE_API_KEY }}
+          DNSE_API_SECRET: ${{ secrets.DNSE_API_SECRET }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          NTFY_TOPIC_URL: ${{ secrets.NTFY_TOPIC_URL }}
+          INPUT_OTP: ${{ inputs.dnse_otp_code }}
+          INPUT_OTP_TYPE: ${{ inputs.otp_type || 'smart_otp' }}
+          INPUT_NOTIFY: ${{ inputs.notify_summary }}
+        run: |
+          EXTRA_FLAGS=""
+          if [ "$INPUT_NOTIFY" = "true" ]; then
+            EXTRA_FLAGS="--notify-summary"
+          fi
+          python -m backend.cloud_runner --otp "$INPUT_OTP" --otp-type "$INPUT_OTP_TYPE" $EXTRA_FLAGS

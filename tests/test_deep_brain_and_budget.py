@@ -1,0 +1,140 @@
+from datetime import datetime
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from backend.config import Settings
+from backend.core.models import Exchange
+from backend.core.vn_rules import ICT_TZ
+from backend.data.vnstock_service import generate_deterministic_test_ohlcv
+from backend.main import create_app
+
+
+def test_500k_micro_budget_world_masters_autopilot_and_sell_advisor(tmp_path: Path) -> None:
+    settings = Settings(
+        duckdb_path=str(tmp_path / "brain_ohlcv.duckdb"),
+        sqlite_path=str(tmp_path / "brain_state.sqlite3"),
+        initial_cash_vnd=1_000_000_000.0,
+        live_trading_enabled=False,
+        default_universe=["HPG", "SSI", "SHB", "FPT"],
+    )
+    app = create_app(settings, seed_on_startup=False)
+    container = app.state.container
+
+    prices = {"HPG": 20_400.0, "SSI": 19_800.0, "SHB": 11_200.0, "FPT": 85_500.0}
+    for idx, (sym, start_px) in enumerate(prices.items()):
+        df = generate_deterministic_test_ohlcv(sym, bars=220, start_price_vnd=start_px, seed=50 + idx)
+        container.duckdb_store.upsert_dataframe(df, sym, Exchange.HOSE, "1D")
+    vni = generate_deterministic_test_ohlcv("VNINDEX", bars=220, start_price_vnd=1_290.0, seed=90)
+    container.duckdb_store.upsert_dataframe(vni, "VNINDEX", Exchange.HOSE, "1D")
+
+    with TestClient(app) as client:
+        res1 = client.post(
+            "/api/advisor/decide",
+            json={
+                "symbol": "HPG",
+                "budget_vnd": 500_000.0,
+                "risk_profile": "CAN_BANG",
+                "allow_odd_lot": True,
+                "timeframe": "1D",
+            },
+        )
+        assert res1.status_code == 200
+        dec1 = res1.json()["decision"]
+        assert dec1["budget_vnd"] == 500_000.0
+        assert dec1["world_knowledge"]["total_masters"] == 104
+        assert len(dec1["world_knowledge"]["master_votes"]) == 104
+        assert len(dec1["world_knowledge"]["school_summaries"]) == 8
+        total_wt = sum(v["weight"] for v in dec1["world_knowledge"]["master_votes"])
+        assert abs(total_wt - 1.0) < 1e-6
+        assert dec1["math_report"]["total_formulas"] == 108
+        assert len(dec1["math_report"]["formulas"]) == 108
+        assert len(dec1["math_report"]["domain_summaries"]) == 9
+        assert 15.0 <= dec1["confluence_win_prob_pct"] <= 94.5
+        assert dec1["parallel_workers_used"] >= 2
+        assert dec1["world_knowledge"]["weinstein_stage"] in (1, 2, 3, 4)
+        assert len(dec1["entrade_steps_vi"]) >= 3
+        assert dec1["preview_shares_if_triggered"] >= 1
+        assert dec1["preview_shares_if_triggered"] < 100
+
+        sniper_res = client.post(
+            "/api/advisor/decide",
+            json={
+                "symbol": "HPG",
+                "budget_vnd": 500_000.0,
+                "risk_profile": "BAN_TIA_XAC_SUAT_CAO",
+                "allow_odd_lot": True,
+                "timeframe": "1D",
+            },
+        )
+        assert sniper_res.status_code == 200
+        sniper_dec = sniper_res.json()["decision"]
+        assert sniper_dec["risk_profile"] == "BAN_TIA_XAC_SUAT_CAO"
+        assert sniper_dec["verdict_code"] in ("MUA_NGAY", "CHO_THEM", "KHONG_MUA")
+
+        auto_res = client.post(
+            "/api/advisor/autopilot",
+            json={
+                "budget_vnd": 500_000.0,
+                "risk_profile": "CAN_BANG",
+                "allow_odd_lot": True,
+            },
+        )
+        assert auto_res.status_code == 200
+        auto_plan = auto_res.json()["plan"]
+        assert auto_plan["best_pick"]["symbol"] in ("HPG", "SSI", "SHB", "FPT")
+        assert len(auto_plan["watchlist_candidates"]) >= 1
+
+        sell_unsettled = client.post(
+            "/api/advisor/sell-check",
+            json={"symbol": "HPG", "buy_price_vnd": 20_000.0, "quantity": 20, "days_held": 1},
+        ).json()["advice"]
+        assert sell_unsettled["action_code"] == "CHO_HANG_VE_T25"
+        assert sell_unsettled["settled_t25"] is False
+
+        sell_cut = client.post(
+            "/api/advisor/sell-check",
+            json={"symbol": "HPG", "buy_price_vnd": 80_000.0, "quantity": 10, "days_held": 5},
+        ).json()["advice"]
+        assert sell_cut["action_code"] == "CAT_LO_NGAY"
+
+        wave_res = client.post(
+            "/api/replay/control",
+            json={"action": "jump_wave", "symbol": "HPG", "timeframe": "1D"},
+        ).json()["replay"]
+        assert wave_res["symbol"] == "HPG"
+        assert wave_res["paused"] is True
+        client.post("/api/replay/control", json={"action": "stop"})
+
+        reset_res = client.post(
+            "/api/account/reset",
+            json={"initial_cash_vnd": 500_000.0, "allow_odd_lot": True},
+        ).json()
+        assert reset_res["portfolio"]["cash_vnd"] == 500_000.0
+
+        odd_qty = min(15, dec1["preview_shares_if_triggered"])
+        ord_res = client.post(
+            "/api/orders",
+            json={
+                "symbol": "HPG",
+                "side": "BUY",
+                "quantity": odd_qty,
+                "price_vnd": dec1["recommended_entry_vnd"],
+                "stop_loss_vnd": dec1["stop_loss_vnd"],
+                "take_profit_vnd": dec1["take_profit_vnd"],
+                "allow_odd_lot": True,
+            },
+        ).json()
+        assert ord_res["order"]["status"] == "FILLED"
+
+        auto_with_holding = client.post(
+            "/api/advisor/autopilot",
+            json={"budget_vnd": 500_000.0, "risk_profile": "CAN_BANG", "allow_odd_lot": True},
+        ).json()["plan"]
+        assert len(auto_with_holding["holding_sell_advices"]) == 1
+
+        future_check = container.paper_broker.settlement_book.get_holding_breakdown(
+            "HPG",
+            as_of=datetime(2026, 12, 5, 14, 0, tzinfo=ICT_TZ),
+        )
+        assert future_check.sellable_qty == odd_qty

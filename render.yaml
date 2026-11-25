@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: alphavn-terminal
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /api/health
+    envVars:
+      - key: PORT
+        value: "10000"
+      - key: ENVIRONMENT
+        value: production
+      - key: LIVE_TRADING_ENABLED
+        value: "true"
+      - key: EXECUTION_MODE
+        value: FULL_AUTO
+      - key: DNSE_API_BASE_URL
+        value: https://openapi.dnse.com.vn
+      - key: DNSE_API_KEY
+        sync: false
+      - key: DNSE_API_SECRET
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: NTFY_TOPIC_URL
+        sync: false
+      - key: APP_ACCESS_PASSWORD
+        sync: false

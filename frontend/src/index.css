@@ -1,0 +1,241 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  accent-color: #10b981;
+  --accent: #10b981;
+  --surface: #10141b;
+  --canvas: #0a0c10;
+  --border-subtle: #1f2735;
+  --target-size: 24px;
+  scrollbar-color: #46556d #0a0c10;
+  scrollbar-width: auto;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --target-size: 44px;
+  }
+}
+
+html {
+  scroll-padding-top: calc(3.75rem + env(safe-area-inset-top, 0px));
+  background-color: #0a0c10;
+  color: #e6edf5;
+}
+
+body {
+  margin: 0;
+  min-block-size: 100dvh;
+  background-color: #0a0c10;
+  color: #e6edf5;
+  overflow-wrap: break-word;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+::selection {
+  background-color: rgba(16, 185, 129, 0.28);
+  color: #f8fafc;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+p,
+li {
+  text-wrap: pretty;
+}
+
+:where(a, code) {
+  overflow-wrap: anywhere;
+}
+
+:where(
+    button,
+    select,
+    textarea,
+    input:not([type="checkbox"], [type="radio"]),
+    [role="button"],
+    label:has(input[type="checkbox"], input[type="radio"])
+  ) {
+  min-block-size: var(--target-size);
+  min-inline-size: var(--target-size);
+}
+
+input:not([type="range"]):user-invalid {
+  border-color: #ef4444;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.safe-top-bar {
+  padding-top: max(0.5rem, env(safe-area-inset-top, 0px));
+  padding-left: max(0.75rem, env(safe-area-inset-left, 0px));
+  padding-right: max(0.75rem, env(safe-area-inset-right, 0px));
+}
+
+.workspace-tablist {
+  display: flex;
+  overflow-x: auto;
+  scroll-snap-type: inline proximity;
+  gap: 0.25rem;
+}
+
+.workspace-tab {
+  position: relative;
+  flex: none;
+  scroll-snap-align: start;
+  color: #8b98ab;
+  transition: color 120ms ease;
+}
+
+.workspace-tab:hover {
+  color: #e6edf5;
+}
+
+.workspace-tab[aria-selected="true"] {
+  color: #e6edf5;
+}
+
+.workspace-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  border-block-end: 2px solid var(--accent);
+}
+
+.table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  container-type: inline-size;
+  border: 1px solid #1f2735;
+  background-color: #10141b;
+}
+
+.table-wrapper table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.table-wrapper thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background-color: #161b24;
+}
+
+.table-wrapper tbody th {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  background-color: #10141b;
+}
+
+.table-wrapper tbody tr:hover th,
+.table-wrapper tbody tr:hover td {
+  background-color: #161b24;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+  background-color: #10141b;
+  color: #e6edf5;
+  border: 1px solid #2b3648;
+  padding: 0;
+  max-inline-size: min(28rem, calc(100vw - 2rem));
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgba(4, 6, 10, 0.78);
+}
+
+.otp-code-input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: max(1rem, 1.125rem);
+  letter-spacing: 0.28em;
+  min-block-size: 48px;
+  padding: 0.5rem 0.75rem;
+  box-sizing: border-box;
+}
+
+.deferred-quant-section {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 420px;
+}
+
+.deferred-quant-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 136px;
+}
+
+.quant-accordion details {
+  border: 1px solid #1f2735;
+  background-color: #0a0c10;
+}
+
+.quant-accordion details + details {
+  margin-top: 0.5rem;
+}
+
+.quant-accordion summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 0.65ch;
+  padding: 0.65rem 0.85rem;
+  cursor: pointer;
+  user-select: none;
+}
+
+.quant-accordion summary::-webkit-details-marker {
+  display: none;
+}
+
+.quant-accordion summary:hover {
+  background-color: #161b24;
+}
+
+.quant-accordion summary::before {
+  content: "";
+  inline-size: 0.6rem;
+  block-size: 0.6rem;
+  flex-shrink: 0;
+  border-inline-end: 2px solid #10b981;
+  border-block-end: 2px solid #10b981;
+  rotate: -45deg;
+}
+
+.quant-accordion details[open] > summary::before {
+  rotate: 45deg;
+}
+
+.quant-accordion details::details-content {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  contain: layout;
+}
+
+.quant-accordion details:not([open])::details-content {
+  block-size: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .quant-accordion summary::before {
+    transition: rotate 0.2s ease;
+  }
+
+  .quant-accordion details::details-content {
+    transition: block-size 0.24s ease-in-out, content-visibility 0.24s ease-in-out, display 0.24s ease-in-out;
+    transition-behavior: allow-discrete;
+  }
+}

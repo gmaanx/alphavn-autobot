@@ -1,0 +1,455 @@
+import asyncio
+from datetime import datetime, timedelta
+import json
+from typing import Any
+
+import pandas as pd
+from pydantic import BaseModel
+
+from backend.ai.analyst import AIAnalystService
+from backend.alerts.ntfy_client import NtfyAlertClient
+from backend.api.ws_hub import WebSocketHub
+from backend.brokers.dnse_adapter import DNSELightSpeedAdapter
+from backend.config import Settings
+from backend.core.database import DuckDBStore, SQLiteStateStore
+from backend.core.models import (
+    MarketSession,
+    OrderRecord,
+    OrderRequest,
+    OrderSide,
+    OrderStatus,
+    OrderType,
+)
+from backend.core.vn_rules import ICT_TZ, detect_hose_session, round_price_to_tick, to_ict
+from backend.data.vnstock_service import KNOWN_SYMBOL_METADATA, VNStockDataService, resolve_symbol_exchange
+from backend.quant.deep_brain import DeepMarketBrain
+from backend.quant.signals import EnsembleSignalEngine
+from backend.risk.manager import HardRiskManager
+
+SESSION_LABELS_VI: dict[MarketSession, str] = {
+    MarketSession.PRE_OPEN: "Trước giờ mở cửa (Chờ 09:15 Sáng)",
+    MarketSession.ATO: "Phiên khớp lệnh mở cửa ATO (09:00–09:15)",
+    MarketSession.MORNING_CONTINUOUS: "ĐANG KHỚP LỆNH LIÊN TỤC SÁNG (09:15–11:30)",
+    MarketSession.LUNCH_BREAK: "Nghỉ trưa (Chờ 13:00 Chiều)",
+    MarketSession.AFTERNOON_CONTINUOUS: "ĐANG KHỚP LỆNH LIÊN TỤC CHIỀU (13:00–14:30)",
+    MarketSession.ATC: "Phiên khớp lệnh đóng cửa ATC (14:30–14:45)",
+    MarketSession.POST_CLOSE: "Sàn đã đóng cửa nghỉ chiều (Chờ 09:15 phiên tới)",
+    MarketSession.WEEKEND: "Nghỉ cuối tuần Thứ 7 – Chủ Nhật (Chờ 09:15 Thứ 2)",
+}
+
+
+class LiveAutoBotStatus(BaseModel):
+    enabled: bool
+    loop_running: bool
+    interval_seconds: int
+    in_trading_session: bool
+    session_code: str
+    session_label_vi: str
+    scan_count: int
+    auto_orders_placed: int
+    last_scan_at: datetime | None = None
+    next_scan_at: datetime | None = None
+    last_best_symbol: str = ""
+    last_best_score: float = 0.0
+    last_market_badge_vi: str = ""
+    last_action_vi: str = "Robot AI đã sẵn sàng trực chiến 24/7."
+
+
+class LiveAutoTradingBot:
+    def __init__(
+        self,
+        settings: Settings,
+        duckdb_store: DuckDBStore,
+        state_store: SQLiteStateStore,
+        data_service: VNStockDataService,
+        dnse_adapter: DNSELightSpeedAdapter,
+        risk_manager: HardRiskManager,
+        signal_engine: EnsembleSignalEngine,
+        deep_brain: DeepMarketBrain,
+        ai_analyst: AIAnalystService,
+        alert_client: NtfyAlertClient,
+        ws_hub: WebSocketHub,
+    ) -> None:
+        self.settings = settings
+        self.duckdb_store = duckdb_store
+        self.state_store = state_store
+        self.data_service = data_service
+        self.dnse_adapter = dnse_adapter
+        self.risk_manager = risk_manager
+        self.signal_engine = signal_engine
+        self.deep_brain = deep_brain
+        self.ai_analyst = ai_analyst
+        self.alert_client = alert_client
+        self.ws_hub = ws_hub
+
+        default_on = bool(settings.live_trading_enabled and dnse_adapter.has_credentials())
+        self._enabled: bool = default_on
+        self._interval_seconds: int = 60
+        self._scan_count: int = 0
+        self._auto_orders_placed: int = 0
+        self._last_scan_at: datetime | None = None
+        self._next_scan_at: datetime | None = None
+        self._last_dnse_ohlc_sync_at: datetime | None = None
+        self._last_otp_reminder_at: datetime | None = None
+        self._last_best_symbol: str = ""
+        self._last_best_score: float = 0.0
+        self._last_market_badge_vi: str = ""
+        self._last_action_vi: str = (
+            "Đang bật Bắn Tỉa Tự Động 100% — Đa luồng quét 104 Huyền thoại + 108 Công thức Toán + 3 AI mỗi 60 giây."
+            if default_on
+            else "Robot tự động đang tắt."
+        )
+        self._task: asyncio.Task[None] | None = None
+        self._cycle_lock = asyncio.Lock()
+        self._restore_saved_config(default_on=default_on)
+
+    def _restore_saved_config(self, default_on: bool) -> None:
+        raw = self.state_store.get_kv("live_auto_bot_config")
+        if not raw:
+            self._persist_config()
+            return
+        try:
+            parsed = json.loads(raw)
+            if "enabled" in parsed and isinstance(parsed["enabled"], bool):
+                self._enabled = parsed["enabled"] if self.settings.live_trading_enabled else False
+            else:
+                self._enabled = default_on
+            if "interval_seconds" in parsed:
+                self._interval_seconds = max(30, min(600, int(parsed["interval_seconds"])))
+        except Exception:
+            self._enabled = default_on
+
+    def _persist_config(self) -> None:
+        self.state_store.set_kv(
+            "live_auto_bot_config",
+            json.dumps(
+                {
+                    "enabled": self._enabled,
+                    "interval_seconds": self._interval_seconds,
+                }
+            ),
+        )
+
+    def status(self, now_override: datetime | None = None) -> LiveAutoBotStatus:
+        now_ict = to_ict(now_override or datetime.now(tz=ICT_TZ))
+        sess = detect_hose_session(now_ict)
+        in_sess = sess in (MarketSession.MORNING_CONTINUOUS, MarketSession.AFTERNOON_CONTINUOUS)
+        return LiveAutoBotStatus(
+            enabled=self._enabled,
+            loop_running=bool(self._task is not None and not self._task.done()),
+            interval_seconds=self._interval_seconds,
+            in_trading_session=in_sess,
+            session_code=sess.value,
+            session_label_vi=SESSION_LABELS_VI.get(sess, sess.value),
+            scan_count=self._scan_count,
+            auto_orders_placed=self._auto_orders_placed,
+            last_scan_at=self._last_scan_at,
+            next_scan_at=self._next_scan_at if self._enabled else None,
+            last_best_symbol=self._last_best_symbol,
+            last_best_score=self._last_best_score,
+            last_market_badge_vi=self._last_market_badge_vi,
+            last_action_vi=self._last_action_vi,
+        )
+
+    async def configure(self, enabled: bool | None = None, interval_seconds: int | None = None) -> LiveAutoBotStatus:
+        if enabled is not None:
+            self._enabled = enabled
+            if enabled:
+                self.start_background_loop()
+                self._last_action_vi = "Đã BẬT Robot AI Tự Động Sinh Lời — đang canh bảng trực tiếp!"
+            else:
+                self._last_action_vi = "Đã TẠM DỪNG Robot AI Tự Động theo yêu cầu của bạn."
+        if interval_seconds is not None:
+            self._interval_seconds = max(30, min(600, int(interval_seconds)))
+        self._persist_config()
+        st = self.status()
+        await self.ws_hub.broadcast("autobot_status", st.model_dump(mode="json"))
+        return st
+
+    def start_background_loop(self) -> None:
+        if self._task is not None and not self._task.done():
+            return
+        self._task = asyncio.create_task(self._loop_worker())
+
+    async def stop_background_loop(self) -> None:
+        if self._task is not None and not self._task.done():
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+        self._task = None
+
+    async def _loop_worker(self) -> None:
+        await asyncio.sleep(2.0)
+        while True:
+            try:
+                if self._enabled and self.settings.live_trading_enabled and self.dnse_adapter.has_credentials():
+                    await self.run_cycle(manual_trigger=False)
+                now_ict = datetime.now(tz=ICT_TZ)
+                self._next_scan_at = now_ict + timedelta(seconds=self._interval_seconds)
+                await self.ws_hub.broadcast("autobot_status", self.status(now_ict).model_dump(mode="json"))
+                await asyncio.sleep(float(self._interval_seconds))
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:
+                self._last_action_vi = f"Lỗi chu kỳ quét tự động: {exc}"
+                await asyncio.sleep(float(self._interval_seconds))
+
+    async def refresh_live_dnse_bars(self, force: bool = False) -> int:
+        if not self.dnse_adapter.has_credentials():
+            return 0
+        now_ict = datetime.now(tz=ICT_TZ)
+        if (
+            not force
+            and self._last_dnse_ohlc_sync_at is not None
+            and (now_ict - self._last_dnse_ohlc_sync_at).total_seconds() < 50.0
+        ):
+            return 0
+
+        targets = list(dict.fromkeys(self.settings.default_universe + ["VNINDEX"]))
+        updated_symbols = 0
+        batch_size = 6
+        for idx in range(0, len(targets), batch_size):
+            chunk = targets[idx : idx + batch_size]
+            results = await asyncio.gather(
+                *(self.dnse_adapter.fetch_live_ohlcv_bars(sym, lookback_days=10) for sym in chunk),
+                return_exceptions=True,
+            )
+            for bars in results:
+                if isinstance(bars, list) and bars:
+                    self.duckdb_store.upsert_bars(bars)
+                    self.deep_brain.invalidate_symbol(bars[0].symbol)
+                    updated_symbols += 1
+        self._last_dnse_ohlc_sync_at = now_ict
+        return updated_symbols
+
+    async def run_cycle(
+        self,
+        manual_trigger: bool = False,
+        now_override: datetime | None = None,
+    ) -> dict[str, Any]:
+        async with self._cycle_lock:
+            now_ict = to_ict(now_override or datetime.now(tz=ICT_TZ))
+            sess = detect_hose_session(now_ict)
+            in_continuous = sess in (MarketSession.MORNING_CONTINUOUS, MarketSession.AFTERNOON_CONTINUOUS)
+
+            await self.refresh_live_dnse_bars(force=manual_trigger)
+            portfolio = await self.dnse_adapter.sync_live_state(force=True)
+            live_orders = self.dnse_adapter.get_orders(limit=50)
+
+            bars_by_sym: dict[str, pd.DataFrame] = {}
+            meta_by_sym = dict(KNOWN_SYMBOL_METADATA)
+            for u_sym in self.settings.default_universe:
+                if u_sym == "VNINDEX":
+                    continue
+                df = self.data_service.ensure_symbol_history(u_sym, timeframe="1D", min_bars=60)
+                if len(df) >= 40:
+                    bars_by_sym[u_sym] = df
+                    if u_sym not in meta_by_sym:
+                        meta_by_sym[u_sym] = (resolve_symbol_exchange(u_sym), u_sym, "Cổ phiếu VN")
+
+            vni_df = self.data_service.ensure_symbol_history("VNINDEX", timeframe="1D", min_bars=60)
+            eff_budget = max(20_000.0, portfolio.cash_vnd)
+
+            plan = self.deep_brain.build_beginner_autopilot_plan(
+                budget_vnd=eff_budget,
+                bars_by_symbol=bars_by_sym,
+                meta_by_symbol=meta_by_sym,
+                vnindex_df=vni_df,
+                current_holdings=portfolio.holdings,
+                risk_profile="BAN_TIA_XAC_SUAT_CAO",
+                allow_odd_lot=True,
+            )
+
+            self._scan_count += 1
+            self._last_scan_at = now_ict
+            self._next_scan_at = now_ict + timedelta(seconds=self._interval_seconds)
+            self._last_best_symbol = plan.best_pick.symbol
+            self._last_best_score = plan.best_pick.master_score
+            self._last_market_badge_vi = plan.market_status_badge_vi
+
+            executed_orders: list[OrderRecord] = []
+
+            if not in_continuous:
+                bp = plan.best_pick
+                self._last_action_vi = (
+                    f"Đã quét đa luồng 104 Huyền thoại + 108 Công thức Toán ({now_ict.strftime('%H:%M:%S')}): "
+                    f"Mã dẫn đầu #{bp.symbol} ({bp.master_score:.1f}/100 · Hội tụ {bp.confluence_win_prob_pct:.1f}%) · {SESSION_LABELS_VI.get(sess, sess.value)} — "
+                    f"Robot sẽ tự động khớp lệnh ngay khi sàn vào giờ (09:15–11:30 & 13:00–14:30)!"
+                )
+            elif self.risk_manager.kill_switch_active:
+                self._last_action_vi = "Đang khóa bảo vệ khẩn cấp (Kill Switch) — Robot tạm ngừng mua mới."
+            elif not self.dnse_adapter.has_valid_trading_token():
+                self._last_action_vi = (
+                    "Sàn đang mở cửa nhưng phiên OTP 8 tiếng chưa mở! "
+                    "Hãy nhập 6 số Smart OTP ở đầu trang để Robot AI tự động mua/bán ngay."
+                )
+                should_remind = (
+                    self._last_otp_reminder_at is None
+                    or (now_ict - self._last_otp_reminder_at).total_seconds() >= 7200.0
+                )
+                if should_remind:
+                    self._last_otp_reminder_at = now_ict
+                    await self.alert_client.notify_otp_unlock_needed(portfolio.cash_vnd)
+            else:
+                pending_syms = {
+                    o.symbol.upper()
+                    for o in live_orders
+                    if o.status == OrderStatus.PENDING
+                }
+                existing_stops = await self.dnse_adapter.fetch_stop_orders()
+                armed_sl_syms = {
+                    s.symbol.upper()
+                    for s in existing_stops
+                    if s.side == OrderSide.SELL
+                    and s.condition_operator == "<="
+                    and s.status.lower() in ("new", "pending", "pendingnew")
+                }
+
+                for adv in plan.holding_sell_advices:
+                    sym = adv.symbol.upper()
+                    if not adv.settled_t25 or sym in pending_syms:
+                        continue
+                    hold_obj = next((h for h in portfolio.holdings if h.symbol == sym), None)
+                    if hold_obj is None or hold_obj.sellable_qty <= 0:
+                        continue
+
+                    target_sell_qty = 0
+                    sell_reason_vi = ""
+                    if adv.action_code == "CAT_LO_NGAY":
+                        target_sell_qty = hold_obj.sellable_qty
+                        sell_reason_vi = f"Robot tự động CẮT LỖ bảo vệ vốn ({adv.gross_pnl_pct:+.2f}%)"
+                    elif adv.action_code == "CHOT_LOI_TOAN_BO":
+                        target_sell_qty = hold_obj.sellable_qty
+                        sell_reason_vi = f"Robot tự động CHỐT LỜI toàn bộ ({adv.gross_pnl_pct:+.2f}%)"
+                    elif adv.action_code == "CHOT_LOI_MOT_NUA" and hold_obj.sellable_qty >= 2:
+                        target_sell_qty = max(1, hold_obj.sellable_qty // 2)
+                        sell_reason_vi = f"Robot tự động CHỐT LỜI 1/2 khóa lãi ({adv.gross_pnl_pct:+.2f}%)"
+
+                    if target_sell_qty >= 1:
+                        exch = resolve_symbol_exchange(sym)
+                        sell_px = round_price_to_tick(adv.current_price_vnd * 0.998, exch, direction="down")
+                        sell_req = OrderRequest(
+                            symbol=sym,
+                            exchange=exch,
+                            side=OrderSide.SELL,
+                            order_type=OrderType.LO,
+                            quantity=target_sell_qty,
+                            price_vnd=sell_px,
+                            reference_price_vnd=adv.current_price_vnd,
+                            bypass_session_filter=True,
+                            allow_odd_lot=target_sell_qty < 100,
+                            timestamp=now_ict,
+                            reason=sell_reason_vi,
+                        )
+                        sell_rec = await self.dnse_adapter.submit_order(sell_req)
+                        if sell_rec.status in (OrderStatus.PENDING, OrderStatus.FILLED):
+                            executed_orders.append(sell_rec)
+                            pending_syms.add(sym)
+                            self._auto_orders_placed += 1
+                            self._last_action_vi = (
+                                f"ĐÃ TỰ ĐỘNG ĐẶT BÁN {target_sell_qty} cp {sym} @ {sell_px:,.0f}đ ({sell_reason_vi})!"
+                            )
+                    elif sym not in armed_sl_syms and adv.trailing_stop_vnd > 0 and adv.trailing_stop_vnd < adv.current_price_vnd:
+                        try:
+                            exch = resolve_symbol_exchange(sym)
+                            sl_trigger = round_price_to_tick(adv.trailing_stop_vnd, exch, direction="down")
+                            sl_limit = round_price_to_tick(sl_trigger * 0.992, exch, direction="down")
+                            await self.dnse_adapter.submit_stop_order(
+                                symbol=sym,
+                                side=OrderSide.SELL,
+                                quantity=hold_obj.sellable_qty,
+                                stop_price_vnd=sl_trigger,
+                                order_price_vnd=sl_limit,
+                                condition_operator="<=",
+                                valid_days=20,
+                                reason="AUTO_SERVER_STOP_LOSS",
+                            )
+                            armed_sl_syms.add(sym)
+                        except Exception:
+                            pass
+
+                has_pending_buy = any(
+                    o.status == OrderStatus.PENDING and o.side == OrderSide.BUY for o in live_orders
+                )
+                bp = plan.best_pick
+                already_held = any(h.symbol == bp.symbol and h.total_qty > 0 for h in portfolio.holdings)
+
+                if (
+                    not executed_orders
+                    and not has_pending_buy
+                    and not already_held
+                    and bp.symbol not in pending_syms
+                    and plan.has_actionable_buy
+                    and bp.should_place_order
+                    and bp.recommended_shares >= 1
+                    and portfolio.cash_vnd >= bp.estimated_total_cost_vnd * 0.98
+                ):
+                    sym_df = bars_by_sym.get(bp.symbol)
+                    sig = (
+                        self.signal_engine.generate_latest_signal(sym_df, symbol=bp.symbol, exchange=bp.exchange)
+                        if sym_df is not None
+                        else None
+                    )
+                    ai_env = (
+                        await self.ai_analyst.evaluate_signal(sig, vnindex_df=vni_df)
+                        if sig is not None
+                        else None
+                    )
+                    ai_dec = ai_env.verdict.decision if ai_env else "APPROVE"
+
+                    if ai_dec == "VETO":
+                        self._last_action_vi = (
+                            f"104 Huyền thoại & 108 Toán chọn {bp.symbol} nhưng AI Đọc Tin Tức phát hiện cờ đỏ (VETO) — "
+                            f"Robot đã chặn mua để giữ an toàn tiền thật của bạn!"
+                        )
+                    else:
+                        target_tp = bp.big_wave_target_vnd if bp.big_wave_target_vnd > 0 else bp.take_profit_vnd
+                        buy_req = OrderRequest(
+                            symbol=bp.symbol,
+                            exchange=bp.exchange,
+                            side=OrderSide.BUY,
+                            order_type=OrderType.LO,
+                            quantity=bp.recommended_shares,
+                            price_vnd=bp.recommended_entry_vnd,
+                            reference_price_vnd=bp.recommended_entry_vnd,
+                            stop_loss_vnd=bp.stop_loss_vnd,
+                            take_profit_vnd=target_tp,
+                            conviction_score=bp.master_score,
+                            ai_decision=ai_dec,
+                            bypass_session_filter=True,
+                            allow_odd_lot=bp.recommended_shares < 100,
+                            timestamp=now_ict,
+                            reason=f"AUTOBOT_104M_108F ({bp.master_score:.1f}/100)",
+                        )
+                        buy_rec = await self.dnse_adapter.submit_order(buy_req)
+                        if buy_rec.status in (OrderStatus.PENDING, OrderStatus.FILLED):
+                            executed_orders.append(buy_rec)
+                            self._auto_orders_placed += 1
+                            self._last_action_vi = (
+                                f"ĐÃ TỰ ĐỘNG MUA THẬT {bp.recommended_shares} cp {bp.symbol} @ {bp.recommended_entry_vnd:,.0f}đ | "
+                                f"Mục tiêu bán chốt lời: {target_tp:,.0f}đ | Cắt lỗ bảo vệ: {bp.stop_loss_vnd:,.0f}đ"
+                            )
+                        else:
+                            self._last_action_vi = f"Thử đặt lệnh tự động {bp.symbol} chưa thành công: {buy_rec.reason}"
+                elif not executed_orders:
+                    self._last_action_vi = (
+                        f"Đang canh bảng ({now_ict.strftime('%H:%M:%S')}): {plan.market_status_badge_vi} — "
+                        f"Chưa có mã đạt chuẩn thắng lớn, Robot giữ nguyên {portfolio.cash_vnd:,.0f}đ tiền mặt thật."
+                    )
+
+            updated_port = await self.dnse_adapter.sync_live_state(force=bool(executed_orders))
+            st_dump = self.status(now_ict).model_dump(mode="json")
+            await self.ws_hub.broadcast("autobot_status", st_dump)
+            if executed_orders:
+                for eo in executed_orders:
+                    await self.ws_hub.broadcast("order_event", eo.model_dump(mode="json"))
+                await self.ws_hub.broadcast("portfolio_update", updated_port.model_dump(mode="json"))
+
+            return {
+                "autobot": st_dump,
+                "plan": plan.model_dump(mode="json"),
+                "portfolio": updated_port.model_dump(mode="json"),
+                "executed_orders": [o.model_dump(mode="json") for o in executed_orders],
+            }
