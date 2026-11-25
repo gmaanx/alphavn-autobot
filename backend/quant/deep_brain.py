@@ -378,7 +378,9 @@ def _describe_sniper_tier(prob_pct: float, stage: int) -> str:
 class DeepMarketBrain:
     def __init__(self, horizon_bars: int = 7) -> None:
         self.horizon_bars = horizon_bars
-        self._max_workers = min(8, max(2, os.cpu_count() or 4))
+        env_workers = int(os.getenv("ALPHAVN_MAX_WORKERS", "0") or "0")
+        default_workers = min(8, max(2, os.cpu_count() or 4))
+        self._max_workers = max(1, min(8, env_workers)) if env_workers > 0 else default_workers
         self._executor = ThreadPoolExecutor(max_workers=self._max_workers, thread_name_prefix="alphavn_brain")
         self._cache_lock = threading.Lock()
         self._symbol_cache: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}

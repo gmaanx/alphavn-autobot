@@ -29,35 +29,46 @@ def create_app(custom_settings: Settings | None = None, seed_on_startup: bool = 
 
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
+        startup_task: asyncio.Task[None] | None = None
         if seed_on_startup:
-            if container.is_live_broker_active():
-                await container.dnse_adapter.sync_live_state(force=True)
-                container.auto_bot.start_background_loop()
             if container.telegram_bot.is_configured():
                 container.telegram_bot.start_background_loop()
-            existing = container.duckdb_store.list_symbols("1D")
-            if len(existing) < 5:
-                await asyncio.to_thread(
-                    container.data_service.ingest_universe,
-                    settings.default_universe[:10],
-                    "1D",
-                    600,
-                    True,
-                )
 
-            def _warm_brain() -> None:
-                for s_item in settings.default_universe:
-                    df_w = container.duckdb_store.load_bars_df(s_item, "1D")
-                    if len(df_w) >= 40:
-                        from backend.data.vnstock_service import resolve_symbol_exchange
-                        container.deep_brain._evaluate_multi_ai_for_symbol(
-                            s_item,
-                            resolve_symbol_exchange(s_item),
-                            df_w,
+            async def _bootstrap_runtime() -> None:
+                try:
+                    if container.is_live_broker_active():
+                        await container.dnse_adapter.sync_live_state(force=True)
+                        container.auto_bot.start_background_loop()
+                    existing = container.duckdb_store.list_symbols("1D")
+                    if len(existing) < 5:
+                        await asyncio.to_thread(
+                            container.data_service.ingest_universe,
+                            settings.default_universe[:10],
+                            "1D",
+                            450,
+                            True,
                         )
 
-            asyncio.create_task(asyncio.to_thread(_warm_brain))
+                    def _warm_brain() -> None:
+                        from backend.data.vnstock_service import resolve_symbol_exchange
+
+                        for s_item in settings.default_universe[:8]:
+                            df_w = container.duckdb_store.load_bars_df(s_item, "1D")
+                            if len(df_w) >= 40:
+                                container.deep_brain._evaluate_multi_ai_for_symbol(
+                                    s_item,
+                                    resolve_symbol_exchange(s_item),
+                                    df_w,
+                                )
+
+                    await asyncio.to_thread(_warm_brain)
+                except Exception:
+                    return
+
+            startup_task = asyncio.create_task(_bootstrap_runtime())
         yield
+        if startup_task is not None and not startup_task.done():
+            startup_task.cancel()
         await container.telegram_bot.stop_background_loop()
         await container.auto_bot.stop_background_loop()
         await container.replay_engine.stop()

@@ -10,6 +10,8 @@ services:
         value: "10000"
       - key: ENVIRONMENT
         value: production
+      - key: ALPHAVN_MAX_WORKERS
+        value: "2"
       - key: LIVE_TRADING_ENABLED
         value: "true"
       - key: EXECUTION_MODE
@@ -25,6 +27,10 @@ services:
       - key: GROQ_API_KEY
         sync: false
       - key: NTFY_TOPIC_URL
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_ALLOWED_CHAT_ID
         sync: false
       - key: APP_ACCESS_PASSWORD
         sync: false
