@@ -18,10 +18,10 @@ async def run_serverless_cycle(
 
     injected_token = os.getenv("DNSE_TRADING_TOKEN", "").strip()
     if injected_token and not container.dnse_adapter.has_valid_trading_token():
-        container.dnse_adapter.inject_trading_token(injected_token, ttl_seconds=28000)
+        container.dnse_adapter.set_trading_token(injected_token, ttl_hours=8.0)
 
     clean_otp = otp_code.strip()
-    if clean_otp and container.dnse_adapter.has_credentials():
+    if clean_otp and not container.dnse_adapter.has_valid_trading_token() and container.dnse_adapter.has_credentials():
         await container.dnse_adapter.verify_otp_for_trading_token(
             passcode=clean_otp,
             otp_type="email_otp" if otp_type == "email_otp" else "smart_otp",

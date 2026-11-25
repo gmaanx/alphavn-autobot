@@ -6,18 +6,26 @@ on:
     - cron: "*/15 6-7 * * 1-5"
   workflow_dispatch:
     inputs:
+      action:
+        description: "Chọn hành động: Gửi mã Email OTP trước (5 giây) HOẶC Chạy Robot & Mở khóa 8 tiếng"
+        required: true
+        default: "run_bot"
+        type: choice
+        options:
+          - run_bot
+          - send_email_otp
       dnse_otp_code:
-        description: "Nhập 6 số Smart OTP Entrade X (Mở khóa tự động 8 tiếng trên Cloud)"
+        description: "Nhập 6 số OTP Entrade X (Để trống nếu chỉ bấm gửi Email OTP hoặc chỉ muốn quét sàn)"
         required: false
         default: ""
       otp_type:
-        description: "Loại OTP"
+        description: "Loại OTP bạn dùng trên tài khoản Entrade X"
         required: false
-        default: "smart_otp"
+        default: "email_otp"
         type: choice
         options:
-          - smart_otp
           - email_otp
+          - smart_otp
       notify_summary:
         description: "Gửi báo cáo kết quả quét ngay về điện thoại (ntfy)"
         required: false
@@ -45,19 +53,24 @@ jobs:
         if: steps.check_cfg.outputs.configured == 'true'
         uses: actions/checkout@v4
 
+      - name: Send Email OTP Immediately (3s Fast Path)
+        if: steps.check_cfg.outputs.configured == 'true' && inputs.action == 'send_email_otp'
+        env:
+          DNSE_API_BASE_URL: "https://openapi.dnse.com.vn"
+          DNSE_API_KEY: ${{ secrets.DNSE_API_KEY }}
+          DNSE_API_SECRET: ${{ secrets.DNSE_API_SECRET }}
+          NTFY_TOPIC_URL: ${{ secrets.NTFY_TOPIC_URL }}
+        run: python3 -m backend.dnse_otp_cli send-email
+
       - name: Setup Python 3.12 with Pip Cache
-        if: steps.check_cfg.outputs.configured == 'true'
+        if: steps.check_cfg.outputs.configured == 'true' && inputs.action != 'send_email_otp'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: "pip"
 
-      - name: Install Dependencies
-        if: steps.check_cfg.outputs.configured == 'true'
-        run: pip install -r requirements.txt
-
       - name: Restore Persistent 8-Hour Token & Market DB Cache
-        if: steps.check_cfg.outputs.configured == 'true'
+        if: steps.check_cfg.outputs.configured == 'true' && inputs.action != 'send_email_otp'
         uses: actions/cache@v4
         with:
           path: storage
@@ -65,8 +78,23 @@ jobs:
           restore-keys: |
             alphavn-state-
 
+      - name: Exchange OTP For 8-Hour Token Before Pip Install (Prevents OTP Expiry)
+        if: steps.check_cfg.outputs.configured == 'true' && inputs.action != 'send_email_otp' && inputs.dnse_otp_code != ''
+        env:
+          DNSE_API_BASE_URL: "https://openapi.dnse.com.vn"
+          DNSE_API_KEY: ${{ secrets.DNSE_API_KEY }}
+          DNSE_API_SECRET: ${{ secrets.DNSE_API_SECRET }}
+          NTFY_TOPIC_URL: ${{ secrets.NTFY_TOPIC_URL }}
+          INPUT_OTP: ${{ inputs.dnse_otp_code }}
+          INPUT_OTP_TYPE: ${{ inputs.otp_type || 'email_otp' }}
+        run: python -m backend.dnse_otp_cli verify --otp "$INPUT_OTP" --otp-type "$INPUT_OTP_TYPE" --sqlite-path storage/alphavn_state.sqlite3
+
+      - name: Install Dependencies
+        if: steps.check_cfg.outputs.configured == 'true' && inputs.action != 'send_email_otp'
+        run: pip install -r requirements.txt
+
       - name: Run 104-Legend + 108-Formula Live Auto-Bot Cycle
-        if: steps.check_cfg.outputs.configured == 'true'
+        if: steps.check_cfg.outputs.configured == 'true' && inputs.action != 'send_email_otp'
         env:
           LIVE_TRADING_ENABLED: "true"
           EXECUTION_MODE: "FULL_AUTO"
@@ -78,12 +106,10 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           NTFY_TOPIC_URL: ${{ secrets.NTFY_TOPIC_URL }}
-          INPUT_OTP: ${{ inputs.dnse_otp_code }}
-          INPUT_OTP_TYPE: ${{ inputs.otp_type || 'smart_otp' }}
           INPUT_NOTIFY: ${{ inputs.notify_summary }}
         run: |
           EXTRA_FLAGS=""
           if [ "$INPUT_NOTIFY" = "true" ]; then
             EXTRA_FLAGS="--notify-summary"
           fi
-          python -m backend.cloud_runner --otp "$INPUT_OTP" --otp-type "$INPUT_OTP_TYPE" $EXTRA_FLAGS
+          python -m backend.cloud_runner $EXTRA_FLAGS
