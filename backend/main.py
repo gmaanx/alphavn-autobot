@@ -33,6 +33,8 @@ def create_app(custom_settings: Settings | None = None, seed_on_startup: bool = 
             if container.is_live_broker_active():
                 await container.dnse_adapter.sync_live_state(force=True)
                 container.auto_bot.start_background_loop()
+            if container.telegram_bot.is_configured():
+                container.telegram_bot.start_background_loop()
             existing = container.duckdb_store.list_symbols("1D")
             if len(existing) < 5:
                 await asyncio.to_thread(
@@ -56,6 +58,7 @@ def create_app(custom_settings: Settings | None = None, seed_on_startup: bool = 
 
             asyncio.create_task(asyncio.to_thread(_warm_brain))
         yield
+        await container.telegram_bot.stop_background_loop()
         await container.auto_bot.stop_background_loop()
         await container.replay_engine.stop()
 

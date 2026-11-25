@@ -54,6 +54,8 @@ class Settings(BaseSettings):
     nvidia_model: str = "meta/llama-3.3-70b-instruct"
 
     ntfy_topic_url: str = ""
+    telegram_bot_token: str = ""
+    telegram_allowed_chat_id: str = ""
 
     dnse_api_base_url: str = "https://openapi.dnse.com.vn"
     dnse_ws_url: str = "wss://openapi.dnse.com.vn/ws"

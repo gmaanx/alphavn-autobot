@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from backend.ai.analyst import AIAnalystService
 from backend.alerts.ntfy_client import NtfyAlertClient
+from backend.alerts.telegram_bot import TelegramControllerBot
 from backend.api.ws_hub import WebSocketHub
 from backend.brokers.base import BrokerAdapter
 from backend.brokers.dnse_adapter import DNSELightSpeedAdapter
@@ -228,6 +229,14 @@ class TerminalContainer:
             alert_client=self.alert_client,
             ws_hub=self.ws_hub,
         )
+        self.telegram_bot = TelegramControllerBot(
+            settings=settings,
+            state_store=self.state_store,
+            dnse_adapter=self.dnse_adapter,
+            auto_bot=self.auto_bot,
+            risk_manager=self.risk_manager,
+        )
+        self.alert_client.set_telegram_mirror(self.telegram_bot.mirror_alert)
 
     def is_live_broker_active(self) -> bool:
         return (
@@ -356,6 +365,10 @@ def build_api_router(container: TerminalContainer) -> APIRouter:
             "dnse_ready": container.dnse_adapter.has_credentials(),
             "dnse": container.dnse_adapter.get_connection_status().model_dump(mode="json"),
             "autobot": container.auto_bot.status().model_dump(mode="json"),
+            "telegram": {
+                "configured": container.telegram_bot.is_configured(),
+                "owner_bound": bool(container.telegram_bot.resolved_owner_chat_id()),
+            },
             "live_trading_enabled": container.settings.live_trading_enabled,
             "execution_mode": container.risk_manager.config.execution_mode.value,
             "kill_switch_active": container.risk_manager.kill_switch_active,
@@ -379,6 +392,10 @@ def build_api_router(container: TerminalContainer) -> APIRouter:
             "active_broker_mode": container.active_broker_mode,
             "dnse": container.dnse_adapter.get_connection_status().model_dump(mode="json"),
             "autobot": container.auto_bot.status().model_dump(mode="json"),
+            "telegram": {
+                "configured": container.telegram_bot.is_configured(),
+                "owner_bound": bool(container.telegram_bot.resolved_owner_chat_id()),
+            },
         }
 
     @router.get("/api/autobot/status")

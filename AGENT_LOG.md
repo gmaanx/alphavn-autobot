@@ -17,7 +17,8 @@
 ## Completed Phases & Upgrades
 - **Phase 1–4 Core Platform & Upgrades v1.1–v5.0**: Complete & verified.
 - **Upgrade v6.0 (104 Global Legends + 108 Math Formulas + Multithreaded Sniper Mode + Verified Free No-Visa Cloud)**: Complete & verified.
+- **Upgrade v7.0 (Secure Single-Owner Telegram Controller Bot + Alert Mirroring + Silent Windows Auto-Start keeping Localhost Backup)**: Complete & verified.
 
 ## Verified Automated Tests
-- `pytest -v`: **19/19 passed** (`test_deep_brain_and_budget.py`, `test_phase1_vn_rules_and_data.py`, `test_phase2_quant_and_risk.py`, `test_phase3_api_brokers_ai.py`, `test_phase4_e2e_replay.py`, `test_no_comments.py`).
+- `pytest -v`: **20/20 passed** (`test_deep_brain_and_budget.py`, `test_phase1_vn_rules_and_data.py`, `test_phase2_quant_and_risk.py`, `test_phase3_api_brokers_ai.py` including `test_telegram_bot_owner_lock_otp_and_commands`, `test_phase4_e2e_replay.py`, `test_no_comments.py`).
 - `npm run build` (`tsc -b && vite build`): **Passed** with zero TypeScript errors.

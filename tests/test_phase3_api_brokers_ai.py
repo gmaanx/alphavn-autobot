@@ -419,3 +419,71 @@ def test_fastapi_rest_websocket_replay_ai_and_proposals(tmp_path: Path) -> None:
         assert alert_res["dry_run"] is True
         assert "GIÁ BÁN CHỐT LỜI" in alert_res["body"]
         assert "GIÁ BÁN CẮT LỖ" in alert_res["body"]
+
+
+@pytest.mark.asyncio
+async def test_telegram_bot_owner_lock_otp_and_commands(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _make_test_settings(tmp_path).model_copy(
+        update={
+            "telegram_bot_token": "123456:FAKE_TELEGRAM_TOKEN",
+            "telegram_allowed_chat_id": "",
+            "dnse_api_key": "pub_demo",
+            "dnse_api_secret": "sec_demo",
+            "live_trading_enabled": True,
+        }
+    )
+    app = create_app(settings, seed_on_startup=False)
+    container = app.state.container
+    bot = container.telegram_bot
+
+    sent_messages: list[tuple[str, str]] = []
+
+    async def fake_send(
+        text: str,
+        chat_id: str | None = None,
+        reply_markup: dict[str, object] | None = None,
+    ) -> bool:
+        sent_messages.append((chat_id or bot.resolved_owner_chat_id(), text))
+        return True
+
+    async def fake_req_email_otp() -> dict[str, object]:
+        return {"sent": True, "otp_type": "email_otp", "message_vi": "Mock Email OTP sent"}
+
+    async def fake_verify_otp(passcode: str, otp_type: str = "email_otp") -> dict[str, object]:
+        assert passcode == "654321"
+        assert otp_type == "email_otp"
+        container.dnse_adapter.set_trading_token("tok_tele_8h", ttl_hours=8.0)
+        return {"trading_token_minutes_left": 480, "available_cash_vnd": 200_000.0}
+
+    monkeypatch.setattr(bot, "send_message", fake_send)
+    monkeypatch.setattr(container.dnse_adapter, "request_email_otp", fake_req_email_otp)
+    monkeypatch.setattr(container.dnse_adapter, "verify_otp_for_trading_token", fake_verify_otp)
+
+    await bot.handle_update({"message": {"chat": {"id": 999001}, "text": "/start"}})
+    assert bot.resolved_owner_chat_id() == "999001"
+    assert len(sent_messages) == 1
+
+    await bot.handle_update({"message": {"chat": {"id": 888002}, "text": "/stop"}})
+    assert container.risk_manager.kill_switch_active is False
+    assert len(sent_messages) == 1
+
+    await bot.handle_update({"message": {"chat": {"id": 999001}, "text": "/otp"}})
+    assert "Mock Email OTP sent" in sent_messages[-1][1]
+
+    await bot.handle_update({"message": {"chat": {"id": 999001}, "text": "654321"}})
+    assert container.dnse_adapter.has_valid_trading_token() is True
+    assert "8 TIẾNG" in sent_messages[-1][1]
+
+    await bot.handle_update({"message": {"chat": {"id": 999001}, "text": "/stop"}})
+    assert container.risk_manager.kill_switch_active is True
+
+    await bot.handle_update({"message": {"chat": {"id": 999001}, "text": "/resume"}})
+    assert container.risk_manager.kill_switch_active is False
+
+    before_cnt = len(sent_messages)
+    await container.alert_client.send_raw("Test Mirror", "Noi dung test", category="ORDER_ALERT")
+    assert len(sent_messages) == before_cnt + 1
+    assert "Test Mirror" in sent_messages[-1][1]

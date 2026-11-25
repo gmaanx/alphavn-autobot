@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any
 from urllib.parse import urlparse
@@ -36,6 +37,13 @@ class NtfyAlertClient:
     ) -> None:
         self.topic_url = topic_url.strip()
         self.state_store = state_store
+        self._telegram_mirror: Callable[[str, str, str], Awaitable[None]] | None = None
+
+    def set_telegram_mirror(
+        self,
+        callback: Callable[[str, str, str], Awaitable[None]] | None,
+    ) -> None:
+        self._telegram_mirror = callback
 
     def _resolve_url(self) -> str:
         if not self.topic_url:
@@ -59,6 +67,11 @@ class NtfyAlertClient:
         tags: list[str] | None = None,
         category: str = "ALERT",
     ) -> AlertDispatchResult:
+        if self._telegram_mirror is not None:
+            try:
+                await self._telegram_mirror(title, body, category)
+            except Exception:
+                pass
         url = self._resolve_url()
         if not url:
             if self.state_store is not None:
@@ -212,7 +225,7 @@ class NtfyAlertClient:
             body = (
                 f"• LỆNH BÁN{order_tag}: Bán {quantity:,} cổ phiếu {symbol} tại giá {fill_price_vnd:,.0f} đ/cp\n"
                 f"• TIỀN THU VỀ TÀI KHOẢN (sau phí & thuế 0,1%): ~{net_proceeds:,.0f} đ\n"
-                f"• Lý do thực thi: {top_red_flag or ai_decision or 'Chốt lời / Bảo vệ vốn tự động theo 24 Huyền thoại'}"
+                f"• Lý do thực thi: {top_red_flag or ai_decision or 'Chốt lời / Bảo vệ vốn tự động theo 104 Huyền thoại + 108 Toán'}"
             )
             tags = ["money_with_wings", symbol.lower()]
 
