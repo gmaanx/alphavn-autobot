@@ -10,8 +10,12 @@ services:
         value: "10000"
       - key: ENVIRONMENT
         value: production
+      - key: ALPHAVN_LOW_RAM
+        value: "true"
       - key: ALPHAVN_MAX_WORKERS
-        value: "2"
+        value: "1"
+      - key: DEFAULT_UNIVERSE
+        value: '["SHB","VND","VIX","POW","HPG","SSI","MBB","VPB","TCB","FPT"]'
       - key: LIVE_TRADING_ENABLED
         value: "true"
       - key: EXECUTION_MODE

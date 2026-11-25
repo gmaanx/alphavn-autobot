@@ -1,6 +1,8 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
+import gc
+import os
 from pathlib import Path
 from typing import AsyncIterator
 
@@ -36,32 +38,36 @@ def create_app(custom_settings: Settings | None = None, seed_on_startup: bool = 
 
             async def _bootstrap_runtime() -> None:
                 try:
+                    low_ram = os.getenv("ALPHAVN_LOW_RAM", "").lower() in ("1", "true", "yes")
                     if container.is_live_broker_active():
                         await container.dnse_adapter.sync_live_state(force=True)
                         container.auto_bot.start_background_loop()
                     existing = container.duckdb_store.list_symbols("1D")
                     if len(existing) < 5:
+                        seed_count = 6 if low_ram else 10
                         await asyncio.to_thread(
                             container.data_service.ingest_universe,
-                            settings.default_universe[:10],
+                            settings.default_universe[:seed_count],
                             "1D",
-                            450,
+                            320 if low_ram else 450,
                             True,
                         )
+                        gc.collect()
 
-                    def _warm_brain() -> None:
-                        from backend.data.vnstock_service import resolve_symbol_exchange
+                    if not low_ram:
+                        def _warm_brain() -> None:
+                            from backend.data.vnstock_service import resolve_symbol_exchange
 
-                        for s_item in settings.default_universe[:8]:
-                            df_w = container.duckdb_store.load_bars_df(s_item, "1D")
-                            if len(df_w) >= 40:
-                                container.deep_brain._evaluate_multi_ai_for_symbol(
-                                    s_item,
-                                    resolve_symbol_exchange(s_item),
-                                    df_w,
-                                )
+                            for s_item in settings.default_universe[:8]:
+                                df_w = container.duckdb_store.load_bars_df(s_item, "1D")
+                                if len(df_w) >= 40:
+                                    container.deep_brain._evaluate_multi_ai_for_symbol(
+                                        s_item,
+                                        resolve_symbol_exchange(s_item),
+                                        df_w,
+                                    )
 
-                    await asyncio.to_thread(_warm_brain)
+                        await asyncio.to_thread(_warm_brain)
                 except Exception:
                     return
 

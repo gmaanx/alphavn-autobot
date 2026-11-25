@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -33,6 +34,9 @@ class DuckDBStore:
         with self._lock:
             conn = duckdb.connect(str(self.db_path))
             try:
+                if os.getenv("ALPHAVN_LOW_RAM", "").lower() in ("1", "true", "yes"):
+                    conn.execute("SET memory_limit='96MB'")
+                    conn.execute("SET threads=1")
                 yield conn
             finally:
                 conn.close()

@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+import gc
 import os
 import threading
 import time
@@ -498,7 +499,6 @@ class DeepMarketBrain:
         ema50_above = bool(float(latest_row["close"]) > float(latest_row["ema_50_raw"])) if pd.notna(latest_row["ema_50_raw"]) else False
 
         result = {
-            "df": df,
             "signal": alpha_signal,
             "ai_votes": AIModelVotes(
                 lgbm_prob_pct=round(prob_lgbm * 100.0, 1),
@@ -514,9 +514,11 @@ class DeepMarketBrain:
             "rs_raw": rs_raw,
             "ema20_above": ema20_above,
             "ema50_above": ema50_above,
-            "closes": closes,
         }
         with self._cache_lock:
+            if len(self._symbol_cache) >= 28:
+                oldest_k = min(self._symbol_cache.keys(), key=lambda key_i: self._symbol_cache[key_i][0])
+                self._symbol_cache.pop(oldest_k, None)
             self._symbol_cache[cache_key] = (now, result)
         return result
 
@@ -541,6 +543,9 @@ class DeepMarketBrain:
         math_k = evaluate_108_math_formulas(df, vnindex_df=vnindex_df)
         pair = (world_k, math_k)
         with self._cache_lock:
+            if len(self._synthesis_cache) >= 28:
+                oldest_s = min(self._synthesis_cache.keys(), key=lambda key_i: self._synthesis_cache[key_i][0])
+                self._synthesis_cache.pop(oldest_s, None)
             self._synthesis_cache[syn_key] = (now, pair)
         return pair
 
@@ -567,7 +572,8 @@ class DeepMarketBrain:
 
         workers_used = min(self._max_workers, max(1, len(candidate_items)))
         evaluated_universe: dict[str, dict[str, Any]] = {}
-        if len(candidate_items) > 1:
+        df_by_sym: dict[str, pd.DataFrame] = {u_sym: u_df for u_sym, _, u_df in candidate_items}
+        if len(candidate_items) > 1 and self._max_workers > 1:
             futures = {
                 u_sym: self._executor.submit(self._evaluate_multi_ai_for_symbol, u_sym, exch, u_df)
                 for u_sym, exch, u_df in candidate_items
@@ -619,16 +625,16 @@ class DeepMarketBrain:
         master_score_by_sym: dict[str, float] = {}
         confluence_by_sym: dict[str, float] = {}
 
-        if len(evaluated_universe) > 1:
+        if len(evaluated_universe) > 1 and self._max_workers > 1:
             syn_futures = {
-                k: self._executor.submit(self._evaluate_masters_and_math, k, ev["df"], rs_rating_by_sym[k], vnindex_df)
-                for k, ev in evaluated_universe.items()
+                k: self._executor.submit(self._evaluate_masters_and_math, k, df_by_sym[k], rs_rating_by_sym[k], vnindex_df)
+                for k in evaluated_universe
             }
             syn_results = {k: fut.result() for k, fut in syn_futures.items()}
         else:
             syn_results = {
-                k: self._evaluate_masters_and_math(k, ev["df"], rs_rating_by_sym[k], vnindex_df)
-                for k, ev in evaluated_universe.items()
+                k: self._evaluate_masters_and_math(k, df_by_sym[k], rs_rating_by_sym[k], vnindex_df)
+                for k in evaluated_universe
             }
 
         for k, ev in evaluated_universe.items():
@@ -686,7 +692,7 @@ class DeepMarketBrain:
         if veto_active:
             target_master = round(max(10.0, target_master - 18.0), 1)
 
-        sym_closes: pd.Series = target_ev["closes"]
+        sym_closes: pd.Series = df_by_sym[sym]["close"].astype(float)
         beta_60 = 1.0
         alpha_20_pct = 0.0
         if vni_rets is not None and vnindex_df is not None and len(sym_closes) >= 25:
@@ -963,6 +969,8 @@ class DeepMarketBrain:
             )
 
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        if self._max_workers <= 1:
+            gc.collect()
 
         return FinalOrderDecision(
             symbol=sym,
