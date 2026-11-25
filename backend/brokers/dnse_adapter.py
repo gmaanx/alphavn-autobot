@@ -374,12 +374,20 @@ class DNSELightSpeedAdapter(BrokerAdapter):
         url = f"{self.base_url}{path_with_query}"
         content_bytes = serialized.encode("utf-8") if body_payload is not None else None
         async with httpx.AsyncClient(timeout=12.0) as client:
-            resp = await client.request(
-                method=method.upper(),
-                url=url,
-                content=content_bytes,
-                headers=headers,
-            )
+            try:
+                resp = await client.request(
+                    method=method.upper(),
+                    url=url,
+                    content=content_bytes,
+                    headers=headers,
+                )
+            except httpx.TimeoutException as exc:
+                raise RuntimeError(
+                    f"Hết thời gian kết nối tới cổng DNSE ({self.base_url}) — tường lửa DNSE đang chặn kết nối từ IP máy chủ nước ngoài (chỉ cho phép IP Việt Nam)."
+                ) from exc
+            except httpx.RequestError as exc:
+                detail_txt = str(exc) or type(exc).__name__
+                raise RuntimeError(f"Lỗi mạng khi gọi DNSE ({self.base_url}): {detail_txt}") from exc
         if resp.status_code >= 400:
             try:
                 err_json = resp.json()

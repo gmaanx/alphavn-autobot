@@ -18,6 +18,7 @@
 - **Phase 1–4 Core Platform & Upgrades v1.1–v5.0**: Complete & verified.
 - **Upgrade v6.0 (104 Global Legends + 108 Math Formulas + Multithreaded Sniper Mode + Verified Free No-Visa Cloud)**: Complete & verified.
 - **Upgrade v7.0 (Secure Single-Owner Telegram Controller Bot + Alert Mirroring + Silent Windows Auto-Start keeping Localhost Backup)**: Complete & verified.
+- **Upgrade v7.1 (Render Free Singapore 512MB RAM Hardening — DuckDB `memory_limit='96MB'`, bounded quant cache, `ALPHAVN_LOW_RAM=true` non-OOM startup)**: Complete & verified.
 
 ## Verified Automated Tests
 - `pytest -v`: **20/20 passed** (`test_deep_brain_and_budget.py`, `test_phase1_vn_rules_and_data.py`, `test_phase2_quant_and_risk.py`, `test_phase3_api_brokers_ai.py` including `test_telegram_bot_owner_lock_otp_and_commands`, `test_phase4_e2e_replay.py`, `test_no_comments.py`).
