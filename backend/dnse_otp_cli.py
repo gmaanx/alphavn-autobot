@@ -7,6 +7,7 @@ import hmac
 import json
 import os
 from pathlib import Path
+import socket
 import sqlite3
 import sys
 from urllib.error import HTTPError
@@ -63,15 +64,30 @@ def _request_json(
     path: str,
     payload: dict[str, str] | None = None,
 ) -> dict[str, object]:
-    body_bytes = (
-        json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-        if payload is not None
-        else None
-    )
-    headers = _sign_headers(api_key, api_secret, method, path, has_body=(payload is not None))
-    req = Request(f"{base_url}{path}", data=body_bytes, headers=headers, method=method.upper())
+    upper_method = method.upper()
+    if payload is not None:
+        body_bytes: bytes | None = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    elif upper_method in ("POST", "PUT", "PATCH"):
+        body_bytes = b""
+    else:
+        body_bytes = None
+    headers = _sign_headers(api_key, api_secret, upper_method, path, has_body=(payload is not None))
+    if body_bytes is not None:
+        headers["Content-Length"] = str(len(body_bytes))
+    parsed = urlparse(base_url)
+    host = parsed.hostname or "openapi.dnse.com.vn"
+    port = parsed.port or 443
     try:
-        with urlopen(req, timeout=15) as resp:
+        sock = socket.create_connection((host, port), timeout=8)
+        sock.close()
+    except OSError as exc:
+        raise RuntimeError(
+            f"KHONG KET NOI DUOC TCP TOI {host}:{port} ({exc}). "
+            "Tuong lua DNSE (IP Viet Nam 103.151.242.24) dang chan ket noi tu may chu nuoc ngoai (GitHub Actions US/Azure)."
+        ) from exc
+    req = Request(f"{base_url}{path}", data=body_bytes, headers=headers, method=upper_method)
+    try:
+        with urlopen(req, timeout=20) as resp:
             raw = resp.read().decode("utf-8").strip()
             return json.loads(raw) if raw else {}
     except HTTPError as exc:
