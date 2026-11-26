@@ -22,6 +22,7 @@ from backend.data.vnstock_service import (
     resolve_symbol_exchange,
 )
 from backend.quant.deep_brain import DeepMarketBrain
+from backend.quant.derivatives_sniper import VN30FuturesSniperEngine
 from backend.risk.manager import HardRiskManager
 
 OTP_DIGITS_RE = re.compile(r"^\d{4,8}$")
@@ -50,6 +51,7 @@ class TelegramControllerBot:
         self.data_service = data_service or auto_bot.data_service
         self.deep_brain = deep_brain or auto_bot.deep_brain
         self.market_intel = market_intel or auto_bot.market_intel
+        self.futures_sniper = VN30FuturesSniperEngine()
         self._task: asyncio.Task[None] | None = None
         self._sched_task: asyncio.Task[None] | None = None
         self._offset: int = 0
@@ -103,20 +105,23 @@ class TelegramControllerBot:
                 ],
                 [
                     {"text": "🔎 Quét Toàn Sàn 3 Sàn", "callback_data": "cb:scan"},
-                    {"text": "📑 Báo Cáo Cuối Phiên", "callback_data": "cb:eod_report"},
+                    {"text": "🏆 Đấu Trường Phái Sinh", "callback_data": "cb:futures"},
                 ],
                 [
+                    {"text": "📑 Báo Cáo Cuối Phiên", "callback_data": "cb:eod_report"},
                     {"text": "🛡️ Lệnh STOP DNSE", "callback_data": "cb:stops"},
+                ],
+                [
                     {
                         "text": "⏸️ Tắt Robot Tự Động" if bot_on else "▶️ Bật Robot Tự Động",
                         "callback_data": "cb:toggle_bot",
                     },
-                ],
-                [
                     {
                         "text": "✅ Mở Khóa Khẩn Cấp" if ks_on else "🛑 KHÓA KHẨN CẤP",
                         "callback_data": "cb:toggle_ks",
                     },
+                ],
+                [
                     {"text": "🔌 Tắt Nguồn Laptop", "callback_data": "cb:ask_shutdown"},
                 ],
             ]
@@ -615,6 +620,70 @@ class TelegramControllerBot:
             txt = f"❌ Sàn từ chối / Chưa gửi được lệnh {symbol}: {rec.reason}"
         await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
 
+    async def _handle_futures_tournament(self, chat_id: str) -> None:
+        await self.send_message("🏆 Đang phân tích đa khung 1m/5m/15m Hợp đồng Phái sinh VN30F1M để đua Giải Tân Binh...", chat_id=chat_id)
+        try:
+            sig = await asyncio.to_thread(self.futures_sniper.analyze_live_futures, None, None, None, None, True)
+            bt = sig.backtest_5d
+            lines = [
+                f"🏆 BẮN TỈA GIẢI TÂN BINH PHÁI SINH ({sig.krx_order_symbol} / VN30F1M)",
+                f"• Giá Hợp đồng: {sig.futures_price:,.1f} | VN30 cơ sở: {sig.vn30_spot_price:,.2f} (Độ lệch Basis: {sig.basis_points:+.2f} điểm)",
+                f"• Đồng thuận 3 khung: 1m={sig.trend_1m} · 5m={sig.trend_5m} · 15m={sig.trend_15m} | VWAP-5m={sig.vwap_5m:,.1f}",
+                f"• Dòng lệnh Orderflow: {sig.cvd_pressure_vi}",
+                f"• PHÁN QUYẾT T+0: {sig.action_title_vi} (Xác suất thắng kỳ vọng: {sig.confidence_win_prob_pct:.1f}%)",
+                f"• Kịch bản điểm: Vào {sig.entry_price:.1f} | Khóa thắng TP1 {sig.tp1_lock_win_price:.1f} | Gồng TP2 {sig.tp2_runner_price:.1f} | Cắt lỗ SL {sig.stop_loss_price:.1f}",
+                "\n📈 Kiểm chứng thực nghiệm trên VN30F1M thật:",
+                f"  • Tỷ lệ thắng: {bt.win_rate_pct:.2f}% ({bt.winning_trades}/{bt.total_trades} lệnh thắng · PF {bt.profit_factor:.2f})",
+                f"  • Tổng điểm lãi ròng: {bt.total_net_points:+.2f} điểm (~{bt.estimated_net_profit_vnd_1_contract:+,.0f} đ / 1 HĐ)",
+                f"\n💰 Ký quỹ tối thiểu bắt buộc của HNX/DNSE (Gói {sig.dnse_initial_margin_rate_pct:.2f}%): ~{sig.min_margin_1_contract_vnd:,.0f} đ / 1 Hợp đồng (Đánh T+0 Long/Short 2 chiều đóng mở ngay trong phút, không chờ T+2.5!).",
+            ]
+            px_int10 = int(round(sig.entry_price * 10.0))
+            kb: list[list[dict[str, str]]] = [
+                [
+                    {"text": f"🟢 Đánh LONG 1 HĐ {sig.krx_order_symbol} @ {sig.entry_price:.1f}", "callback_data": f"cb:ask_fut:LONG:{sig.krx_order_symbol}:{px_int10}"},
+                ],
+                [
+                    {"text": f"🔴 Đánh SHORT 1 HĐ {sig.krx_order_symbol} @ {sig.entry_price:.1f}", "callback_data": f"cb:ask_fut:SHORT:{sig.krx_order_symbol}:{px_int10}"},
+                ],
+                [{"text": "🔙 Bảng Điều Khiển Chính", "callback_data": "cb:menu"}],
+            ]
+            await self.send_message("\n".join(lines), chat_id=chat_id, reply_markup={"inline_keyboard": kb})
+        except Exception as exc:
+            await self.send_message(f"⚠️ Lỗi phân tích Phái sinh: {exc}", chat_id=chat_id, reply_markup=self._main_keyboard())
+
+    async def _handle_ask_futures_order(self, chat_id: str, side: Literal["LONG", "SHORT"], symbol: str, px_int10: int) -> None:
+        px_pts = px_int10 / 10.0
+        req_margin = px_pts * 100_000.0 * 0.1848
+        msg = (
+            f"⚠️ XÁC NHẬN ĐẶT LỆNH PHÁI SINH {side} 1 HỢP ĐỒNG ({symbol})?\n\n"
+            f"• Vị thế: {side} 1 HĐ @ {px_pts:.1f} điểm\n"
+            f"• Tiền ký quỹ yêu cầu trong Tiểu khoản Phái sinh: ~{req_margin:,.0f} đ\n"
+            "• Lưu ý: Giao dịch T+0 khớp thật trực tiếp trên Sở HNX."
+        )
+        markup = {
+            "inline_keyboard": [
+                [{"text": f"✅ XÁC NHẬN {side} 1 HĐ {symbol}", "callback_data": f"cb:exec_fut:{side}:{symbol}:{px_int10}"}],
+                [{"text": "❌ Hủy Lệnh", "callback_data": "cb:menu"}],
+            ]
+        }
+        await self.send_message(msg, chat_id=chat_id, reply_markup=markup)
+
+    async def _handle_exec_futures_order(self, chat_id: str, side: Literal["LONG", "SHORT"], symbol: str, px_int10: int) -> None:
+        px_pts = px_int10 / 10.0
+        try:
+            res = await self.dnse_adapter.submit_derivative_order(symbol=symbol, side=side, quantity=1, price_points=px_pts, order_type="LO")
+            await self.send_message(
+                f"✅ ĐÃ GỬI LỆNH PHÁI SINH {side} 1 HĐ {symbol} @ {px_pts:.1f} LÊN DNSE!\nPhản hồi: {res.get('dnse_response')}",
+                chat_id=chat_id,
+                reply_markup=self._main_keyboard(),
+            )
+        except Exception as exc:
+            await self.send_message(
+                f"❌ Chưa đặt được lệnh Phái sinh {symbol}: {exc}\n(Lưu ý: Để mở 1 Hợp đồng Phái sinh cần nộp ~33–35 triệu VNĐ tiền ký quỹ vào Tiểu khoản Phái sinh trên app Entrade X).",
+                chat_id=chat_id,
+                reply_markup=self._main_keyboard(),
+            )
+
     async def _build_stops_text(self) -> str:
         stops = await self.dnse_adapter.fetch_stop_orders()
         if not stops:
@@ -755,6 +824,18 @@ class TelegramControllerBot:
                 await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
             elif cb_data == "cb:scan":
                 await self._handle_scan_now(chat_id)
+            elif cb_data == "cb:futures":
+                await self._handle_futures_tournament(chat_id)
+            elif cb_data.startswith("cb:ask_fut:"):
+                seg = cb_data.split(":")
+                if len(seg) == 5:
+                    f_side: Literal["LONG", "SHORT"] = "LONG" if seg[2] == "LONG" else "SHORT"
+                    await self._handle_ask_futures_order(chat_id, f_side, seg[3], int(seg[4]))
+            elif cb_data.startswith("cb:exec_fut:"):
+                seg = cb_data.split(":")
+                if len(seg) == 5:
+                    f_side_e: Literal["LONG", "SHORT"] = "LONG" if seg[2] == "LONG" else "SHORT"
+                    await self._handle_exec_futures_order(chat_id, f_side_e, seg[3], int(seg[4]))
             elif cb_data == "cb:stops":
                 txt = await self._build_stops_text()
                 await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
@@ -890,6 +971,8 @@ class TelegramControllerBot:
             await self._handle_symbol_inspect(chat_id, text)
         elif cmd in ("/quet", "/scan"):
             await self._handle_scan_now(chat_id)
+        elif cmd in ("/phaisinh", "/ps", "/futures"):
+            await self._handle_futures_tournament(chat_id)
         elif cmd == "/stops":
             txt = await self._build_stops_text()
             await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())

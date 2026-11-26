@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime
 from typing import Any, Literal
 
@@ -44,6 +45,7 @@ from backend.data.vnstock_service import (
 )
 from backend.quant.backtester import BacktestConfig, WalkForwardBacktester
 from backend.quant.deep_brain import DeepMarketBrain
+from backend.quant.derivatives_sniper import VN30FuturesSniperEngine
 from backend.quant.features import compute_causal_indicators
 from backend.quant.signals import AlphaSignal, EnsembleSignalEngine
 from backend.quant.world_knowledge import evaluate_when_to_sell_position
@@ -157,6 +159,14 @@ class DNSEStopOrderRequest(BaseModel):
     valid_days: int = Field(default=20, ge=1, le=30)
 
 
+class DerivativeOrderPayload(BaseModel):
+    symbol: str = "41I1GC000"
+    side: Literal["LONG", "SHORT"] = "LONG"
+    quantity: int = Field(default=1, ge=1, le=50)
+    price_points: float = Field(gt=0)
+    order_type: Literal["LO", "MTL"] = "LO"
+
+
 class TerminalContainer:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -227,6 +237,7 @@ class TerminalContainer:
         )
         self.deep_brain = DeepMarketBrain(horizon_bars=7)
         self.market_intel = MarketIntelligenceService(state_store=self.state_store)
+        self.futures_sniper = VN30FuturesSniperEngine()
         self.backtester = WalkForwardBacktester()
         self.ws_hub = WebSocketHub()
         self.replay_engine = MarketReplayEngine(
@@ -601,6 +612,26 @@ def build_api_router(container: TerminalContainer) -> APIRouter:
         res = await container.data_service.discover_and_seed_all_market_liquid_funnel(target_count=target_count)
         container.deep_brain._eval_cache.clear()
         return res
+
+    @router.get("/api/derivatives/signal")
+    async def get_derivatives_tournament_signal(force: bool = Query(default=False)) -> dict[str, Any]:
+        sig = await asyncio.to_thread(container.futures_sniper.analyze_live_futures, None, None, None, None, force)
+        return {"signal": sig.model_dump(mode="json")}
+
+    @router.post("/api/derivatives/order")
+    async def submit_live_derivative_order(req: DerivativeOrderPayload) -> dict[str, Any]:
+        try:
+            return await container.dnse_adapter.submit_derivative_order(
+                symbol=req.symbol,
+                side=req.side,
+                quantity=req.quantity,
+                price_points=req.price_points,
+                order_type=req.order_type,
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @router.post("/api/data/ingest")
     async def ingest_data(req: IngestRequest) -> dict[str, Any]:

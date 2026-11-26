@@ -42,15 +42,17 @@ def test_500k_micro_budget_world_masters_autopilot_and_sell_advisor(tmp_path: Pa
         assert res1.status_code == 200
         dec1 = res1.json()["decision"]
         assert dec1["budget_vnd"] == 500_000.0
-        assert dec1["world_knowledge"]["total_masters"] == 136
-        assert len(dec1["world_knowledge"]["master_votes"]) == 136
-        assert len(dec1["world_knowledge"]["school_summaries"]) == 9
+        assert dec1["world_knowledge"]["total_masters"] == 160
+        assert len(dec1["world_knowledge"]["master_votes"]) == 160
+        assert len(dec1["world_knowledge"]["school_summaries"]) == 10
         total_wt = sum(v["weight"] for v in dec1["world_knowledge"]["master_votes"])
         assert abs(total_wt - 1.0) < 1e-6
-        assert dec1["math_report"]["total_formulas"] == 128
-        assert len(dec1["math_report"]["formulas"]) == 128
-        assert len(dec1["math_report"]["domain_summaries"]) == 10
-        assert 15.0 <= dec1["confluence_win_prob_pct"] <= 94.5
+        assert dec1["math_report"]["total_formulas"] == 148
+        assert len(dec1["math_report"]["formulas"]) == 148
+        assert len(dec1["math_report"]["domain_summaries"]) == 11
+        assert dec1["winrate_calibration"] is not None
+        assert 20.0 <= dec1["winrate_calibration"]["bayesian_win_rate_pct"] <= 95.0
+        assert 15.0 <= dec1["confluence_win_prob_pct"] <= 96.0
 
         aggr_res = client.post(
             "/api/advisor/decide",

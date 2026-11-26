@@ -1381,6 +1381,52 @@ class DNSELightSpeedAdapter(BrokerAdapter):
     def get_orders(self, limit: int = 100) -> list[OrderRecord]:
         return self._last_orders[:limit]
 
+    async def resolve_derivative_loan_package_id(self) -> int:
+        acc_no = await self.ensure_account_discovered()
+        data = await self._request_dnse("GET", f"/accounts/{acc_no}/loan-packages?marketType=DERIVATIVE")
+        pkgs = data.get("loanPackages", []) if isinstance(data, dict) else []
+        if isinstance(pkgs, list) and pkgs and isinstance(pkgs[0], dict):
+            return int(pkgs[0]["id"])
+        return 1306
+
+    async def submit_derivative_order(
+        self,
+        symbol: str,
+        side: Literal["LONG", "SHORT"],
+        quantity: int = 1,
+        price_points: float = 0.0,
+        order_type: Literal["LO", "MTL"] = "LO",
+    ) -> dict[str, Any]:
+        self.assert_live_trading_unlocked()
+        if not self.has_valid_trading_token():
+            raise PermissionError("Chưa mở khóa OTP 8 tiếng. Vui lòng nhập OTP trên Telegram hoặc Web trước khi đánh Phái sinh!")
+        acc_no = await self.ensure_account_discovered()
+        pkg_id = await self.resolve_derivative_loan_package_id()
+        sym = symbol.upper().strip()
+        payload: dict[str, Any] = {
+            "symbol": sym,
+            "side": "NB" if side == "LONG" else "NS",
+            "orderType": order_type,
+            "price": round(float(price_points), 1) if order_type == "LO" else 0,
+            "quantity": max(1, int(quantity)),
+            "loanPackageId": int(pkg_id),
+        }
+        res = await self._request_dnse(
+            method="POST",
+            path_with_query=f"/accounts/{acc_no}/orders?marketType=DERIVATIVE&orderCategory=NORMAL",
+            body_payload=payload,
+            include_trading_token=True,
+        )
+        if self.state_store is not None:
+            self.state_store.log_audit(
+                category="DNSE_DERIVATIVE_ORDER",
+                severity="INFO",
+                message=f"Đã gửi lệnh Phái sinh {side} {quantity} HĐ {sym} @ {price_points:.1f}",
+                payload={"symbol": sym, "side": side, "quantity": quantity, "price": price_points, "response": res},
+                timestamp=datetime.now(tz=ICT_TZ),
+            )
+        return {"submitted": True, "symbol": sym, "side": side, "quantity": quantity, "price": price_points, "dnse_response": res}
+
     async def evaluate_protective_exits(self, bar: OHLCVBar, atr_vnd: float | None = None) -> OrderRecord | None:
         return None
 

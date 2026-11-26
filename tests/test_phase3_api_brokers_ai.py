@@ -539,3 +539,11 @@ async def test_telegram_bot_owner_lock_otp_and_commands(
         {"callback_query": {"id": "cb4", "data": "cb:ask_buy:HPG:5:26500", "message": {"chat": {"id": 999001}}}}
     )
     assert "XÁC NHẬN ĐẶT LỆNH MUA THẬT" in sent_messages[-1][1]
+
+    from backend.quant.derivatives_sniper import VN30FuturesSniperEngine
+
+    fut_eng = VN30FuturesSniperEngine()
+    synth_5m = generate_deterministic_test_ohlcv("VN30F1M", bars=160, start_price_vnd=1_720.0, seed=101)
+    fut_sig = fut_eng.analyze_live_futures(df1_override=synth_5m, df5_override=synth_5m, df15_override=synth_5m, spot_override=1_718.0)
+    assert fut_sig.action in ("LONG", "SHORT", "WAIT")
+    assert fut_sig.min_margin_1_contract_vnd > 10_000_000.0

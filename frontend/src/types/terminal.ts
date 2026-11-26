@@ -578,6 +578,64 @@ export interface SymbolOmniIntel {
   hard_block_reason_vi: string;
 }
 
+export interface WinRateCalibrationReport {
+  symbol: string;
+  sample_trades: number;
+  winning_trades: number;
+  raw_win_rate_pct: number;
+  bayesian_win_rate_pct: number;
+  conditional_regime_win_rate_pct: number;
+  avg_win_pct: number;
+  avg_loss_pct: number;
+  expectancy_pct_per_trade: number;
+  profit_factor: number;
+  optimal_tp_pct: number;
+  optimal_sl_pct: number;
+  meta_label_approved: boolean;
+  score_adjustment: number;
+  tier_vi: string;
+  summary_vi: string;
+}
+
+export interface DerivativeBacktestStats {
+  total_trades: number;
+  winning_trades: number;
+  win_rate_pct: number;
+  total_net_points: number;
+  estimated_net_profit_vnd_1_contract: number;
+  profit_factor: number;
+  max_drawdown_points: number;
+  beats_rookie_top1_target: boolean;
+}
+
+export interface DerivativeTournamentSignal {
+  as_of: string;
+  continuous_symbol: string;
+  krx_order_symbol: string;
+  futures_price: number;
+  vn30_spot_price: number;
+  basis_points: number;
+  action: "LONG" | "SHORT" | "WAIT";
+  action_title_vi: string;
+  confidence_win_prob_pct: number;
+  entry_price: number;
+  stop_loss_price: number;
+  tp1_lock_win_price: number;
+  tp2_runner_price: number;
+  expected_gain_points: number;
+  max_risk_points: number;
+  min_margin_1_contract_vnd: number;
+  dnse_loan_package_id: number;
+  dnse_initial_margin_rate_pct: number;
+  trend_1m: string;
+  trend_5m: string;
+  trend_15m: string;
+  vwap_5m: number;
+  cvd_pressure_vi: string;
+  tournament_playbook_vi: string[];
+  backtest_5d: DerivativeBacktestStats;
+}
+
 export interface FinalOrderDecision {
   symbol: string;
   company_name?: string;
@@ -620,6 +678,7 @@ export interface FinalOrderDecision {
   world_knowledge?: WorldKnowledgeSynthesis | null;
   math_report?: QuantitativeMathReport | null;
   omni_intel?: SymbolOmniIntel | null;
+  winrate_calibration?: WinRateCalibrationReport | null;
   symbol_rank: number;
   universe_size: number;
   top_alternatives: PeerComparisonItem[];

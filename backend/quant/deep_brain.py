@@ -26,6 +26,7 @@ from backend.quant.features import (
 from backend.quant.math_formulas import QuantitativeMathReport, evaluate_108_math_formulas
 from backend.quant.model import WalkForwardLGBMModel
 from backend.quant.signals import AlphaSignal, build_signal_from_row
+from backend.quant.winrate_optimizer import WinRateCalibrationReport, evaluate_empirical_winrate_and_meta_label
 from backend.quant.world_knowledge import (
     PositionExitAdvice,
     WorldKnowledgeSynthesis,
@@ -133,6 +134,7 @@ class FinalOrderDecision(BaseModel):
     world_knowledge: WorldKnowledgeSynthesis | None = None
     math_report: QuantitativeMathReport | None = None
     omni_intel: SymbolOmniIntel | None = None
+    winrate_calibration: WinRateCalibrationReport | None = None
     symbol_rank: int
     universe_size: int
     top_alternatives: list[PeerComparisonItem] = Field(default_factory=list)
@@ -688,22 +690,27 @@ class DeepMarketBrain:
                 for k in evaluated_universe
             }
 
+        winrate_by_sym: dict[str, WinRateCalibrationReport] = {}
         for k, ev in evaluated_universe.items():
             sig_k: AlphaSignal = ev["signal"]
             votes_k: AIModelVotes = ev["ai_votes"]
             c_score = float(ev["candle_score"])
             rs_k = rs_rating_by_sym[k]
             world_k, math_k = syn_results[k]
+            wr_k = evaluate_empirical_winrate_and_meta_label(k, df_by_sym[k], horizon_bars=6)
             world_by_sym[k] = world_k
             math_by_sym[k] = math_k
+            winrate_by_sym[k] = wr_k
 
             raw_master = (
-                0.24 * sig_k.conviction_score
-                + 0.30 * world_k.composite_world_score
-                + 0.22 * math_k.composite_math_score
+                0.22 * sig_k.conviction_score
+                + 0.28 * world_k.composite_world_score
+                + 0.20 * math_k.composite_math_score
                 + 0.12 * votes_k.ensemble_prob_pct
                 + 0.06 * c_score
                 + 0.06 * float(rs_k)
+                + 0.06 * wr_k.bayesian_win_rate_pct
+                + wr_k.score_adjustment
                 + breadth_bonus
             )
             if world_k.weinstein_stage == 4 or world_k.elder_impulse_color == "RED":
@@ -715,13 +722,14 @@ class DeepMarketBrain:
             if sig_k.rsi_14 > 74.0:
                 raw_master -= (sig_k.rsi_14 - 74.0) * 1.5
             master_score_by_sym[k] = round(float(np.clip(raw_master, 5.0, 98.0)), 1)
-            confluence_by_sym[k] = _compute_confluence_win_probability(
+            base_conf_k = _compute_confluence_win_probability(
                 world_k=world_k,
                 math_k=math_k,
                 votes_k=votes_k,
                 sig_k=sig_k,
                 veto_active=(k == sym and (ai_committee_decision or "").upper() == "VETO"),
             )
+            confluence_by_sym[k] = round(float(np.clip(0.60 * base_conf_k + 0.40 * wr_k.bayesian_win_rate_pct, 15.0, 95.5)), 1)
 
         ranked_syms = sorted(
             evaluated_universe.keys(),
@@ -735,6 +743,7 @@ class DeepMarketBrain:
         target_votes: AIModelVotes = target_ev["ai_votes"]
         target_world = world_by_sym[sym]
         target_math = math_by_sym[sym]
+        target_wr = winrate_by_sym[sym]
         target_master = master_score_by_sym[sym]
         target_conf_prob = confluence_by_sym[sym]
         sym_meta = meta_by_symbol.get(sym, (target_sig.exchange, sym, "Cổ phiếu Việt Nam"))
@@ -833,6 +842,7 @@ class DeepMarketBrain:
             agg_hit = (
                 not veto_active
                 and speculative_ok
+                and target_wr.meta_label_approved
                 and (
                     target_master >= 52.0
                     or (target_master >= 47.5 and (target_world.pocket_pivot_detected or bottom_reversal_hit))
@@ -1032,7 +1042,7 @@ class DeepMarketBrain:
             f"Trụ cột 1 — Hội đồng {total_m} Huyền thoại Thế giới (8 trường phái): Chấm {target_world.composite_world_score:.1f}/100 ({target_world.bullish_masters_count}/{total_m} ủng hộ mua, {target_world.weinstein_stage_name_vi}).",
             f"Trụ cột 2 — {total_f} Công thức Toán & Kinh tế lượng (9 chuyên ngành): Chấm {target_math.composite_math_score:.1f}/100 ({target_math.bullish_formulas_count}/{total_f} tích cực · Xác suất Sharpe thực PSR = {target_math.probabilistic_sharpe_pct:.1f}% · Omega = {target_math.omega_ratio:.2f}).",
             f"Trụ cột 3 — Tổ hợp 3 Mô hình AI Học máy: Xác suất tăng {target_votes.ensemble_prob_pct:.1f}% (Độ đồng thuận AI {target_votes.consensus_score_pct:.0f}% · Xử lý đa luồng {workers_used} nhân CPU).",
-            f"Trụ cột 4 — Cược bất đối xứng & Quản trị đuôi CVaR: Rủi ro đuôi CVaR(95%) = {target_math.cvar_95_pct:.2f}%, cắt lỗ chặt tại {stop_px:,.0f}đ (-{loss_vnd:,.0f}đ) để săn sóng lớn {big_wave_tp:,.0f}đ (+{profit_vnd:,.0f}đ).",
+            f"Trụ cột 4 — Hiệu chuẩn Xác suất Thắng Meta-Labeling: {target_wr.summary_vi} | Cắt lỗ chặt tại {stop_px:,.0f}đ (-{loss_vnd:,.0f}đ) để săn sóng lớn {big_wave_tp:,.0f}đ (+{profit_vnd:,.0f}đ).",
         ]
 
         if omni_obj is not None:
@@ -1155,6 +1165,7 @@ class DeepMarketBrain:
             world_knowledge=target_world,
             math_report=target_math,
             omni_intel=omni_obj,
+            winrate_calibration=target_wr,
             symbol_rank=symbol_rank,
             universe_size=total_u,
             top_alternatives=top_peers,

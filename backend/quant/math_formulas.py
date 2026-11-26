@@ -873,6 +873,102 @@ def evaluate_108_math_formulas(
     asym_edge_ratio = max(11.0, adr20_f * 4.2) / max_cap_loss_pct
     add_f("F128", "Tỷ số Ưu thế Khóa lỗ Tối đa 6.2% (Asymmetric Loss-Cap)", dom10, "Paul Tudor Jones 5:1 Asymmetric Rule", asym_edge_ratio, _clamp_score(36.0 + asym_edge_ratio * 22.0))
 
+    dom11 = "11. Tối Ưu Tỷ Lệ Thắng & Định Lượng Phái Sinh"
+    wins_60 = int(np.sum(sr60 > 0.001))
+    tot_60 = max(1, int(np.sum(np.abs(sr60) > 0.001)))
+    bayes_post_wr = ((wins_60 + 6.0) / (tot_60 + 11.0)) * 100.0
+    add_f("F129", "Hậu nghiệm Bayes Beta-Binomial Tỷ lệ Thắng", dom11, "Thomas Bayes & Laplace Shrinkage", bayes_post_wr, _clamp_score(bayes_post_wr * 1.25 - 8.0))
+
+    fwd3_wins = 0
+    fwd3_tot = 0
+    for k_i in range(max(20, n - 90), n - 4):
+        if c[k_i] >= ema20[k_i] and c[k_i] >= o[k_i]:
+            fwd3_tot += 1
+            if c[k_i + 3] > c[k_i] * 1.002:
+                fwd3_wins += 1
+    tb_prec_pct = ((fwd3_wins + 4.0) / (fwd3_tot + 7.0)) * 100.0
+    add_f("F130", "Độ chính xác Rào chắn Ba cạnh T+3 (Triple-Barrier Precision)", dom11, "Marcos López de Prado (2018)", tb_prec_pct, _clamp_score(tb_prec_pct * 1.22 - 6.0))
+
+    rng7_f = (h[-min(7, n) :] - l[-min(7, n) :]) / np.maximum(eps, c[-min(7, n) :])
+    nr7_ratio = float(rng7_f[-1] / (np.mean(rng7_f) + eps))
+    add_f("F131", "Tỷ số Nén Biên độ Hẹp NR7 Toby Crabel", dom11, "Toby Crabel (1990)", nr7_ratio, 90.0 if (nr7_ratio <= 0.75 and up_trend >= 0) else (72.0 if up_trend > 0 else 50.0))
+
+    sma3_f = pd.Series(c).rolling(3, min_periods=1).mean().to_numpy(dtype=float)
+    sma10_f = pd.Series(c).rolling(10, min_periods=2).mean().to_numpy(dtype=float)
+    lbr_osc = float((sma3_f[-1] - sma10_f[-1]) / max(eps, c[-1]) * 100.0)
+    add_f("F132", "Dao động Phái sinh tốc độ cao LBR 3/10", dom11, "Linda Bradford Raschke", lbr_osc, _clamp_score(56.0 + lbr_osc * 14.0))
+
+    q25_px, q75_px = float(np.percentile(c[-w20:], 25)), float(np.percentile(c[-w20:], 75))
+    va_pos = (c[-1] - q25_px) / max(eps, q75_px - q25_px)
+    add_f("F133", "Vị thế Vùng Giá Trị Đấu Giá Market Profile (VAL–VAH)", dom11, "Steidlmayer & Dalton CBOT", va_pos, 88.0 if (0.5 <= va_pos <= 1.6 and green_f > 0) else (44.0 if va_pos < 0 else 58.0))
+
+    cvd_arr = clv_f[-w20:] * v[-w20:]
+    cvd_z = float(np.mean(cvd_arr[-5:]) / (np.std(cvd_arr) + eps)) if len(cvd_arr) >= 6 else 0.0
+    add_f("F134", "Điểm chuẩn Z-Score Dòng lệnh tích lũy CVD", dom11, "Orderflow Microstructure Analytics", cvd_z, _clamp_score(56.0 + cvd_z * 24.0))
+
+    p_hat = float(np.clip(tb_prec_pct / 100.0, 0.05, 0.95))
+    y_actual = 1.0 if simple_r[-1] > 0 else 0.0
+    brier_skill = 1.0 - ((p_hat - y_actual) ** 2) / 0.25
+    add_f("F135", "Điểm Kỹ năng Hiệu chuẩn Xác suất Brier Skill Score", dom11, "Glenn Brier (1950, MWR)", brier_skill, _clamp_score(62.0 + brier_skill * 24.0))
+
+    avg_w_f = float(np.mean(sr60[sr60 > 0])) if np.any(sr60 > 0) else 0.02
+    avg_l_f = abs(float(np.mean(sr60[sr60 < 0]))) + eps if np.any(sr60 < 0) else 0.02
+    b_payoff = avg_w_f / avg_l_f
+    p_win_f = bayes_post_wr / 100.0
+    thorp_kelly = p_win_f - (1.0 - p_win_f) / max(0.2, b_payoff)
+    add_f("F136", "Tiêu chuẩn Tối ưu Vốn Kelly-Thorp Thực Nghiệm", dom11, "John Kelly (1956) & Edward Thorp", thorp_kelly, _clamp_score(54.0 + thorp_kelly * 140.0))
+
+    sprt_llr = float(wins_60 * np.log(0.62 / 0.48) + (tot_60 - wins_60) * np.log(0.38 / 0.52))
+    add_f("F137", "Kiểm định Tỷ số Khả năng Tuần tự Wald SPRT", dom11, "Abraham Wald (1945, AMS)", sprt_llr, _clamp_score(58.0 + sprt_llr * 8.5))
+
+    ema5_f = _ema_np(c, 5)
+    ema13_f = _ema_np(c, 13)
+    ribbon_align = 1.0 if (c[-1] >= ema5_f[-1] >= ema13_f[-1] >= ema20[-1]) else (-1.0 if c[-1] < ema20[-1] else 0.2)
+    add_f("F138", "Độ đồng thuận Dải băng EMA Đa Tầng (5-13-20-50)", dom11, "Daryl Guppy GMMA Alignment", ribbon_align, 91.0 if (ribbon_align >= 1.0 and ema20[-1] >= ema50[-1] * 0.99) else (64.0 if ribbon_align > 0 else 38.0))
+
+    open_drv = float((c[-1] - o[-1]) / max(eps, h[-1] - l[-1]))
+    add_f("F139", "Hệ số Áp đảo Thân nến Thực (Marubozu Body Dominance)", dom11, "Nison & Brooks Bar Strength", open_drv, _clamp_score(55.0 + open_drv * 35.0))
+
+    up_vol = float(np.sum(v[-w20:][simple_r[-w20:] > 0]))
+    dn_vol = float(np.sum(v[-w20:][simple_r[-w20:] < 0])) + eps
+    ud_vol_ratio = up_vol / dn_vol
+    add_f("F140", "Tỷ số Khối lượng Phiên Tăng / Phiên Giảm O'Neil U/D", dom11, "William O'Neil IBD Institutional Accumulation", ud_vol_ratio, _clamp_score(42.0 + ud_vol_ratio * 26.0))
+
+    inside_bar = 1.0 if (n >= 3 and h[-2] <= h[-3] and l[-2] >= l[-3] and c[-1] > h[-2]) else 0.0
+    add_f("F141", "Mô hình Phá vỡ Thanh Nến Nằm Trong (Inside-Bar Breakout)", dom11, "Crabel & Brooks Price Action", inside_bar, 94.0 if inside_bar > 0 else (70.0 if up_trend > 0 else 50.0))
+
+    ret_std = float(np.std(sr60)) + eps
+    sharpe_daily = float(np.mean(sr60) / ret_std * np.sqrt(252.0))
+    info_ratio_hit = p_win_f * sharpe_daily
+    add_f("F142", "Tích số Xác suất Thắng nhân Sharpe (Win-Sharpe Product)", dom11, "Grinold & Kahn Fundamental Law", info_ratio_hit, _clamp_score(55.0 + info_ratio_hit * 22.0))
+
+    hl_mid = 0.5 * (float(np.max(h[-9:])) + float(np.min(l[-9:]))) if n >= 9 else c[-1]
+    kijun_mid = 0.5 * (float(np.max(h[-26:])) + float(np.min(l[-26:]))) if n >= 26 else c[-1]
+    ichi_bull = 1.0 if (c[-1] > hl_mid >= kijun_mid) else (0.3 if c[-1] >= kijun_mid else -0.6)
+    add_f("F143", "Cân bằng Động lượng Goichi Hosoda Ichimoku TK-Cross", dom11, "Goichi Hosoda (1969)", ichi_bull, _clamp_score(60.0 + ichi_bull * 30.0))
+
+    mfe_3 = float(np.max(h[-min(5, n) :]) - c[-min(5, n)]) / max(eps, c[-min(5, n)])
+    mae_3 = float(c[-min(5, n)] - np.min(l[-min(5, n) :])) / max(eps, c[-min(5, n)]) + eps
+    edge_e_ratio = mfe_3 / mae_3
+    add_f("F144", "Tỷ số Lợi thế Đường đi Curtis Faith E-Ratio (MFE/MAE)", dom11, "Curtis Faith Way of the Turtle", edge_e_ratio, _clamp_score(44.0 + min(3.0, edge_e_ratio) * 17.0))
+
+    autocorr1 = float(np.corrcoef(sr60[1:], sr60[:-1])[0, 1]) if len(sr60) >= 8 and np.std(sr60) > eps else 0.0
+    if not np.isfinite(autocorr1):
+        autocorr1 = 0.0
+    pers_sc = 84.0 if (autocorr1 >= 0.05 and simple_r[-1] > 0) else (80.0 if (autocorr1 <= -0.08 and simple_r[-2] < 0 and green_f > 0) else 56.0)
+    add_f("F145", "Khai thác Tự tương quan bậc 1 (Serial Correlation Regime)", dom11, "Lo & MacKinlay (1988, RFS)", autocorr1, pers_sc)
+
+    ulcer_sq = np.mean(((c[-w20:] / np.maximum.accumulate(c[-w20:]) - 1.0) * 100.0) ** 2)
+    ulcer_idx = float(np.sqrt(max(0.0, ulcer_sq)))
+    martin_ratio = float((c[-1] / max(eps, c[-w20]) - 1.0) * 100.0) / max(0.5, ulcer_idx)
+    add_f("F146", "Tỷ số Sinh lời trên Độ loét Sụt giảm Peter Martin", dom11, "Peter Martin (1987, Ulcer Performance Index)", martin_ratio, _clamp_score(54.0 + martin_ratio * 9.0))
+
+    close_near_highs = float(np.mean((c[-5:] - l[-5:]) / np.maximum(eps, h[-5:] - l[-5:]))) if n >= 5 else 0.5
+    add_f("F147", "Mật độ Đóng cửa Vùng Đỉnh 5 Phiên (Closing Thrust Persistence)", dom11, "Institutional Accumulation Persistence", close_near_highs, _clamp_score(28.0 + close_near_highs * 68.0))
+
+    meta_prob_final = 0.50 * bayes_post_wr + 0.50 * tb_prec_pct
+    add_f("F148", "Điểm Hội tụ Xác suất Thắng Thực Nghiệm Tổng Hợp", dom11, "AlphaVN Meta-Calibration Engine v11", meta_prob_final, _clamp_score(meta_prob_final * 1.25 - 6.0))
+
     domain_map: dict[str, list[MathFormulaResult]] = {}
     for item in formulas:
         domain_map.setdefault(item.domain_vi, []).append(item)

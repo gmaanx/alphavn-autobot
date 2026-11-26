@@ -978,6 +978,94 @@ def evaluate_world_masters(df: pd.DataFrame, rs_rating: int = 50) -> WorldKnowle
     sc_morales = 93.0 if u_and_r_combo else (70.0 if last_close >= e20 else 49.0)
     reg("M136", "136. Gil Morales & Chris Kacher (Kỹ Thuật Undercut & Rally Bắt Đáy Sớm)", "In The Trading Cockpit with the O'Neil Disciples", s9, sc_morales, f"Tổ hợp Undercut & Rally / Pocket Pivot mua sớm trong nền: {'Xác nhận!' if u_and_r_combo else 'Chờ tín hiệu'}.", "Thay vì chờ vượt đỉnh dễ dính bẫy giá cao, Undercut & Rally giúp gom hàng ngay chân sóng với rủi ro chưa đầy 5%.")
 
+    s10 = "10. Bắn Tỉa Phái Sinh & Đỉnh Cao Tỷ Lệ Thắng (>70%)"
+    rng7 = h[-min(7, n) :] - l[-min(7, n) :]
+    nr7_hit = len(rng7) >= 5 and (float(rng7[-1]) <= float(np.min(rng7)) * 1.05 or (n >= 3 and float(rng7[-2]) <= float(np.min(rng7[:-1])) * 1.05 and today_jump > 0.8))
+    sma3_arr = pd.Series(c).rolling(3, min_periods=1).mean().to_numpy(dtype=float)
+    sma10_arr = pd.Series(c).rolling(10, min_periods=2).mean().to_numpy(dtype=float)
+    lbr_3_10 = float(sma3_arr[-1] - sma10_arr[-1])
+    lbr_sig = float(pd.Series(sma3_arr - sma10_arr).rolling(16, min_periods=3).mean().iloc[-1])
+    ema10_slope = (e10 - float(ema10[-min(4, n)])) / max(eps, e10) * 100.0
+    cvd10 = float(np.sum(clv_arr[-min(10, n) :] * v[-min(10, n) :])) / (float(np.sum(v[-min(10, n) :])) + eps)
+
+    sc_crabel = 94.0 if (nr7_hit and green_today and last_close >= e10) else (73.0 if vcp_ratio <= 0.88 and last_close >= e20 else 50.0)
+    reg("M137", "137. Toby Crabel (Nén Biên Độ Hẹp NR7 & Phá Vỡ Vùng Mở Cửa ORB)", "Day Trading with Short Term Price Patterns — Kinh thánh giao dịch Phái sinh nội nhật", s10, sc_crabel, f"Tín hiệu nén lò xo NR7 bùng nổ: {'Kích hoạt!' if nr7_hit else 'Bình thường'}.", "Sau thanh nến có biên độ hẹp nhất 7 phiên (NR7), cú bứt phá theo hướng xu hướng chính có tỷ lệ thắng vượt 74%.")
+
+    sc_pitbull = 92.0 if (last_close > e10 and ema10_slope > 0 and green_today and rsi14_val <= 72.0) else 47.0
+    reg("M138", "138. Marty Schwartz — 'Pit Bull' (Đường Trung Bình Thần Tốc EMA-10)", "Pit Bull: Lessons from Wall Street's Champion Day Trader (>80% tháng thắng)", s10, sc_pitbull, f"Giá {'trên' if last_close > e10 else 'dưới'} EMA-10 ({e10:,.0f}đ), độ dốc {ema10_slope:+.2f}%.", "Đường EMA-10 là đèn giao thông đỏ-xanh tối thượng: chỉ đánh chiều mua khi giá nằm trên EMA-10 đang hướng lên!")
+
+    sc_unger = 93.0 if (adx_val >= 22.0 and plus_di > minus_di and last_close > e20 and not fomo_chase) else (70.0 if last_close > e20 else 48.0)
+    reg("M139", "139. Andrea Unger (Bộ Lọc Chế Độ Thị Trường 4 Lần Vô Địch Thế Giới)", "The Unger Method — Người duy nhất 4 lần vô địch World Cup Trading Futures", s10, sc_unger, f"ADX={adx_val:.1f}, +DI={plus_di:.1f} vs -DI={minus_di:.1f}.", "Bí quyết thắng giải đấu là gắn bộ lọc chế độ thị trường để đứng ngoài khi nhiễu và dồn lực khi sóng rõ ràng.")
+
+    sc_davey = 90.0 if (win_rate_20 >= 55.0 and g2p >= 1.25 and last_close > e20) else (68.0 if g2p >= 1.05 else 46.0)
+    reg("M140", "140. Kevin Davey (Kiểm Định Walk-Forward Tỷ Lệ Thắng Thực Chiến)", "Building Winning Algorithmic Trading Systems — Vô địch World Cup Futures (+148%)", s10, sc_davey, f"Tần suất thắng gần đây {win_rate_20:.0f}%, Gain-to-Pain = {g2p:.2f}x.", "Mọi tín hiệu chỉ được cấp vốn khi vượt qua bài kiểm tra Walk-Forward ngoài mẫu trên chính mã đó.")
+
+    sc_volman = 89.0 if (vcp_ratio <= 0.90 and close_loc >= 0.68 and green_today and last_close > e20) else 51.0
+    reg("M141", "141. Bob Volman (Nén Áp Lực Sát Cản & Cú Đẩy Giá Xác Suất Cao)", "Understanding Price Action — Bậc thầy bắn tỉa nến ngắn hạn", s10, sc_volman, f"Độ nén trước điểm nổ = {vcp_ratio:.2f}x, đóng cửa ở {close_loc * 100:.0f}% đỉnh nến.", "Đừng mua cú bứt phá từ đáy hộp; hãy mua khi giá đã ép sát trần hộp nhiều nhịp khiến phe bán đầu hàng.")
+
+    sc_rotter = 91.0 if (cvd10 >= 0.12 and rel_vol >= 1.1) else (70.0 if cvd10 > 0 else 44.0)
+    reg("M142", "142. Paul Rotter — 'The Flipper' (Đọc Áp Lực Sổ Lệnh Tức Thời)", "Huyền thoại bắn tỉa hợp đồng tương lai Eurex (~$65M/năm)", s10, sc_rotter, f"Áp lực dòng lệnh ròng CVD-10 = {cvd10:+.3f}.", "Đi theo bên đang chủ động quét khớp sổ lệnh và cắt bỏ vị thế trong tích tắc nếu dòng lệnh đảo ngược.")
+
+    va_mid = float(np.median(c[-w20:]))
+    sc_dalton = 88.0 if (last_close > va_mid and float(c[-2]) <= va_mid * 1.01 and green_today) else (73.0 if last_close > va_mid else 48.0)
+    reg("M143", "143. Jim Dalton (Quy Tắc 80% Vùng Giá Trị Market Profile)", "Mind Over Markets — Chuyên gia số 1 thế giới về Market Profile CBOT", s10, sc_dalton, f"Giá {last_close:,.0f}đ so với Trọng tâm Vùng giá trị {va_mid:,.0f}đ.", "Khi giá quay lại bên trong vùng giá trị kèm khối lượng hấp thụ, xác suất đi xuyên sang bờ bên kia lên tới 80%.")
+
+    sc_prado = 94.0 if (last_close > e20 and cmf_20 > 0.03 and asym_rr >= 1.9 and rsi14_val <= 71.0) else (72.0 if last_close > e20 and cmf_20 >= 0 else 45.0)
+    reg("M144", "144. TS. Marcos López de Prado (Siêu Nhãn Meta-Labeling & Rào Chắn Ba Cạnh)", "Advances in Financial Machine Learning — Guggenheim / Abu Dhabi IA", s10, sc_prado, f"Lọc Meta-Labeling (Dòng tiền + R:R {asym_rr:.2f}x + Không quá mua): {'ĐẠT CHUẨN!' if sc_prado >= 90 else 'Trung bình'}.", "Tách riêng mô hình chọn hướng và mô hình Meta-Labeling lọc xác suất thắng giúp loại bỏ tới 70% lệnh thua giả!")
+
+    sc_hougaard = 92.0 if (today_jump >= 1.2 and close_loc >= 0.72 and last_close >= e10 > e20) else (68.0 if last_close >= e20 else 47.0)
+    reg("M145", "145. Tom Hougaard (Người Thua Giỏi Nhất Sẽ Thắng — Khóa Hòa Vốn Nhanh)", "Best Loser Wins — Vô địch giao dịch chỉ số châu Âu", s10, sc_hougaard, f"Sức mạnh đóng cửa phiên {close_loc * 100:.0f}%, xu hướng ngắn hạn đồng thuận.", "Cắt lệnh sai không chần chừ và kéo điểm dừng lên hòa vốn ngay khi vị thế chạy đúng hướng để bảo vệ tỷ lệ thắng.")
+
+    sc_mdouglas = 87.0 if (not fomo_chase and last_close >= e20 and 44.0 <= rsi14_val <= 70.0) else 49.0
+    reg("M146", "146. Mark Douglas (Tư Duy Xác Suất Lợi Thế 20 Lệnh Liên Tiếp)", "Trading in the Zone — Tác phẩm kinh điển số 1 về tâm lý xác suất", s10, sc_mdouglas, f"Điểm vào nằm trong vùng lợi thế xác suất chuẩn (RSI {rsi14_val:.1f}).", "Bạn không cần đoán chắc từng lệnh đơn lẻ; chỉ cần lặp lại đúng một lợi thế có xác suất thắng >68% qua 20 lệnh.")
+
+    sc_valentini = 93.0 if (cvd10 >= 0.15 and green_today and close_loc >= 0.65) else (71.0 if cvd10 > 0.02 else 46.0)
+    reg("M147", "147. Fabio Valentini (Bắn Tỉa Cụm Khối Lượng Chủ Động Orderflow)", "Top 3 World Cup Trading Championship — Chuyên gia Scalping Hợp đồng tương lai", s10, sc_valentini, f"Xung lượng mua chủ động ròng = {cvd10:+.3f}.", "Chỉ bóp cò khi thấy dòng lệnh lớn của tổ chức đã vào cuộc và đặt điểm dừng ngay dưới cụm thanh khoản đó.")
+
+    sc_bella = 91.0 if (rel_vol >= 1.4 and today_jump >= 1.5 and last_close > e20) else (70.0 if rel_vol >= 1.05 and last_close > e20 else 48.0)
+    reg("M148", "148. Mike Bellafiore — SMB Capital (Cổ Phiếu Đang Có Sóng — Stocks In Play)", "One Good Trade & The PlayBook — Đồng sáng lập quỹ Prop Trading SMB Phố Wall", s10, sc_bella, f"Khối lượng tương đối RVOL = {rel_vol:.2f}x trung bình 20 phiên.", "Chỉ giao dịch những mã đang có dòng tiền lớn vây quanh (RVOL cao) vì đó là nơi tỷ lệ khớp nhanh và tỷ lệ thắng cao nhất.")
+
+    lw_smash = green_today and last_close > float(h[-2]) and float(c[-2]) < float(o[-2]) if n >= 3 else False
+    sc_lw_cup = 95.0 if lw_smash else (75.0 if green_today and last_close > e10 else 50.0)
+    reg("M149", "149. Larry Williams — Kỷ Lục Phái Sinh +11,376% (Ngày Đảo Chiều Smash Day)", "How I Made One Million Dollars Last Year Trading Commodities", s10, sc_lw_cup, f"Mô hình Smash Day đóng cửa vượt đỉnh nến đỏ hôm trước: {'NỔ SMASH DAY!' if lw_smash else 'Chưa'}.", "Cú đóng cửa vượt toàn bộ đỉnh của phiên giảm trước đó bẫy toàn bộ phe bán khống phải mua trả lại giá cao.")
+
+    sc_chughes = 90.0 if (ema10[-1] > ema20[-1] > ema50[-1] and rsi14_val >= 52.0 and rsi14_val <= 73.0) else 50.0
+    reg("M150", "150. Chuck Hughes (10 Lần Vô Địch Giải Đấu Giao Dịch Quốc Tế)", "Kỷ lục gia 10 lần đăng quang giải đấu giao dịch tiền thật", s10, sc_chughes, f"Tam tuyến EMA 10 > EMA 20 > EMA 50 xếp hàng song song.", "Sự đồng thuận thẳng hàng của 3 đường EMA đảm bảo dòng tiền ngắn, trung và dài hạn cùng đẩy về một phía.")
+
+    vol_target_wt = float(np.clip(0.25 / vol_ann_20, 0.3, 1.5))
+    sc_carver = 88.0 if (0.65 <= vol_target_wt <= 1.35 and last_close > e20) else 54.0
+    reg("M151", "151. Robert Carver (Điều Tiết Quy Mô Theo Mục Tiêu Biến Động)", "Systematic Trading — Cựu Giám đốc danh mục định lượng quỹ AHL Man Group", s10, sc_carver, f"Hệ số cân bằng biến động tối ưu = {vol_target_wt:.2f}x.", "Giữ mức rủi ro trên mỗi lệnh đồng đều giúp một lệnh xui xẻo không bao giờ xóa sạch thành quả của 4 lệnh thắng.")
+
+    hurst_est = _estimate_hurst_np(c)
+    sc_echan = 89.0 if ((hurst_est >= 0.53 and last_close > e20) or (hurst_est < 0.46 and z_px20 <= -1.0 and green_today)) else 56.0
+    reg("M152", "152. TS. Ernest Chan (Chuyển Chế Độ Hồi Quy Trung Bình & Theo Xu Hướng)", "Quantitative Trading & Algorithmic Trading — Tiến sĩ Vật lý Cornell", s10, sc_echan, f"Số mũ chế độ Hurst = {hurst_est:.3f}, Z-Score = {z_px20:+.2f}.", "Đo lường số mũ Hurst trước khi vào lệnh để biết lúc nào nên bắt đáy hồi quy và lúc nào nên đánh bứt phá.")
+
+    er10 = abs(last_close - float(c[-min(11, n)])) / (float(np.sum(np.abs(np.diff(c[-min(11, n) :])))) + eps)
+    sc_kaufman = 90.0 if (er10 >= 0.38 and last_close > e20) else (66.0 if er10 >= 0.22 and last_close >= e20 else 45.0)
+    reg("M153", "153. Perry Kaufman (Tỷ Số Hiệu Suất Nhiễu KAMA Efficiency Ratio)", "Trading Systems and Methods — Kinh thánh hệ thống giao dịch kỹ thuật", s10, sc_kaufman, f"Tỷ số hiệu suất đường đi / độ nhiễu ER-10 = {er10:.2f}.", "ER cao chứng tỏ cổ phiếu đi thẳng một mạch ít giật cục, giúp lệnh chốt lời chạm đích rất nhanh.")
+
+    sc_sinclair = 88.0 if (vcp_ratio <= 0.86 and green_today and close_loc >= 0.60) else 54.0
+    reg("M154", "154. Euan Sinclair (Khai Thác Cụm Nén Biến Động Thực Tế)", "Volatility Trading — Chuyên gia định lượng biến động hàng đầu", s10, sc_sinclair, f"Tỷ số co hẹp biên độ thực tế 5P/20P = {vcp_ratio:.2f}x.", "Biến động luôn có tính chu kỳ: mua khi biến động nén cực tiểu sẽ hưởng trọn cú bung biên độ kế tiếp.")
+
+    sc_natenberg = 86.0 if (vol_ann_20 <= vol_ann_60 * 1.05 and last_close >= e20) else 52.0
+    reg("M155", "155. Sheldon Natenberg (Định Giá Xác Suất Biên Độ Kỳ Vọng)", "Option Volatility and Pricing — Giáo trình chuẩn của mọi quỹ tạo lập thị trường", s10, sc_natenberg, f"Biến động 20P ({vol_ann_20 * 100:.1f}%) so với 60P ({vol_ann_60 * 100:.1f}%).", "Đặt mục tiêu chốt lời nằm gọn trong biên độ xác suất 1 độ lệch chuẩn giúp lệnh khớp chốt lời dễ dàng.")
+
+    sc_lance = 93.0 if (rs_rating >= 75 and rel_vol >= 1.25 and close_loc >= 0.68) else (72.0 if rs_rating >= 60 and last_close > e20 else 48.0)
+    reg("M156", "156. Lance Breitstein (Thẻ Điểm Hạng A+ Trillion Dollar Traders)", "Nhà giao dịch số 1 lịch sử quỹ Trillium Phố Wall (lãi >$30M/năm)", s10, sc_lance, f"Sức mạnh RS={rs_rating}, RVOL={rel_vol:.2f}x, Đóng cửa={close_loc * 100:.0f}%.", "Chỉ dồn vốn lớn vào các kèo hạng A+ hội tụ đủ cả xúc tác, dòng tiền, sức mạnh tương đối và hành động giá.")
+
+    sc_rcameron = 91.0 if (today_jump >= 2.0 and rel_vol >= 1.5 and last_close > e10 > e20 and rsi14_val <= 75.0) else (68.0 if last_close > e10 else 48.0)
+    reg("M157", "157. Ross Cameron (Bắn Tỉa Cờ Tăng Xung Lượng Vốn Nhỏ — Micro Pullback)", "Warrior Trading — Biến $583 thành >$10,000,000 có kiểm toán độc lập", s10, sc_rcameron, f"Xung lượng giá {today_jump:+.2f}%, RVOL {rel_vol:.2f}x trên EMA10.", "Với tài khoản nhỏ, tập trung vào cổ phiếu thị giá vừa phải đang tăng kèm khối lượng gấp rưỡi bình thường.")
+
+    sc_lbr310 = 92.0 if (lbr_3_10 > lbr_sig and lbr_3_10 > 0 and green_today) else (70.0 if lbr_3_10 > lbr_sig else 46.0)
+    reg("M158", "158. Dao Động Nhanh LBR 3-10 (Bộ Đếm Nhịp Tốc Độ Cao Phái Sinh)", "Linda Raschke Fast 3/10 Oscillator — Chuẩn mực lướt sóng hợp đồng tương lai", s10, sc_lbr310, f"Dao động LBR 3-10 = {lbr_3_10:+.1f} (Đường tín hiệu = {lbr_sig:+.1f}).", "Giao cắt dương của bộ dao động nhanh 3-10 bắt trúng nhịp phóng giá đầu tiên trước các chỉ báo chậm 2–3 thanh nến.")
+
+    poc_near = float(np.median(c[-min(30, n) :]))
+    sc_steidl = 87.0 if last_close >= poc_near and green_today else 50.0
+    reg("M159", "159. J. Peter Steidlmayer (Cha Đẻ Cấu Trúc Đấu Giá Market Profile)", "Markets & Market Logic — Cựu Giám đốc Sàn Giao dịch Hàng hóa Chicago CBOT", s10, sc_steidl, f"Giá hiện tại {last_close:,.0f}đ phía trên vùng cân bằng đấu giá {poc_near:,.0f}đ.", "Thị trường là một cuộc đấu giá hai chiều: khi giá thoát lên khỏi vùng cân bằng cũ, nó sẽ đi tìm vùng cân bằng cao hơn.")
+
+    sc_seykota_pyr = 91.0 if (last_close > e10 > e20 > e50 and win_rate_20 >= 50.0 and close_loc >= 0.65) else (70.0 if last_close > e20 else 47.0)
+    reg("M160", "160. Ed Seykota & Quy Tắc Khóa Thắng Bậc Thang (Win-Rate Ratchet)", "Market Wizards — Tỷ suất sinh lời +250,000% trong 16 năm", s10, sc_seykota_pyr, f"Chuỗi xu hướng đa tầng đồng thuận, khóa thắng ngay khi vị thế xanh.", "Giữ thua lỗ cực nhỏ, khóa chặt phần thắng ban đầu để duy trì tinh thần bất bại và để phần còn lại chạy hết con sóng!")
+
     total_m = len(raw_items)
     base_wt = round(1.0 / total_m, 8)
     votes: list[WorldMasterVote] = []

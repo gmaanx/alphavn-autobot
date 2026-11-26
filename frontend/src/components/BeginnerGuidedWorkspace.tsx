@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import {
   Award,
   Bell,
@@ -25,6 +25,7 @@ import {
 import type {
   BeginnerAutopilotPlan,
   BrokerMode,
+  DerivativeTournamentSignal,
   DNSEConnectionStatus,
   DNSEOtpType,
   LiveAutoBotStatus,
@@ -127,6 +128,29 @@ export function BeginnerGuidedWorkspace({
   const [otpCode, setOtpCode] = useState("");
   const [otpFieldError, setOtpFieldError] = useState("");
   const [showReauthOtp, setShowReauthOtp] = useState(false);
+  const [futuresSignal, setFuturesSignal] = useState<DerivativeTournamentSignal | null>(null);
+  const [futuresLoading, setFuturesLoading] = useState(false);
+
+  const loadFuturesSignal = async (forceRefresh = false) => {
+    setFuturesLoading(true);
+    try {
+      const resp = await fetch(`/api/derivatives/signal${forceRefresh ? "?force=true" : ""}`, {
+        credentials: "include",
+      });
+      if (resp.ok) {
+        const raw = (await resp.json()) as { signal?: DerivativeTournamentSignal } & DerivativeTournamentSignal;
+        setFuturesSignal(raw.signal ?? raw);
+      }
+    } catch {
+      setFuturesSignal((prev) => prev);
+    } finally {
+      setFuturesLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadFuturesSignal();
+  }, []);
 
   const inPracticeReplay = Boolean(replay && (replay.running || replay.paused));
   const isLiveMode = brokerMode === "DNSE_LIGHTSPEED_V2" && !inPracticeReplay;
@@ -589,7 +613,7 @@ export function BeginnerGuidedWorkspace({
                 className="border border-hairline bg-panel px-2 py-1 text-xs text-ink"
               >
                 <option value="SAN_SONG_MANH_BAO">Săn sóng xung kích — Liều ăn nhiều toàn sàn (HOSE/HNX/UPCOM)</option>
-                <option value="BAN_TIA_XAC_SUAT_CAO">Bắn tỉa xác suất cao (104 Huyền thoại + 108 Toán)</option>
+                <option value="BAN_TIA_XAC_SUAT_CAO">Bắn tỉa xác suất cao (160 Huyền thoại + 148 Toán + Bayes)</option>
                 <option value="TAP_TRUNG_VON_NHO">Tối ưu vốn nhỏ (200K–5Tr)</option>
                 <option value="CAN_BANG">Cân bằng tiêu chuẩn</option>
                 <option value="AN_TOAN">Cẩn thận (An toàn cao)</option>
@@ -618,7 +642,7 @@ export function BeginnerGuidedWorkspace({
               <XCircle className="h-5 w-5 text-loss" aria-hidden="true" />
             )}
             <h2 className="text-sm font-bold uppercase tracking-wider text-ink">
-              BƯỚC 2 — HÔM NAY NÊN MUA GÌ? (104 HUYỀN THOẠI + 108 CÔNG THỨC TOÁN + 3 AI ĐA LUỒNG)
+              BƯỚC 2 — HÔM NAY NÊN MUA GÌ? (160 HUYỀN THOẠI + 148 CÔNG THỨC TOÁN + HIỆU CHUẨN BAYES)
             </h2>
           </div>
 
@@ -639,7 +663,7 @@ export function BeginnerGuidedWorkspace({
 
         {loading && !plan ? (
           <div className="py-10 text-center text-xs text-muted">
-            Đang huy động đa luồng 104 Huyền thoại thế giới + 108 Công thức Toán học &amp; 3 AI quét toàn sàn...
+            Đang huy động đa luồng 160 Huyền thoại thế giới + 148 Công thức Toán học &amp; Hiệu chuẩn xác suất thắng Bayes...
           </div>
         ) : plan && best ? (
           <div className="mt-3 space-y-4">
@@ -671,7 +695,7 @@ export function BeginnerGuidedWorkspace({
 
                 <div className="border border-hairline bg-panel p-2.5 text-xs">
                   <div className="text-[10px] uppercase text-subtle">
-                    {world?.total_masters ?? 136} Huyền Thoại Thế Giới
+                    {world?.total_masters ?? 160} Huyền Thoại Thế Giới
                   </div>
                   <div className="mt-0.5 font-mono text-base font-bold text-ink tabular-nums">
                     {world ? `${world.bullish_masters_count}/${world.total_masters} Ủng hộ` : "—"}
@@ -683,7 +707,7 @@ export function BeginnerGuidedWorkspace({
 
                 <div className="border border-hairline bg-panel p-2.5 text-xs">
                   <div className="text-[10px] uppercase text-subtle">
-                    {mathReport?.total_formulas ?? 128} Công Thức Toán &amp; Bắt Đáy
+                    {mathReport?.total_formulas ?? 148} Công Thức Toán &amp; Bắt Đáy
                   </div>
                   <div className="mt-0.5 font-mono text-base font-bold text-ink tabular-nums">
                     {mathReport ? `${mathReport.bullish_formulas_count}/${mathReport.total_formulas} Tích cực` : "—"}
@@ -754,8 +778,24 @@ export function BeginnerGuidedWorkspace({
                 </div>
               ) : null}
 
+              {best.winrate_calibration ? (
+                <article className="mt-2.5 [container-type:inline-size] border border-gain/40 bg-panel p-3 text-xs">
+                  <header className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-[11px] font-bold uppercase tracking-wider text-gain">
+                      Lõi Hiệu Chuẩn Xác Suất Thắng Thực Nghiệm Bayes &amp; Meta-Labeling ({best.winrate_calibration.tier_vi})
+                    </h4>
+                    <span className="font-mono text-[11px] font-bold text-ink tabular-nums">
+                      Hậu nghiệm Bayes {best.winrate_calibration.bayesian_win_rate_pct.toFixed(1)}% · Cùng pha {best.winrate_calibration.conditional_regime_win_rate_pct.toFixed(1)}% · Profit Factor {best.winrate_calibration.profit_factor.toFixed(2)}x
+                    </span>
+                  </header>
+                  <p className="mt-1 text-[11px] text-ink">
+                    {best.winrate_calibration.summary_vi} · Mục tiêu tối ưu +{best.winrate_calibration.optimal_tp_pct.toFixed(1)}% · Chốt bảo vệ -{best.winrate_calibration.optimal_sl_pct.toFixed(1)}%
+                  </p>
+                </article>
+              ) : null}
+
               <p className="mt-2.5 text-[11px] text-subtle">
-                Nguyên tắc trung thực định lượng: Không thuật toán nào đảm bảo thắng cứng 100% trước thiên nga đen; Chế độ Bắn Tỉa từ chối &gt;90% kèo nhiễu để chỉ đánh khi cả 104 Huyền thoại + 108 Công thức Toán + 3 AI cùng hội tụ xác suất cao nhất, đồng thời khóa rủi ro bằng lệnh STOP trên máy chủ DNSE.
+                Nguyên tắc trung thực định lượng: Không thuật toán nào đảm bảo thắng cứng 100% trước thiên nga đen; Hệ thống v11.0 dùng Kiểm định Hậu nghiệm Bayes + Meta-Labeling từ chối kèo nhiễu để chỉ đánh khi 160 Huyền thoại + 148 Công thức Toán + 3 AI cùng hội tụ xác suất cao nhất, đồng thời khóa rủi ro bằng lệnh STOP 3 bậc trên máy chủ DNSE.
               </p>
             </div>
 
@@ -1106,6 +1146,82 @@ export function BeginnerGuidedWorkspace({
         </div>
       </section>
 
+      {futuresSignal ? (
+        <article className="[container-type:inline-size] border border-gain/50 bg-panel p-4">
+          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
+            <div className="flex items-center gap-2">
+              <TrendingUp className="h-4 w-4 text-gain" aria-hidden="true" />
+              <h2 className="text-sm font-bold uppercase tracking-wider text-ink">
+                ĐẤU TRƯỜNG PHÁI SINH {futuresSignal.continuous_symbol} ({futuresSignal.krx_order_symbol}) — BẮN TỈA GIẢI TÂN BINH 1.000.000Đ (T+0 HAI CHIỀU)
+              </h2>
+            </div>
+            <span className="border border-gain/50 bg-gain/15 px-2.5 py-1 font-mono text-xs font-bold text-gain tabular-nums">
+              Backtest Thực Nghiệm: {futuresSignal.backtest_5d.win_rate_pct.toFixed(2)}% Thắng ({futuresSignal.backtest_5d.winning_trades}/{futuresSignal.backtest_5d.total_trades} kèo · +{futuresSignal.backtest_5d.total_net_points.toFixed(2)} điểm)
+            </span>
+          </header>
+
+          <div className="mt-3 space-y-3 text-xs">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="border border-hairline bg-canvas p-2.5">
+                <div className="text-[10px] uppercase text-subtle">Tín Hiệu Nến 5 Phút Hiện Tại</div>
+                <div className="mt-0.5 font-mono text-sm font-bold text-gain">{futuresSignal.action_title_vi}</div>
+                <div className="mt-0.5 text-[11px] text-muted tabular-nums">
+                  Xác suất thắng ước tính: {futuresSignal.confidence_win_prob_pct.toFixed(1)}% · Áp lực: {futuresSignal.cvd_pressure_vi}
+                </div>
+              </div>
+              <div className="border border-hairline bg-canvas p-2.5">
+                <div className="text-[10px] uppercase text-subtle">Giá HĐTL &amp; Độ Lệch Basis</div>
+                <div className="mt-0.5 font-mono text-sm font-bold text-ink tabular-nums">
+                  {futuresSignal.futures_price.toFixed(1)} điểm
+                </div>
+                <div className="mt-0.5 text-[11px] text-muted tabular-nums">
+                  VN30: {futuresSignal.vn30_spot_price.toFixed(2)} · Basis: {futuresSignal.basis_points >= 0 ? "+" : ""}{futuresSignal.basis_points.toFixed(2)}
+                </div>
+              </div>
+              <div className="border border-hairline bg-canvas p-2.5">
+                <div className="text-[10px] uppercase text-subtle">Mốc Bắn Tỉa TP1 / TP2 / SL</div>
+                <div className="mt-0.5 font-mono text-sm font-bold text-ink tabular-nums">
+                  Vào {futuresSignal.entry_price.toFixed(1)} · SL {futuresSignal.stop_loss_price.toFixed(1)}
+                </div>
+                <div className="mt-0.5 text-[11px] text-gain tabular-nums">
+                  Khóa thắng TP1 {futuresSignal.tp1_lock_win_price.toFixed(1)} · Gồng TP2 {futuresSignal.tp2_runner_price.toFixed(1)}
+                </div>
+              </div>
+              <div className="border border-hairline bg-canvas p-2.5">
+                <div className="text-[10px] uppercase text-subtle">Ký Quỹ Tối Thiểu 1 Hợp Đồng</div>
+                <div className="mt-0.5 font-mono text-sm font-bold text-ink tabular-nums">
+                  {formatVnd(futuresSignal.min_margin_1_contract_vnd)} đ
+                </div>
+                <div className="mt-0.5 text-[11px] text-muted tabular-nums">
+                  Tỷ lệ ký quỹ DNSE: {futuresSignal.dnse_initial_margin_rate_pct.toFixed(2)}% (Gói #{futuresSignal.dnse_loan_package_id})
+                </div>
+              </div>
+            </div>
+
+            <ul className="space-y-1 border border-hairline bg-canvas p-3 text-[11px] text-muted">
+              {futuresSignal.tournament_playbook_vi.slice(0, 4).map((note, idx) => (
+                <li key={idx} className="text-ink">• {note}</li>
+              ))}
+            </ul>
+          </div>
+
+          <footer className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-3 text-xs">
+            <span className="text-[11px] text-subtle">
+              Điều khiển đặt lệnh LONG / SHORT 2 bước an toàn trực tiếp qua Telegram @gmaanx_alphavn_bot (bấm nút Đấu Trường Phái Sinh hoặc gõ /ps).
+            </span>
+            <button
+              type="button"
+              disabled={futuresLoading}
+              onClick={() => void loadFuturesSignal(true)}
+              className="flex items-center gap-1.5 border border-gain/50 bg-gain/15 px-3 py-1.5 font-mono text-xs font-semibold text-gain hover:bg-gain/25 disabled:opacity-50"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{futuresLoading ? "Đang quét VN30F1M..." : "Làm Mới Tín Hiệu Phái Sinh"}</span>
+            </button>
+          </footer>
+        </article>
+      ) : null}
+
       {world ? (
         <section
           aria-labelledby="legends-104-heading"
@@ -1119,7 +1235,7 @@ export function BeginnerGuidedWorkspace({
                   HỘI ĐỒNG {world.total_masters} HUYỀN THOẠI ĐẦU TƯ, GIẢI NOBEL &amp; QUỸ ĐỊNH LƯỢNG THẾ GIỚI ({best?.symbol})
                 </h2>
                 <p className="text-xs text-muted">
-                  8 trường phái uy tín toàn cầu · {world.bullish_masters_count}/{world.total_masters} ủng hộ mua · {world.bearish_masters_count} cảnh báo tránh · Điểm hội đồng {world.composite_world_score.toFixed(1)}/100
+                  10 trường phái uy tín toàn cầu · {world.bullish_masters_count}/{world.total_masters} ủng hộ mua · {world.bearish_masters_count} cảnh báo tránh · Điểm hội đồng {world.composite_world_score.toFixed(1)}/100
                 </p>
               </div>
             </div>
@@ -1274,7 +1390,7 @@ export function BeginnerGuidedWorkspace({
                   HỆ THỐNG {mathReport.total_formulas} CÔNG THỨC TOÁN ĐỊNH LƯỢNG, KINH TẾ LƯỢNG &amp; XỬ LÝ TÍN HIỆU ({best?.symbol})
                 </h2>
                 <p className="text-xs text-muted">
-                  9 chuyên ngành toán tài chính chuẩn học thuật · {mathReport.bullish_formulas_count}/{mathReport.total_formulas} công thức tích cực · Điểm toán tổng hợp {mathReport.composite_math_score.toFixed(1)}/100
+                  11 chuyên ngành toán tài chính chuẩn học thuật · {mathReport.bullish_formulas_count}/{mathReport.total_formulas} công thức tích cực · Điểm toán tổng hợp {mathReport.composite_math_score.toFixed(1)}/100
                 </p>
               </div>
             </div>
