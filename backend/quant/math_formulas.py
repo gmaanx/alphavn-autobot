@@ -775,6 +775,104 @@ def evaluate_108_math_formulas(
     fib_sc = 84.0 if (0.55 <= fib_pos <= 0.92 and up_trend > 0) else (74.0 if (0.382 <= fib_pos < 0.55 and up_trend >= 0) else (28.0 if fib_pos < 0.25 else 54.0))
     add_f("F108", "Vị thế tỷ lệ vàng Fibonacci 0.382–0.618", dom9, "Harmonic Retracement Geometry", fib_pos, fib_sc)
 
+    dom10 = "10. Bắt Đáy Đảo Chiều & Bảo Vệ Lỗ Tối Đa"
+    d_c2 = np.diff(c[-10:]) if n >= 10 else np.diff(c)
+    g2 = float(np.mean(np.maximum(0.0, d_c2[-2:]))) if len(d_c2) >= 2 else 0.0
+    l2 = float(np.mean(np.maximum(0.0, -d_c2[-2:]))) + eps if len(d_c2) >= 2 else 1.0
+    rsi2_f = 100.0 - (100.0 / (1.0 + g2 / l2))
+    green_f = 1.0 if c[-1] >= o[-1] else 0.0
+    add_f("F109", "Dao động đàn hồi cực ngắn Connors RSI(2)", dom10, "Larry Connors & Alvarez (2009)", rsi2_f, 92.0 if (rsi2_f <= 20.0 and green_f > 0) else (74.0 if (20.0 < rsi2_f <= 75.0 and up_trend > 0) else 48.0))
+
+    prev10_lo_f = float(np.min(l[-min(11, n) : -1])) if n >= 5 else float(l[-1])
+    u2b_flag = 1.0 if (l[-1] <= prev10_lo_f * 1.004 and c[-1] > prev10_lo_f and green_f > 0) else 0.0
+    add_f("F110", "Hàm phát hiện phá đáy giả kéo ngược Trader Vic 2B", dom10, "Victor Sperandeo (1994)", u2b_flag, 95.0 if u2b_flag > 0 else (68.0 if up_trend > 0 else 48.0))
+
+    d_all = np.diff(c, prepend=c[0])
+    up_14 = _ema_np(np.maximum(0.0, d_all), 14)
+    dn_14 = _ema_np(np.maximum(0.0, -d_all), 14) + eps
+    rsi14_series = 100.0 - (100.0 / (1.0 + up_14 / dn_14))
+    rsi_slope5 = float(rsi14_series[-1] - rsi14_series[-min(6, n)])
+    px_slope5 = float((c[-1] / max(eps, c[-min(6, n)]) - 1.0) * 100.0)
+    div_bull = rsi_slope5 - px_slope5 * 1.5
+    add_f("F111", "Độ lệch phân kỳ dương giá - động lượng RSI", dom10, "Andrew Cardwell & Wilder", div_bull, 88.0 if (px_slope5 <= 0.5 and rsi_slope5 >= 2.5 and green_f > 0) else (72.0 if rsi_slope5 > 0 and up_trend > 0 else 48.0))
+
+    macd_line = _ema_np(c, 12) - _ema_np(c, 26)
+    macd_sig = _ema_np(macd_line, 9)
+    macd_hist = macd_line - macd_sig
+    hist_d2 = float(macd_hist[-1] - 2.0 * macd_hist[-2] + macd_hist[-3]) if n >= 4 else 0.0
+    hist_turn = 1.0 if (n >= 3 and macd_hist[-1] > macd_hist[-2] and hist_d2 >= 0) else 0.0
+    add_f("F112", "Đạo hàm bậc 2 điểm uốn MACD Histogram", dom10, "Gerald Appel & Alexander Elder", hist_d2, 89.0 if (hist_turn > 0 and green_f > 0) else (66.0 if macd_hist[-1] > 0 else 42.0))
+
+    span_last = max(eps, float(h[-1] - l[-1]))
+    l_wick = float((min(o[-1], c[-1]) - l[-1]) / span_last)
+    v_ratio20 = float(v[-1] / (np.mean(v[-w20:]) + eps))
+    stop_vol_idx = l_wick * v_ratio20
+    add_f("F113", "Chỉ số Hấp thụ Khối lượng Đáy (Stopping Volume)", dom10, "Richard Wyckoff & Tom Williams VSA", stop_vol_idx, 93.0 if (l_wick >= 0.42 and v_ratio20 >= 1.15 and green_f > 0) else (68.0 if l_wick >= 0.25 else 50.0))
+
+    bb_m = float(np.mean(c[-w20:]))
+    bb_s = float(np.std(c[-w20:])) + eps
+    pct_b = float((c[-1] - (bb_m - 2.0 * bb_s)) / (4.0 * bb_s))
+    add_f("F114", "Vị trí chuẩn hóa Bollinger %B W-Reversal", dom10, "John Bollinger (2001)", pct_b, 88.0 if (0.15 <= pct_b <= 0.82 and green_f > 0 and c[-1] >= bb_m * 0.985) else (34.0 if pct_b > 1.08 else 52.0))
+
+    tr_20 = np.maximum(h[-w20:] - l[-w20:], np.abs(c[-w20:] - np.roll(c[-w20:], 1)))
+    kc_half = 1.5 * float(np.mean(tr_20)) + eps
+    squeeze_ratio = (2.0 * bb_s) / kc_half
+    add_f("F115", "Hệ số Nén Năng Lượng TTM Bollinger-Keltner Squeeze", dom10, "John Carter (2005, Mastering the Trade)", squeeze_ratio, 91.0 if (squeeze_ratio <= 1.05 and c[-1] > bb_m and green_f > 0) else (72.0 if c[-1] > bb_m else 48.0))
+
+    up_tail = float(np.percentile(sr60, 90)) if len(sr60) >= 10 else 0.03
+    dn_tail = abs(float(np.percentile(sr60, 10))) + eps if len(sr60) >= 10 else 0.03
+    tail_convexity = up_tail / dn_tail
+    add_f("F116", "Tỷ số Độ lồi Đuôi Lãi/Lỗ Bất đối xứng (Tail Convexity)", dom10, "Nassim Taleb & Pabrai Convexity", tail_convexity, _clamp_score(40.0 + tail_convexity * 32.0))
+
+    efi_arr = _ema_np(np.diff(c, prepend=c[0]) * v, 2)
+    efi_hook = 1.0 if (n >= 3 and efi_arr[-2] < 0 and efi_arr[-1] > 0) else (0.5 if efi_arr[-1] > 0 else -0.5)
+    add_f("F117", "Móc câu đảo chiều Lực Đẩy Elder Force-2", dom10, "Alexander Elder (1993)", efi_hook, 90.0 if efi_hook >= 1.0 else (72.0 if efi_hook > 0 else 44.0))
+
+    hh14 = float(np.max(h[-14:])) if n >= 14 else float(np.max(h))
+    ll14 = float(np.min(l[-14:])) if n >= 14 else float(np.min(l))
+    will_r = -100.0 * (hh14 - c[-1]) / max(eps, hh14 - ll14)
+    add_f("F118", "Xung lực thoát vùng quá bán Larry Williams %R", dom10, "Larry Williams (1979)", will_r, 86.0 if (-65.0 <= will_r <= -12.0 and green_f > 0) else (36.0 if will_r > -4.0 else 52.0))
+
+    mfi_turn = 1.0 if (22.0 <= mfi14 <= 68.0 and green_f > 0) else 0.0
+    add_f("F119", "Vùng đảo chiều dòng tiền thực Quong-Soudack MFI", dom10, "Quong & Soudack Capitulation Filter", mfi14, 85.0 if mfi_turn > 0 else (35.0 if mfi14 > 84.0 else 52.0))
+
+    clv_f = ((c - l) - (h - c)) / np.maximum(eps, h - l)
+    adl_f = np.cumsum(clv_f * v)
+    chaikin_osc = float(_ema_np(adl_f, 3)[-1] - _ema_np(adl_f, 10)[-1]) / (float(np.mean(v[-w20:])) + eps)
+    add_f("F120", "Dao động Tích lũy/Phân phối Chaikin Oscillator", dom10, "Marc Chaikin (1981)", chaikin_osc, 55.0 + np.clip(chaikin_osc * 18.0, -32.0, 36.0))
+
+    vwap20 = float(np.sum(tp20 * v[-w20:]) / (np.sum(v[-w20:]) + eps))
+    vwap_dev_pct = ((c[-1] - vwap20) / max(eps, vwap20)) * 100.0
+    add_f("F121", "Độ lệch chuẩn giá hồi quy về VWAP-20 tổ chức", dom10, "Berkowitz, Logue & Noser (1988, JF)", vwap_dev_pct, 88.0 if (-2.0 <= vwap_dev_pct <= 4.5 and green_f > 0) else (36.0 if vwap_dev_pct > 11.0 else 52.0))
+
+    adr20_f = float(np.mean((h[-w20:] - l[-w20:]) / np.maximum(eps, l[-w20:]))) * 100.0
+    add_f("F122", "Biên độ nhiên liệu chạy sóng Qullamägi ADR-20%", dom10, "Kristjan Qullamägi Momentum Research", adr20_f, 89.0 if (2.2 <= adr20_f <= 6.8 and up_trend >= 0) else 52.0)
+
+    ret1_pct = float(simple_r[-1] * 100.0)
+    burst_4p = 1.0 if (ret1_pct >= 3.5 and v_ratio20 >= 1.35) else (0.5 if ret1_pct >= 1.5 and v_ratio20 >= 1.1 else 0.0)
+    add_f("F123", "Chỉ số bùng nổ khởi phát sóng StockBee 4% Thrust", dom10, "Pradeep Bonde Momentum Burst", burst_4p, 94.0 if burst_4p >= 1.0 else (75.0 if burst_4p >= 0.5 else 50.0))
+
+    ema10_f = _ema_np(c, 10)
+    wedge_pop = 1.0 if (l[-1] <= ema20[-1] * 1.003 and c[-1] > ema20[-1] and c[-1] >= ema10_f[-1] * 0.995 and green_f > 0) else 0.0
+    add_f("F124", "Tín hiệu rũ thủng rồi lấy lại EMA20 Wedge Pop", dom10, "Oliver Kell (USIC +941%)", wedge_pop, 94.0 if wedge_pop > 0 else (72.0 if c[-1] > ema10_f[-1] > ema20[-1] else 48.0))
+
+    neg_rets = sr60[sr60 < 0]
+    downside_std_pct = float(np.std(neg_rets) * 100.0) if len(neg_rets) >= 3 else 1.5
+    add_f("F125", "Khiên kiểm soát Bán độ lệch chuẩn giảm (Downside Deviation)", dom10, "Sortino & Price (1994, JPM)", downside_std_pct, _clamp_score(92.0 - downside_std_pct * 16.0))
+
+    swing3_lo = float(np.min(l[-min(3, n) :]))
+    stop_dist_pct = ((c[-1] - swing3_lo) / max(eps, c[-1])) * 100.0
+    add_f("F126", "Khoảng cách Cắt lỗ Bất lợi Tối đa 3 Phiên (MAE Shield)", dom10, "John Sweeney Maximum Adverse Excursion", stop_dist_pct, 91.0 if (1.2 <= stop_dist_pct <= 5.8 and green_f > 0) else (42.0 if stop_dist_pct > 9.5 else 60.0))
+
+    sum_gains = float(np.sum(sr60[sr60 > 0]))
+    sum_pains = abs(float(np.sum(sr60[sr60 < 0]))) + eps
+    gpr_schwager = sum_gains / sum_pains
+    add_f("F127", "Hệ số Thu hoạch trên Nỗi đau Schwager Gain-to-Pain", dom10, "Jack Schwager (Market Sense & Nonsense)", gpr_schwager, _clamp_score(35.0 + gpr_schwager * 34.0))
+
+    max_cap_loss_pct = min(6.2, max(2.2, stop_dist_pct))
+    asym_edge_ratio = max(11.0, adr20_f * 4.2) / max_cap_loss_pct
+    add_f("F128", "Tỷ số Ưu thế Khóa lỗ Tối đa 6.2% (Asymmetric Loss-Cap)", dom10, "Paul Tudor Jones 5:1 Asymmetric Rule", asym_edge_ratio, _clamp_score(36.0 + asym_edge_ratio * 22.0))
+
     domain_map: dict[str, list[MathFormulaResult]] = {}
     for item in formulas:
         domain_map.setdefault(item.domain_vi, []).append(item)

@@ -131,7 +131,7 @@ class MultiProviderLLMRouter:
             )
             return interaction.output_text or ""
 
-        raw_text = await asyncio.to_thread(_sync_invoke)
+        raw_text = await asyncio.wait_for(asyncio.to_thread(_sync_invoke), timeout=8.0)
         verdict = AIDecisionVerdict.model_validate_json(_extract_json_object(raw_text))
         return verdict, model_name
 

@@ -784,28 +784,40 @@ class DeepMarketBrain:
         is_aggressive_wave = risk_profile == "SAN_SONG_MANH_BAO"
 
         if is_aggressive_wave:
+            dom10_avg = next(
+                (d.avg_score for d in target_math.domain_summaries if d.domain_code == "DOM_10"),
+                55.0,
+            )
+            has_bull_reversal_candle = any(p.bias == "BULLISH" and p.strength >= 72.0 for p in target_ev["candle_patterns"])
+            bottom_reversal_hit = (
+                (dom10_avg >= 66.0 or target_world.wyckoff_spring_detected)
+                and (has_bull_reversal_candle or target_world.wyckoff_spring_detected or target_world.pocket_pivot_detected)
+                and target_sig.rsi_14 <= 56.0
+            )
             wave_catalyst = (
                 target_world.pocket_pivot_detected
                 or target_world.wyckoff_spring_detected
                 or target_world.bollinger_squeeze_detected
+                or bottom_reversal_hit
                 or target_world.bullish_masters_count >= int(round(total_m * 0.38))
             )
             agg_hit = (
                 not veto_active
                 and (
                     target_master >= 52.0
-                    or (target_master >= 48.5 and (target_world.pocket_pivot_detected or target_world.wyckoff_spring_detected))
+                    or (target_master >= 47.5 and (target_world.pocket_pivot_detected or bottom_reversal_hit))
                 )
                 and wave_catalyst
-                and target_sig.risk_reward_ratio >= 1.20
-                and target_sig.rsi_14 <= 80.0
+                and target_sig.risk_reward_ratio >= 1.25
+                and target_sig.rsi_14 <= 78.0
             )
             if agg_hit:
                 verdict_code: Literal["MUA_NGAY", "MUA_THAM_DO", "CHO_THEM", "KHONG_MUA"] = "MUA_NGAY"
                 should_place = True
+                mode_tag = "Bắt Đáy Rút Chân Đảo Chiều" if bottom_reversal_hit and target_sig.rsi_14 < 50.0 else "Bắt Nhịp Nổ Sóng Toàn Sàn"
                 verdict_title = (
                     f"SĂN SÓNG XUNG KÍCH {sym} ({target_sig.exchange.value}) — "
-                    f"Điểm {target_master:.1f}/100 · Bắt Nhịp Nổ Sóng Toàn Sàn!"
+                    f"Điểm {target_master:.1f}/100 · {mode_tag}!"
                 )
                 alloc_scale = 1.0
             elif not veto_active and target_master >= 43.0:
@@ -898,10 +910,11 @@ class DeepMarketBrain:
         stop_px = target_sig.stop_loss_vnd
         tp_px = target_sig.take_profit_vnd
         if risk_profile == "SAN_SONG_MANH_BAO":
-            stop_px = max(
-                stop_px,
-                round_price_to_tick(entry_px * 0.915, target_sig.exchange, direction="down"),
-            )
+            recent_swing_low = float(df_by_sym[sym]["low"].tail(3).min()) * 0.994
+            tight_floor = round_price_to_tick(entry_px * 0.938, target_sig.exchange, direction="down")
+            tight_ceil_stop = round_price_to_tick(entry_px * 0.976, target_sig.exchange, direction="down")
+            candidate_stop = max(stop_px, round_price_to_tick(recent_swing_low, target_sig.exchange, direction="down"), tight_floor)
+            stop_px = min(candidate_stop, tight_ceil_stop)
             exch_tp_mult = 1.18 if target_sig.exchange == Exchange.UPCOM else (1.14 if target_sig.exchange == Exchange.HNX else 1.11)
             big_wave_tp = max(tp_px, target_world.asymmetric_upside_target_vnd, round_price_to_tick(entry_px * exch_tp_mult, target_sig.exchange, direction="up"))
         else:

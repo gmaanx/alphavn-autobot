@@ -447,11 +447,15 @@ class LiveAutoTradingBot:
                         if sym_df is not None
                         else None
                     )
-                    ai_env = (
-                        await self.ai_analyst.evaluate_signal(sig, vnindex_df=vni_df)
-                        if sig is not None
-                        else None
-                    )
+                    ai_env = None
+                    if sig is not None:
+                        try:
+                            ai_env = await asyncio.wait_for(
+                                self.ai_analyst.evaluate_signal(sig, vnindex_df=vni_df),
+                                timeout=10.0,
+                            )
+                        except Exception:
+                            ai_env = None
                     ai_dec = ai_env.verdict.decision if ai_env else "APPROVE"
 
                     if ai_dec == "VETO":

@@ -42,15 +42,29 @@ def test_500k_micro_budget_world_masters_autopilot_and_sell_advisor(tmp_path: Pa
         assert res1.status_code == 200
         dec1 = res1.json()["decision"]
         assert dec1["budget_vnd"] == 500_000.0
-        assert dec1["world_knowledge"]["total_masters"] == 104
-        assert len(dec1["world_knowledge"]["master_votes"]) == 104
-        assert len(dec1["world_knowledge"]["school_summaries"]) == 8
+        assert dec1["world_knowledge"]["total_masters"] == 136
+        assert len(dec1["world_knowledge"]["master_votes"]) == 136
+        assert len(dec1["world_knowledge"]["school_summaries"]) == 9
         total_wt = sum(v["weight"] for v in dec1["world_knowledge"]["master_votes"])
         assert abs(total_wt - 1.0) < 1e-6
-        assert dec1["math_report"]["total_formulas"] == 108
-        assert len(dec1["math_report"]["formulas"]) == 108
-        assert len(dec1["math_report"]["domain_summaries"]) == 9
+        assert dec1["math_report"]["total_formulas"] == 128
+        assert len(dec1["math_report"]["formulas"]) == 128
+        assert len(dec1["math_report"]["domain_summaries"]) == 10
         assert 15.0 <= dec1["confluence_win_prob_pct"] <= 94.5
+
+        aggr_res = client.post(
+            "/api/advisor/decide",
+            json={
+                "symbol": "HPG",
+                "budget_vnd": 200_000.0,
+                "risk_profile": "SAN_SONG_MANH_BAO",
+                "allow_odd_lot": True,
+                "timeframe": "1D",
+            },
+        )
+        assert aggr_res.status_code == 200
+        aggr_dec = aggr_res.json()["decision"]
+        assert aggr_dec["stop_loss_vnd"] >= aggr_dec["recommended_entry_vnd"] * 0.935
         assert dec1["parallel_workers_used"] >= 2
         assert dec1["world_knowledge"]["weinstein_stage"] in (1, 2, 3, 4)
         assert len(dec1["entrade_steps_vi"]) >= 3

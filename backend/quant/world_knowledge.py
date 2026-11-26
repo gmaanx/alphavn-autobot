@@ -842,6 +842,142 @@ def evaluate_world_masters(df: pd.DataFrame, rs_rating: int = 50) -> WorldKnowle
     sc_steen = 24.0 if fomo_chase else (86.0 if (last_close > e20 and -1.5 <= today_jump <= 4.8 and rsi14_val <= 72.0) else 56.0)
     reg("M104", "104. TS. Brett Steenbarger (Kỷ Luật Tâm Lý Chống Đu Đỉnh FOMO)", "The Psychology of Trading — Huấn luyện viên tâm lý các quỹ đầu cơ Phố Wall", s8, sc_steen, f"Biến động phiên hôm nay {today_jump:+.2f}%: {'Cảnh báo hưng phấn FOMO quá đà!' if fomo_chase else 'Tâm lý điểm vào điềm tĩnh, chuẩn kỷ luật'}.", "Lệnh thua đau đớn nhất luôn xuất phát từ nỗi sợ bỏ lỡ (FOMO) mua đuổi khi giá đã tăng nóng xa nền.")
 
+    s9 = "9. Bắt Đáy Đảo Chiều & Lợi Nhuận Bất Đối Xứng"
+    rsi2_val = _rsi_last(c, 2)
+    rsi5_val = _rsi_last(c, 5)
+    candle_span = max(eps, last_high - last_low)
+    lower_wick_ratio = (min(last_open, last_close) - last_low) / candle_span
+    green_today = last_close >= last_open
+    prev10_low = float(np.min(l[-min(11, n) : -1])) if n >= 5 else last_low
+    undercut_2b = (last_low <= prev10_low * 1.004) and (last_close > prev10_low) and green_today
+    ema20_u_r = (last_low <= e20 * 1.003) and (last_close > e20) and green_today
+    mean20_px = float(np.mean(c[-w20:]))
+    std20_px = float(np.std(c[-w20:])) + eps
+    z_px20 = (last_close - mean20_px) / std20_px
+    rsi14_prev5 = _rsi_last(c[:-5], 14) if n >= 22 else rsi14_val
+    bull_div_rsi = (last_close <= float(c[-min(6, n)]) * 1.015) and (rsi14_val >= rsi14_prev5 + 2.2) and green_today
+    adr20_pct = float(np.mean((h[-w20:] - l[-w20:]) / np.maximum(eps, l[-w20:]))) * 100.0
+    stockbee_burst = (today_jump >= 3.5) and (rel_vol >= 1.35) and (close_loc >= 0.68)
+    prev15_high = float(np.max(h[-min(16, n) : -1])) if n >= 6 else last_high
+    episodic_piv = (today_jump >= 4.0) and (rel_vol >= 1.75) and (last_close >= prev15_high * 0.995)
+    asym_rr = max(0.2, (upside_swing_target - last_close) / max(eps, last_close - max(last_close * 0.938, chandelier_stop * 0.99)))
+
+    sc_templeton = 90.0 if (rsi14_val <= 38.0 and green_today and rel_vol >= 1.1) else (76.0 if (z_px20 <= -1.2 and green_today) else 54.0)
+    reg("M105", "105. Sir John Templeton (Mua Tại Điểm Bi Quan Tột Độ)", "Templeton Growth Fund — Huyền thoại đầu tư ngược dòng vĩ đại nhất thế kỷ 20", s9, sc_templeton, f"RSI-14={rsi14_val:.1f}, nến đảo chiều xanh={green_today} sau nhịp chiết khấu.", "Thị trường giá lên luôn sinh ra từ sự bi quan tột độ khi đám đông hoảng loạn bán tháo xong xuôi.")
+
+    sc_hmarks = 89.0 if (-2.3 <= z_px20 <= -0.9 and green_today and close_loc >= 0.6) else (72.0 if (-0.9 < z_px20 <= 1.2 and last_close >= e20) else 45.0)
+    reg("M106", "106. Howard Marks (Chu Kỳ Con Lắc Tâm Lý Cấp Độ 2)", "The Most Important Thing — Đồng sáng lập Oaktree Capital", s9, sc_hmarks, f"Độ lệch chuẩn con lắc Z-Score 20P = {z_px20:+.2f}σ.", "Khi con lắc tâm lý bị kéo căng quá mức về phía sợ hãi rồi chững lại, lực đàn hồi bật ngược là mạnh nhất.")
+
+    sc_klarman = 91.0 if (lower_wick_ratio >= 0.42 and rel_vol >= 1.15 and close_loc >= 0.58) else (70.0 if lower_wick_ratio >= 0.30 else 50.0)
+    reg("M107", "107. Seth Klarman (Biên An Toàn Hấp Thụ Lực Bán Giải Chấp)", "Margin of Safety — Nhà sáng lập Baupost Group", s9, sc_klarman, f"Tỷ lệ râu nến rút chân hấp thụ dưới = {lower_wick_ratio * 100:.0f}% biên độ phiên.", "Mua lại cổ phiếu từ tay người bị ép bán giải chấp với biên an toàn dày giúp hạn chế tối đa cửa thua.")
+
+    sc_burry = 90.0 if bull_div_rsi else (74.0 if (rsi14_val <= 45.0 and cmf_20 > 0) else 52.0)
+    reg("M108", "108. Michael Burry (Phân Kỳ Đáy Sâu Kèm Xúc Tác Dòng Tiền)", "Scion Asset Management — Nhà đầu tư huyền thoại phim The Big Short", s9, sc_burry, f"Phân kỳ dương RSI tại vùng đáy: {'Xác nhận!' if bull_div_rsi else 'Chưa xuất hiện'}.", "Tìm kiếm những cổ phiếu bị định giá sai lệch cực đoan nhưng dòng tiền thông minh đã âm thầm gom cạn cung.")
+
+    sc_tepper = 88.0 if (ret_20 < -0.04 and today_jump >= 2.2 and rel_vol >= 1.2) else (73.0 if today_jump >= 1.5 and last_close > e20 else 50.0)
+    reg("M109", "109. David Tepper (Xung Lực Phục Hồi Chữ V Sau Rũ Bỏ)", "Appaloosa Management — Tỷ phú đầu cơ đảo chiều vĩ mô hàng đầu Phố Wall", s9, sc_tepper, f"Nhịp bật hôm nay {today_jump:+.2f}% với Vol gấp {rel_vol:.2f}x.", "Khi yếu tố xấu nhất đã phản ánh hết vào giá và nến nổ xung lực đầu tiên xuất hiện, hãy dứt khoát lên tàu.")
+
+    sc_icahn = 85.0 if (last_close <= high_120 * 0.85 and obv_rising and green_today) else (68.0 if obv_rising else 46.0)
+    reg("M110", "110. Carl Icahn (Tích Lũy Gom Hàng Chiết Khấu Sâu)", "Icahn Enterprises — Huyền thoại săn tài sản chiết khấu dưới giá trị", s9, sc_icahn, f"Giá chiết khấu {(1.0 - last_close / max(eps, high_120)) * 100:.1f}% từ đỉnh 120P, OBV đi lên={obv_rising}.", "Mua khi không ai muốn giữ nhưng dòng tiền tích lũy ròng OBV đã bắt đầu dốc lên.")
+
+    sc_bmiller = 84.0 if (rsi5_val <= 35.0 and green_today and close_loc >= 0.65) else (70.0 if last_close > e10 else 48.0)
+    reg("M111", "111. Bill Miller (Độ Đàn Hồi Quá Bán Ngắn Hạn)", "Legg Mason Value Trust — 15 năm liên tiếp đánh bại chỉ số S&P 500", s9, sc_bmiller, f"RSI-5 ngắn hạn = {rsi5_val:.1f}, vị trí đóng cửa = {close_loc * 100:.0f}%.", "Giá giảm mạnh về vùng hỗ trợ cứng làm tăng xác suất bật tăng mạnh hơn chứ không làm tăng rủi ro nếu có điểm dừng lỗ sát.")
+
+    floor_dist_pct = ((last_close - low_120) / max(eps, low_120)) * 100.0
+    sc_watsa = 86.0 if (4.0 <= floor_dist_pct <= 22.0 and last_close >= e20) else (66.0 if floor_dist_pct <= 35.0 else 52.0)
+    reg("M112", "112. Prem Watsa (Bảo Hiểm Sàn Giá Dưới — Convexity)", "Fairfax Financial — 'Warren Buffett của Canada'", s9, sc_watsa, f"Khoảng cách từ nền đáy 120P = +{floor_dist_pct:.1f}%.", "Cấu trúc lệnh hoàn hảo là khi nền hỗ trợ nằm ngay sát bên dưới nhưng bầu trời tăng giá phía trên hoàn toàn rộng mở.")
+
+    sc_pabrai = 93.0 if asym_rr >= 2.4 else (78.0 if asym_rr >= 1.8 else 40.0)
+    reg("M113", "113. Mohnish Pabrai (Triết Lý Dhandho: Ngửa Thắng Lớn, Sấp Lỗ Nhỏ)", "The Dhandho Investor — Bậc thầy cược bất đối xứng rủi ro thấp", s9, sc_pabrai, f"Tỷ số Bất đối xứng Dhandho (Lãi kỳ vọng / Rủi ro sát) = {asym_rr:.2f}x.", "Ngửa thì tôi thắng thật đậm, sấp thì tôi chỉ mất một khoản tiền lẻ không đáng kể!")
+
+    sc_spier = 84.0 if (vcp_ratio <= 0.85 and green_today and rsi14_val <= 66.0) else 55.0
+    reg("M114", "114. Guy Spier (Điểm Cạn Kiệt Áp Lực Bán Kiên Nhẫn)", "The Education of a Value Investor — Aquamarine Fund", s9, sc_spier, f"Độ co hẹp biến động bán VCP = {vcp_ratio:.2f}x.", "Đợi bên bán kiệt sức hoàn toàn trước khi giải ngân giúp tránh bắt dao rơi giữa chừng.")
+
+    sc_greenblatt = 87.0 if (undercut_2b or (ret_5 < -0.02 and today_jump >= 2.0)) else (70.0 if last_close > e20 else 50.0)
+    reg("M115", "115. Joel Greenblatt (Đảo Chiều Tình Huống Đặc Biệt)", "You Can Be a Stock Market Genius — Gotham Capital (+40%/năm suốt 20 năm)", s9, sc_greenblatt, f"Tín hiệu rũ bỏ đặc biệt rồi kéo ngược: {'Kích hoạt!' if undercut_2b else 'Bình thường'}.", "Các nhịp bán tháo kỹ thuật vô lý luôn mở ra cơ hội sinh lời siêu tốc khi lực cầu quay trở lại.")
+
+    sc_schloss = 82.0 if (last_low >= low_120 * 1.01 and floor_dist_pct <= 18.0 and green_today) else 56.0
+    reg("M116", "116. Walter Schloss (Phòng Thủ Vùng Đáy Lịch Sử Đa Tháng)", "WJS Partners — Môn đệ xuất sắc của Benjamin Graham suốt 47 năm", s9, sc_schloss, f"Giữ vững trên đáy dài hạn 120P ({low_120:,.0f}đ).", "Bảo vệ vùng đáy trước tiên, lợi nhuận phía trên sẽ tự khắc tìm đến.")
+
+    sc_whitman = 83.0 if (cmf_20 >= 0.04 and rsi14_val <= 65.0 and last_close >= e20 * 0.99) else 52.0
+    reg("M117", "117. Martin Whitman (Nguyên Tắc An Toàn & Rẻ Có Dòng Tiền Đỡ)", "Third Avenue Value Fund — Huyền thoại đầu tư giá trị phòng thủ", s9, sc_whitman, f"Dòng tiền CMF-20 = {cmf_20:+.3f}, RSI = {rsi14_val:.1f}.", "Rẻ thôi chưa đủ, phải có dòng tiền thực sự nâng đỡ mới đảm bảo an toàn vốn.")
+
+    sc_eveillard = 84.0 if (atr_now / max(eps, last_close) <= 0.038 and last_close >= e20) else 54.0
+    reg("M118", "118. Jean-Marie Eveillard (Độ Bền Cấu Trúc Chịu Đựng Rung Lắc)", "First Eagle Funds — Nhà quản lý quỹ phòng thủ huyền thoại", s9, sc_eveillard, f"Biên độ dao động chuẩn ATR/Giá = {(atr_now / max(eps, last_close)) * 100:.2f}%.", "Không để một biến cố đơn lẻ nào lấy đi quá 6% vốn tài khoản của bạn.")
+
+    sc_bolton = 90.0 if ((undercut_2b or bull_div_rsi) and rel_vol >= 1.1) else (73.0 if (last_close > e20 and e20 >= e50 * 0.99) else 49.0)
+    reg("M119", "119. Anthony Bolton (Chuyên Gia Săn Cổ Phiếu Đảo Chiều Số 1 Châu Âu)", "Investing Against the Tide — Fidelity Special Situations (+19.5%/năm suốt 28 năm)", s9, sc_bolton, f"Hội tụ đảo chiều dòng tiền & biểu đồ: {'Đạt chuẩn Bolton!' if ((undercut_2b or bull_div_rsi) and rel_vol >= 1.1) else 'Đang tích lũy'}.", "Điểm mua đảo chiều vàng xuất hiện khi đồ thị kỹ thuật ngừng giảm ngay cả khi tin xấu vẫn còn trên mặt báo.")
+
+    sc_vic2b = 95.0 if undercut_2b else (72.0 if ema20_u_r else 50.0)
+    reg("M120", "120. Trader Vic — Quy Tắc Bắt Đáy 2B (Phá Đáy Giả Rút Chân)", "Trader Vic II: Principles of Professional Speculation", s9, sc_vic2b, f"Mô hình 2B quét thủng đáy 10P ({prev10_low:,.0f}đ) rồi đóng cửa vượt lại: {'TRÚNG ĐÁY 2B!' if undercut_2b else 'Không'}.", "Quy tắc 2B cho điểm bắt đáy có xác suất nổ cao nhất với điểm cắt lỗ siêu ngắn ngay dưới râu nến vừa quét!")
+
+    w_bottom_ok = n >= 15 and abs(float(np.min(l[-7:])) - float(np.min(l[-15:-7]))) / max(eps, last_close) <= 0.025 and last_close > float(np.max(c[-6:-1]))
+    sc_bulkowski = 91.0 if w_bottom_ok else (72.0 if last_close > e20 else 51.0)
+    reg("M121", "121. Thomas Bulkowski (Thống Kê Mô Hình Hai Đáy W-Bottom)", "Encyclopedia of Chart Patterns — Bách khoa toàn thư thống kê hàng vạn mẫu hình", s9, sc_bulkowski, f"Mẫu hình Hai đáy W-Bottom xác nhận vượt cổ: {'Xác nhận!' if w_bottom_ok else 'Chưa hình thành'}.", "Đáy thứ hai giữ vững ngang đáy thứ nhất kèm nến xanh bứt lên có tỷ lệ thành công vượt 72%.")
+
+    hammer_bar = lower_wick_ratio >= 0.48 and close_loc >= 0.70 and green_today
+    sc_nison = 92.0 if hammer_bar else (75.0 if (green_today and close_loc >= 0.72) else 48.0)
+    reg("M122", "122. Steve Nison (Nến Nhật Búa Đảo Chiều Hammer & Nhấn Chìm Tăng)", "Japanese Candlestick Charting Techniques — Cha đẻ phân tích Nến Nhật phương Tây", s9, sc_nison, f"Nến Búa rút chân Hammer (râu dưới {lower_wick_ratio * 100:.0f}%): {'Xuất hiện đẹp!' if hammer_bar else 'Nến thường'}.", "Một cây nến Hammer rút chân dài tại vùng hỗ trợ là dấu chân trực tiếp của dòng tiền lớn nhảy vào đỡ giá.")
+
+    bb_mid = mean20_px
+    bb_low = bb_mid - 2.0 * std20_px
+    bb_w_turn = (float(np.min(l[-5:])) <= bb_low * 1.015) and (last_close > bb_low * 1.01) and green_today
+    sc_bollinger_w = 91.0 if (bb_w_turn or (bb_squeeze and last_close > bb_mid and green_today)) else 56.0
+    reg("M123", "123. John Bollinger (Đáy Kép Dải Bollinger & Bùng Nổ Nút Thắt)", "Bollinger on Bollinger Bands — Cha đẻ dải băng Bollinger", s9, sc_bollinger_w, f"Chạm dải dưới Bollinger ({bb_low:,.0f}đ) bật lên hoặc mở nút thắt Squeeze: {'Bật mạnh!' if bb_w_turn or bb_squeeze else 'Trung tính'}.", "Chân thứ hai rút lên bên trong dải Bollinger dưới xác nhận áp lực bán đã cạn kiệt.")
+
+    bull_rsi_zone = 40.0 <= rsi14_val <= 68.0 and last_close >= e50 * 0.985 and green_today
+    sc_cbrown = 87.0 if bull_rsi_zone else (35.0 if rsi14_val > 78.0 else 50.0)
+    reg("M124", "124. Constance Brown (Vùng Đệm Hỗ Trợ RSI 40–45 Trong Sóng Tăng)", "Technical Analysis for the Trading Professional — Chuyên gia CMT", s9, sc_cbrown, f"RSI-14={rsi14_val:.1f} trong kênh hỗ trợ xu hướng tăng.", "Trong xu hướng tăng, nhịp chỉnh đưa RSI lùi về vùng 40–45 rồi vòng lên chính là điểm bắt đáy an toàn nhất.")
+
+    sc_cardwell = 88.0 if (bull_div_rsi or (rsi14_val > rsi14_prev5 + 4.0 and last_close > e20)) else 53.0
+    reg("M125", "125. Andrew Cardwell (Đảo Chiều Dương Positive Reversal RSI)", "Bậc thầy hiện đại về xung lượng RSI & dịch chuyển biên độ", s9, sc_cardwell, f"Độ dốc gia tốc RSI 5 phiên = {rsi14_val - rsi14_prev5:+.1f} điểm.", "Khi giá tạo đáy sau cao hơn trong khi RSI rũ sâu hơn rồi bật lên, con sóng kế tiếp sẽ đi rất xa.")
+
+    efi_raw = (c - prev_c_arr) * v
+    efi2 = _ema_arr(efi_raw, 2)
+    elder_dip_buy = (last_close >= e20 * 0.99) and (float(efi2[-2]) < 0 if n >= 3 else False) and (float(efi2[-1]) > 0)
+    sc_elder_dip = 91.0 if elder_dip_buy else (74.0 if float(efi2[-1]) > 0 and last_close > e20 else 48.0)
+    reg("M126", "126. TS. Alexander Elder (Bắt Nhịp Nhúng Đáy Force Index 2 Phiên)", "Come Into My Trading Room — Hệ thống Ba Màn Hình & Force Index", s9, sc_elder_dip, f"Force Index EMA-2 đảo chiều từ âm sang dương trong kênh tăng: {'Điểm mua vàng!' if elder_dip_buy else 'Đang theo dõi'}.", "Màn hình lớn hướng lên, màn hình nhỏ nhúng âm rồi bật dương là điểm kích hoạt có rủi ro thấp nhất.")
+
+    connors_snap = (rsi2_val <= 18.0 and last_close >= s200 * 0.96 and green_today) or (rsi2_val <= 30.0 and ema20_u_r)
+    sc_connors = 93.0 if connors_snap else (74.0 if (25.0 <= rsi2_val <= 75.0 and last_close > e20) else 49.0)
+    reg("M127", "127. Larry Connors (Chiến Thuật Bắt Đáy Siêu Ngắn RSI-2 < 15)", "Short Term Trading Strategies That Work — Nghiên cứu định lượng hàng triệu lệnh", s9, sc_connors, f"Chỉ báo nhạy cực đại RSI(2) = {rsi2_val:.1f}.", "Cổ phiếu khỏe bị bán quá đà khiến RSI(2) rớt sâu rồi nến xanh bật lại cho xác suất thắng ngắn hạn vượt trội.")
+
+    crsi_approx = 0.5 * rsi2_val + 0.5 * rsi5_val
+    sc_alvarez = 89.0 if (crsi_approx <= 28.0 and green_today) else (72.0 if 35.0 <= crsi_approx <= 72.0 and last_close > e20 else 48.0)
+    reg("M128", "128. Cesar Alvarez (Chỉ Số ConnorsRSI Đảo Chiều Cực Đoan)", "High Probability ETF & Equity Trading — Giám đốc nghiên cứu định lượng", s9, sc_alvarez, f"Chỉ số tổng hợp ConnorsRSI = {crsi_approx:.1f}.", "Kết hợp tốc độ RSI cực ngắn và chuỗi phiên giảm liên tiếp để định vị chính xác đáy hoảng loạn.")
+
+    prev20_low_ex = float(np.min(l[-min(21, n) : -1])) if n >= 6 else last_low
+    turtle_soup_buy = (last_low <= prev20_low_ex * 1.003) and (last_close > prev20_low_ex) and green_today
+    holy_grail_buy = (adx_val >= 25.0) and (plus_di > minus_di) and ema20_u_r
+    sc_raschke = 95.0 if (turtle_soup_buy or holy_grail_buy) else (72.0 if last_close > e20 else 50.0)
+    reg("M129", "129. Linda Bradford Raschke (Súp Rùa Turtle Soup & Chén Thánh ADX)", "Street Smarts — Phù thủy giao dịch ngắn hạn Market Wizards", s9, sc_raschke, f"Bẫy phá đáy Súp Rùa={turtle_soup_buy} | Chén Thánh chạm EMA20 bật={holy_grail_buy}.", "Đánh ngược cú phá vỡ giả (Turtle Soup) hoặc đón nhịp hồi về EMA20 khi ADX > 25 mang lại biên lợi nhuận tức thì.")
+
+    high2_pb = n >= 5 and (last_close > last_open) and (last_close > float(h[-2])) and (last_low >= e50 * 0.98)
+    sc_brooks = 88.0 if high2_pb else (68.0 if green_today and last_close >= e20 else 47.0)
+    reg("M130", "130. TS. Al Brooks (Đọc Hành Động Giá Từng Thanh Nến — High-2 Pullback)", "Reading Price Charts Bar by Bar — Bậc thầy Price Action thuần túy", s9, sc_brooks, f"Tín hiệu nến xác nhận vượt đỉnh nến trước sau nhịp chỉnh (High-2): {'Xác nhận!' if high2_pb else 'Chờ'}.", "Luôn đặt lệnh mua khi thanh nến tín hiệu đóng cửa gần đỉnh thanh nến để thị trường tự chứng minh phe mua đã thắng.")
+
+    piv_mid = (float(h[-2]) + float(l[-2]) + float(c[-2])) / 3.0 if n >= 2 else last_close
+    sc_mfisher = 86.0 if (last_close > piv_mid and rel_vol >= 1.15 and green_today) else 52.0
+    reg("M131", "131. Mark Fisher (Hệ Thống Phá Vỡ Vùng Trục Xoay ACD)", "The Logical Trader — Nhà sáng lập MBF Clearing trên sàn NYMEX", s9, sc_mfisher, f"Giá {last_close:,.0f}đ so với Trục xoay Pivot {piv_mid:,.0f}đ.", "Dùng vùng trục xoay mở cửa làm ranh giới sinh tử: giữ trên trục thì tấn công mạnh, thủng trục thì rút quân ngay.")
+
+    lizard_bar = (lower_wick_ratio >= 0.50) and (close_loc >= 0.72) and (last_low <= float(np.min(l[-min(10, n) :])))
+    sc_cooper = 92.0 if (lizard_bar or (today_jump >= 3.0 and last_close > e50 and float(c[-2]) <= e50 * 1.01)) else (70.0 if last_close > e20 else 50.0)
+    reg("M132", "132. Jeff Cooper (Mô Hình Nến Đảo Chiều Lizard & Expansion Pivot)", "Hit & Run Trading — Bậc thầy đánh nhanh thắng nhanh trong ngày", s9, sc_cooper, f"Mô hình Lizard rút chân đáy 10P hoặc Expansion Pivot vượt MA50: {'Kích hoạt!' if lizard_bar else 'Theo dõi'}.", "Đánh du kích Hit & Run: nhảy vào đúng khoảnh khắc nến bùng nổ thoát nền hoặc rút chân cực đại với cắt lỗ siêu chặt.")
+
+    sc_kell = 94.0 if (ema20_u_r and rel_vol >= 1.1) else (80.0 if (last_close > e10 > e20 and vcp_ratio <= 0.90) else 51.0)
+    reg("M133", "133. Oliver Kell (Mô Hình Wedge Pop & Rũ Thủng EMA20 Kéo Ngược)", "Vô địch US Investing Championship 2020 (+941.1%/năm)", s9, sc_kell, f"Rũ thủng EMA20 rồi đóng cửa kéo vượt lại (Undercut & Rally): {'ĐIỂM VÀO VÀNG!' if ema20_u_r else 'Đang vận động'}.", "Cú rũ thủng đường EMA10/20 rũ sạch tay chơi yếu bóng vía rồi kéo xanh trở lại chính là chân con sóng thần.")
+
+    qulla_ok = episodic_piv or (adr20_pct >= 2.6 and last_close > e10 > e20 and vcp_ratio <= 0.85)
+    sc_qulla = 95.0 if qulla_ok else (73.0 if adr20_pct >= 2.2 and last_close > e20 else 48.0)
+    reg("M134", "134. Kristjan Qullamägi (Săn Siêu Cổ ADR Cao & Episodic Pivot)", "Biến $5,000 thành >$80,000,000 nhờ giao dịch bứt phá xung lực", s9, sc_qulla, f"Biên độ nhiên liệu ADR-20 = {adr20_pct:.2f}%/ngày | Episodic Pivot = {episodic_piv}.", "Muốn tài khoản nhỏ nhân nhanh, phải chọn cổ phiếu có biên độ chạy ADR cao bứt phá khỏi nền phẳng với cắt lỗ ngay đáy phiên.")
+
+    sc_stockbee = 94.0 if stockbee_burst else (72.0 if (today_jump >= 1.8 and rel_vol >= 1.15) else 50.0)
+    reg("M135", "135. Pradeep Bonde — StockBee (Cú Nổ Xung Lực 4% Khởi Phát Sóng)", "StockBee Momentum Burst — Người thầy đào tạo các nhà vô địch USIC", s9, sc_stockbee, f"Cú nổ giá {today_jump:+.2f}% kèm Vol {rel_vol:.2f}x: {'NỔ XUNG LỰC!' if stockbee_burst else 'Bình thường'}.", "Mọi siêu sóng 30%–50% đều bắt đầu bằng một thanh nến nổ giá >= 3.5%–4% kèm khối lượng đột biến từ nền yên ắng.")
+
+    u_and_r_combo = undercut_2b or ema20_u_r or pocket_pivot
+    sc_morales = 93.0 if u_and_r_combo else (70.0 if last_close >= e20 else 49.0)
+    reg("M136", "136. Gil Morales & Chris Kacher (Kỹ Thuật Undercut & Rally Bắt Đáy Sớm)", "In The Trading Cockpit with the O'Neil Disciples", s9, sc_morales, f"Tổ hợp Undercut & Rally / Pocket Pivot mua sớm trong nền: {'Xác nhận!' if u_and_r_combo else 'Chờ tín hiệu'}.", "Thay vì chờ vượt đỉnh dễ dính bẫy giá cao, Undercut & Rally giúp gom hàng ngay chân sóng với rủi ro chưa đầy 5%.")
+
     total_m = len(raw_items)
     base_wt = round(1.0 / total_m, 8)
     votes: list[WorldMasterVote] = []
@@ -925,12 +1061,12 @@ def evaluate_when_to_sell_position(
     gross_pct = ((last_px - buy_price_vnd) / buy_price_vnd) * 100.0 if buy_price_vnd > 0 else 0.0
     net_pnl = (last_px * 0.9987 - buy_price_vnd * 1.0003) * quantity
 
-    hard_stop = round(buy_price_vnd * 0.935 / 50.0) * 50.0
+    hard_stop = round(buy_price_vnd * 0.940 / 50.0) * 50.0
     smart_trailing = round(
         max(
             hard_stop,
             min(world.chandelier_trailing_stop_vnd, last_px * 0.985),
-            buy_price_vnd * 1.005 if gross_pct >= 6.0 else hard_stop,
+            buy_price_vnd * 1.006 if gross_pct >= 4.5 else hard_stop,
         )
         / 50.0
     ) * 50.0
