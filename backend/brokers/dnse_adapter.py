@@ -653,17 +653,23 @@ class DNSELightSpeedAdapter(BrokerAdapter):
             if not isinstance(stock_bal, dict):
                 stock_bal = {}
 
-            self._available_cash_vnd = float(
+            raw_avail_cash = float(
                 stock_bal.get("availableCash")
                 if stock_bal.get("availableCash") is not None
                 else stock_bal.get("withdrawableCash", 0.0)
             )
+            secure_amt = float(stock_bal.get("secureAmount") or 0.0)
+            self._order_secured_vnd = float(stock_bal.get("orderSecured") or 0.0)
             self._total_cash_vnd = float(
                 stock_bal.get("totalCash")
                 if stock_bal.get("totalCash") is not None
-                else self._available_cash_vnd
+                else max(0.0, raw_avail_cash - secure_amt)
             )
-            self._order_secured_vnd = float(stock_bal.get("orderSecured") or 0.0)
+            if secure_amt > 0 or stock_bal.get("totalCash") is not None:
+                net_after_secure = max(0.0, raw_avail_cash - secure_amt - self._order_secured_vnd)
+                self._available_cash_vnd = min(self._total_cash_vnd, net_after_secure)
+            else:
+                self._available_cash_vnd = raw_avail_cash
             self._total_debt_vnd = float(stock_bal.get("totalDebt") or 0.0)
 
             raw_positions = (
@@ -848,6 +854,21 @@ class DNSELightSpeedAdapter(BrokerAdapter):
                 )
 
             self._last_orders = mapped_orders
+            if self.state_store is not None and self._order_secured_vnd <= 0:
+                mapped_ids = {m.order_id for m in mapped_orders}
+                for loc_o in self.state_store.list_orders(limit=25):
+                    if loc_o.mode == self.mode_name and loc_o.status == OrderStatus.PENDING and loc_o.order_id not in mapped_ids:
+                        h_match = next((h for h in holdings if h.symbol == loc_o.symbol and h.total_qty >= loc_o.quantity), None)
+                        if h_match is not None and loc_o.side == OrderSide.BUY:
+                            filled_loc = loc_o.model_copy(
+                                update={
+                                    "status": OrderStatus.FILLED,
+                                    "fill_price_vnd": h_match.avg_cost_vnd,
+                                    "reason": f"ĐÃ KHỚP THẬT TRÊN ENTRADE X (#{loc_o.order_id} @ {h_match.avg_cost_vnd:,.0f}đ)",
+                                    "updated_at": now_ict,
+                                }
+                            )
+                            self.state_store.save_order(filled_loc)
 
             explicit_nav = float(stock_bal.get("netAssetValue") or 0.0)
             computed_nav = max(0.0, self._total_cash_vnd + total_mkt_val - self._total_debt_vnd)

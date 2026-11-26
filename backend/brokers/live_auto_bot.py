@@ -291,7 +291,7 @@ class LiveAutoTradingBot:
             vni_df = bulk_loaded.get("VNINDEX")
             if vni_df is None or len(vni_df) < 40:
                 vni_df = self.data_service.ensure_symbol_history("VNINDEX", timeframe="1D", min_bars=60)
-            eff_budget = max(20_000.0, portfolio.cash_vnd)
+            eff_budget = max(5_000.0, portfolio.cash_vnd)
 
             plan = self.deep_brain.build_beginner_autopilot_plan(
                 budget_vnd=eff_budget,
@@ -520,9 +520,15 @@ class LiveAutoTradingBot:
                         else:
                             self._last_action_vi = f"Số dư {portfolio.cash_vnd:,.0f}đ chưa đủ mua 1 cp {bp.symbol} @ {fast_entry_px:,.0f}đ."
                 elif not executed_orders:
+                    held_txt = (
+                        ", ".join(f"{h.symbol} ({h.total_qty} cp)" for h in portfolio.holdings if h.total_qty > 0)
+                        if portfolio.holdings
+                        else "Chưa giữ mã nào"
+                    )
                     self._last_action_vi = (
-                        f"Đang quét {len(bars_by_sym)} mã 3 sàn ({now_ict.strftime('%H:%M:%S')}): {plan.market_status_badge_vi} — "
-                        f"Chưa có mã nổ vol đủ chuẩn xung kích, giữ nguyên {portfolio.cash_vnd:,.0f}đ."
+                        f"Tự động quét vòng #{self._scan_count} ({now_ict.strftime('%H:%M:%S')} · {len(bars_by_sym)} mã 3 sàn): "
+                        f"Đang nắm giữ [{held_txt}] | Tiền mặt còn lại: {portfolio.cash_vnd:,.0f}đ — "
+                        f"Ứng viên kế tiếp: {bp.symbol} ({bp.master_score:.1f}/100đ)."
                     )
 
             updated_port = await self.dnse_adapter.sync_live_state(force=bool(executed_orders))

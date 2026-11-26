@@ -1146,22 +1146,24 @@ class DeepMarketBrain:
             risk_profile=risk_profile,
             allow_odd_lot=allow_odd_lot,
         )
+        held_syms = {h.symbol.upper() for h in current_holdings if h.total_qty > 0}
+        candidate_pool = [p for p in probe.top_alternatives if p.symbol.upper() not in held_syms] or list(probe.top_alternatives)
         affordable_multi = [
             p.symbol
-            for p in probe.top_alternatives
-            if p.price_vnd * 2.02 <= budget_vnd * 0.92
+            for p in candidate_pool
+            if p.price_vnd * 2.02 <= budget_vnd * 0.96
         ]
         affordable_single = [
             p.symbol
-            for p in probe.top_alternatives
-            if p.price_vnd * 1.01 <= budget_vnd * 0.95
+            for p in candidate_pool
+            if p.price_vnd * 1.015 <= budget_vnd * 0.985
         ]
         if affordable_multi:
             best_sym = affordable_multi[0]
         elif affordable_single:
             best_sym = affordable_single[0]
         else:
-            best_sym = probe.top_alternatives[0].symbol if probe.top_alternatives else seed_sym
+            best_sym = candidate_pool[0].symbol if candidate_pool else seed_sym
         best_decision = (
             probe
             if best_sym == seed_sym
