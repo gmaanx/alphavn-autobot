@@ -1,6 +1,8 @@
 import asyncio
 from datetime import datetime
 import re
+import subprocess
+import sys
 from typing import Any, Literal
 
 import httpx
@@ -80,7 +82,7 @@ class TelegramControllerBot:
                     {"text": "📊 Số Dư & Cổ Phiếu", "callback_data": "cb:status"},
                 ],
                 [
-                    {"text": "🔎 Quét 104 Huyền Thoại", "callback_data": "cb:scan"},
+                    {"text": "🔎 Quét Toàn Sàn 3 Sàn", "callback_data": "cb:scan"},
                     {"text": "🛡️ Lệnh STOP DNSE", "callback_data": "cb:stops"},
                 ],
                 [
@@ -93,8 +95,32 @@ class TelegramControllerBot:
                         "callback_data": "cb:toggle_ks",
                     },
                 ],
+                [
+                    {"text": "🔌 Tắt Nguồn Laptop", "callback_data": "cb:ask_shutdown"},
+                ],
             ]
         }
+
+    def _execute_windows_shutdown(self, abort: bool = False) -> bool:
+        if sys.platform != "win32":
+            return False
+        args = ["shutdown.exe", "/a"] if abort else ["shutdown.exe", "/s", "/t", "15"]
+        res = subprocess.run(args, capture_output=True, text=True, check=False)
+        return res.returncode == 0
+
+    async def _handle_ask_shutdown(self, chat_id: str) -> None:
+        msg = (
+            "⚠️ XÁC NHẬN TẮT HẲN NGUỒN LAPTOP TỪ XA?\n\n"
+            "• Lưu ý: Khi tắt hẳn nguồn Laptop, Robot trên máy sẽ ngừng quét mua mới (nhưng các lệnh STOP bảo vệ cổ phiếu đã cài trên máy chủ DNSE vẫn hoạt động 24/7).\n"
+            "• Bạn có chắc chắn muốn tắt hẳn nguồn Laptop sau 15 giây không?"
+        )
+        markup = {
+            "inline_keyboard": [
+                [{"text": "🔴 XÁC NHẬN TẮT HẲN MÁY (15s)", "callback_data": "cb:confirm_shutdown"}],
+                [{"text": "❌ Hủy — Giữ Máy Chạy Tiếp", "callback_data": "cb:cancel_shutdown"}],
+            ]
+        }
+        await self.send_message(msg, chat_id=chat_id, reply_markup=markup)
 
     async def send_message(
         self,
@@ -261,34 +287,61 @@ class TelegramControllerBot:
         chat_id: str,
         code: str,
         otp_type: Literal["email_otp", "smart_otp"],
+        auto_fallback: bool = False,
     ) -> None:
-        try:
-            st = await self.dnse_adapter.verify_otp_for_trading_token(passcode=code, otp_type=otp_type)
+        used_type: Literal["email_otp", "smart_otp"] = otp_type
+        st: dict[str, Any] | None = None
+        last_err: Exception | None = None
+
+        candidates: list[Literal["email_otp", "smart_otp"]] = [otp_type]
+        if auto_fallback:
+            other: Literal["email_otp", "smart_otp"] = "smart_otp" if otp_type == "email_otp" else "email_otp"
+            candidates.append(other)
+
+        for cand in candidates:
+            try:
+                st = await self.dnse_adapter.verify_otp_for_trading_token(passcode=code, otp_type=cand)
+                used_type = cand
+                self._preferred_otp_type = cand
+                break
+            except Exception as exc:
+                last_err = exc
+                continue
+
+        if st is not None:
             mins = int(st.get("trading_token_minutes_left", 480))
             cash = float(st.get("available_cash_vnd", 0.0))
             bot_on = self.auto_bot.status().enabled
+            method_label = "Email OTP" if used_type == "email_otp" else "Smart OTP"
             msg = (
-                f"🔓 MỞ KHÓA THÀNH CÔNG PHIÊN GIAO DỊCH THẬT 8 TIẾNG ({mins} phút)!\n"
+                f"🔓 MỞ KHÓA THÀNH CÔNG PHIÊN GIAO DỊCH THẬT 8 TIẾNG ({mins} phút · {method_label})!\n"
                 f"• Số dư tiền thật sẵn sàng: {cash:,.0f} đ\n"
                 f"• Trạng thái Robot Tự Động: {'🟢 ĐANG BẬT — tự canh mua & bán suốt cả ngày!' if bot_on else '⚪ Đang tắt (nhắn /bot on để bật)'}\n"
                 "• Bạn có thể cất điện thoại đi làm việc khác, khi có lệnh mua/bán Robot sẽ tự báo chi tiết về Telegram!"
             )
             await self.send_message(msg, chat_id=chat_id, reply_markup=self._main_keyboard())
-        except Exception as exc:
-            await self.send_message(
-                f"❌ Mở khóa OTP thất bại: {exc}\nHãy bấm gửi lại mã mới bằng lệnh /otp hoặc lấy mã mới trên app Entrade X.",
-                chat_id=chat_id,
-                reply_markup=self._main_keyboard(),
-            )
+            return
+
+        await self.send_message(
+            f"❌ Mở khóa OTP thất bại: {last_err}\n\n"
+            "💡 Mẹo kiểm tra nhanh:\n"
+            "1. Trong Gmail, các thư OTP của DNSE hay bị gom chung 1 chuỗi — bạn nhớ cuộn xuống BỨC THƯ MỚI NHẤT ở dưới cùng!\n"
+            "2. Chỉ bấm nút [📧 Gửi Email OTP] ĐÚNG 1 LẦN (bấm lần 2 sẽ hủy mã của thư cũ).\n"
+            "3. Nếu lấy mã trên app Entrade X thì gõ thẳng 6 số mới nhất (Bot đã tự động thử cả Email OTP lẫn Smart OTP).",
+            chat_id=chat_id,
+            reply_markup=self._main_keyboard(),
+        )
 
     async def _handle_scan_now(self, chat_id: str) -> None:
-        await self.send_message("🔎 Đang quét đa luồng 104 Huyền thoại + 108 Công thức Toán + 3 AI...", chat_id=chat_id)
+        await self.send_message("🔎 Đang quét xung kích toàn sàn 3 sàn (HOSE + HNX + UPCOM) với 104 Huyền thoại + 108 Toán...", chat_id=chat_id)
         try:
             res = await self.auto_bot.run_cycle(manual_trigger=True)
             plan = res.get("plan", {})
             bp = plan.get("best_pick", {}) if isinstance(plan, dict) else {}
             executed = res.get("executed_orders", [])
             sym = str(bp.get("symbol", "VN"))
+            exch = str(bp.get("exchange", "HOSE"))
+            u_size = int(bp.get("universe_size", 0))
             score = float(bp.get("master_score", 0.0))
             conf = float(bp.get("confluence_win_prob_pct", 50.0))
             entry_px = float(bp.get("recommended_entry_vnd", 0.0))
@@ -300,12 +353,12 @@ class TelegramControllerBot:
             lat = float(plan.get("compute_latency_ms", 0.0)) if isinstance(plan, dict) else 0.0
 
             msg = (
-                f"⚡ KẾT QUẢ QUÉT SÀN ({lat:.0f} ms):\n"
+                f"⚡ KẾT QUẢ QUÉT XUNG KÍCH {u_size} MÃ TOÀN SÀN ({lat:.0f} ms):\n"
                 f"• Thị trường: {badge}\n"
-                f"• Mã mạnh số #1: {sym} — {score:.1f}/100đ (Hội tụ 4 trụ cột: {conf:.1f}%)\n"
-                f"• Phán quyết Bắn tỉa: {verdict}\n"
+                f"• Mã nổ xung lực số #1: {sym} ({exch}) — {score:.1f}/100đ (Hội tụ: {conf:.1f}%)\n"
+                f"• Phán quyết Săn Sóng: {verdict}\n"
                 f"• Phương án dự kiến: {qty} cp @ {entry_px:,.0f}đ | Chốt lời: {tp_px:,.0f}đ | Cắt lỗ: {sl_px:,.0f}đ\n"
-                f"• Số lệnh thật vừa khớp trong vòng này: {len(executed) if isinstance(executed, list) else 0}"
+                f"• Số lệnh thật vừa đặt trong vòng này: {len(executed) if isinstance(executed, list) else 0}"
             )
             await self.send_message(msg, chat_id=chat_id, reply_markup=self._main_keyboard())
         except Exception as exc:
@@ -348,6 +401,41 @@ class TelegramControllerBot:
                 else:
                     self.risk_manager.trigger_kill_switch("Kích hoạt từ Telegram điện thoại")
                     await self.send_message("🛑 ĐÃ KÍCH HOẠT KHÓA KHẨN CẤP — Tạm ngừng mọi lệnh MUA mới!", chat_id=chat_id, reply_markup=self._main_keyboard())
+            elif cb_data == "cb:ask_shutdown":
+                await self._handle_ask_shutdown(chat_id)
+            elif cb_data == "cb:cancel_shutdown":
+                await self.send_message(
+                    "✅ Đã hủy thao tác — Laptop và Robot vẫn tiếp tục chạy bình thường!",
+                    chat_id=chat_id,
+                    reply_markup=self._main_keyboard(),
+                )
+            elif cb_data == "cb:confirm_shutdown":
+                self.state_store.log_audit(
+                    category="TELEGRAM_SHUTDOWN",
+                    severity="WARNING",
+                    message=f"Chủ tài khoản xác nhận tắt nguồn Laptop từ xa qua Telegram (chat_id={chat_id})",
+                    payload={"chat_id": chat_id},
+                )
+                abort_markup = {
+                    "inline_keyboard": [
+                        [{"text": "🛟 HỦY TẮT MÁY KHẨN CẤP (TRONG 15s)", "callback_data": "cb:abort_shutdown"}],
+                    ]
+                }
+                await self.send_message(
+                    "🔌 ĐÃ NHẬN LỆNH TẮT HẲN NGUỒN!\n"
+                    "Laptop Windows của bạn sẽ tắt nguồn sau 15 giây.\n"
+                    "👉 Nếu bấm nhầm, bấm ngay nút [🛟 HỦY TẮT MÁY KHẨN CẤP] bên dưới trong 15 giây!",
+                    chat_id=chat_id,
+                    reply_markup=abort_markup,
+                )
+                self._execute_windows_shutdown(abort=False)
+            elif cb_data == "cb:abort_shutdown":
+                self._execute_windows_shutdown(abort=True)
+                await self.send_message(
+                    "🛟 ĐÃ HỦY TẮT NGUỒN KHẨN CẤP! Laptop và Robot tiếp tục hoạt động bình thường.",
+                    chat_id=chat_id,
+                    reply_markup=self._main_keyboard(),
+                )
             return
 
         message = update.get("message")
@@ -383,7 +471,8 @@ class TelegramControllerBot:
                 "/unlock 123456 — Mở khóa bằng Email OTP (hoặc gõ thẳng 6 số)\n"
                 "/smart 123456 — Mở khóa bằng Smart OTP app Entrade X\n"
                 "/sodu — Xem tiền mặt & cổ phiếu thật\n"
-                "/quet — Quét sàn 104 Huyền thoại ngay\n"
+                "/quet — Quét sàn 3 sàn ngay\n"
+                "/tatmay — Tắt nguồn Laptop từ xa (xác nhận 2 lớp)\n"
                 "/stop — Khóa khẩn cấp ngừng mua | /resume — Mở lại"
             )
             await self.send_message(welcome, chat_id=chat_id, reply_markup=self._main_keyboard())
@@ -407,7 +496,7 @@ class TelegramControllerBot:
         elif cmd == "/smart" and len(parts) >= 2:
             await self._handle_otp_verify(chat_id, parts[1], "smart_otp")
         elif OTP_DIGITS_RE.match(text):
-            await self._handle_otp_verify(chat_id, text, self._preferred_otp_type)
+            await self._handle_otp_verify(chat_id, text, self._preferred_otp_type, auto_fallback=True)
         elif cmd in ("/status", "/sodu"):
             txt = await self._build_status_text()
             await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
@@ -437,6 +526,15 @@ class TelegramControllerBot:
         elif cmd == "/resume":
             self.risk_manager.reset_kill_switch()
             await self.send_message("✅ Đã GỠ Khóa Khẩn Cấp — Robot hoạt động lại bình thường!", chat_id=chat_id, reply_markup=self._main_keyboard())
+        elif cmd == "/tatmay":
+            await self._handle_ask_shutdown(chat_id)
+        elif cmd == "/huytatmay":
+            self._execute_windows_shutdown(abort=True)
+            await self.send_message(
+                "🛟 Đã gửi lệnh hủy tắt nguồn Laptop (`shutdown /a`).",
+                chat_id=chat_id,
+                reply_markup=self._main_keyboard(),
+            )
         else:
             await self.send_message(
                 "Mình chưa rõ lệnh này — bạn bấm nút bên dưới hoặc gõ thẳng 6 số OTP để mở khóa nhé!",

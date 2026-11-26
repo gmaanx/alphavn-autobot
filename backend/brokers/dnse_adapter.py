@@ -106,8 +106,11 @@ def format_dnse_error_vi(status_code: int, raw_body: Any) -> str:
             "Phương thức OTP chưa khớp với cài đặt tài khoản Entrade X của bạn "
             "(Hãy đổi sang Smart OTP lấy 6 số trên app Entrade X điện thoại hoặc Email OTP tương ứng)."
         )
-    if "invalid_otp" in low_msg or "otp is not valid" in low_msg or "wrong otp" in low_msg:
-        return "Mã OTP không đúng hoặc đã hết hạn 30 giây. Vui lòng lấy mã OTP mới trên app Entrade X và nhập lại."
+    if "invalid_otp" in low_msg or "otp is not valid" in low_msg or "wrong otp" in low_msg or "otp" in low_msg and "expired" in low_msg:
+        return (
+            f"Mã OTP không khớp hoặc đã hết hiệu lực ({code_str or msg_str}). "
+            "Lưu ý: Nếu dùng Email OTP hãy kéo xuống TIN NHẮN MỚI NHẤT Ở CUỐI chuỗi email trong Gmail; nếu dùng Smart OTP hãy lấy 6 số mới nhất trên app Entrade X."
+        )
     if "handoff_otp_expired" in low_msg:
         return "Yêu cầu xác nhận trên app DNSE đã hết hạn. Vui lòng thử lại."
     if "handoff_otp_rejected" in low_msg:

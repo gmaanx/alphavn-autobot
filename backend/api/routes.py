@@ -35,7 +35,12 @@ from backend.core.models import (
     PortfolioSummary,
 )
 from backend.core.vn_rules import ICT_TZ, to_ict
-from backend.data.vnstock_service import KNOWN_SYMBOL_METADATA, VNStockDataService, resolve_symbol_exchange
+from backend.data.vnstock_service import (
+    KNOWN_SYMBOL_METADATA,
+    VNStockDataService,
+    get_symbol_metadata,
+    resolve_symbol_exchange,
+)
 from backend.quant.backtester import BacktestConfig, WalkForwardBacktester
 from backend.quant.deep_brain import DeepMarketBrain
 from backend.quant.features import compute_causal_indicators
@@ -93,14 +98,26 @@ class AccountResetPayload(BaseModel):
 class BudgetAdvisorRequest(BaseModel):
     symbol: str = "HPG"
     budget_vnd: float = Field(default=500_000.0, gt=0)
-    risk_profile: Literal["AN_TOAN", "CAN_BANG", "TAP_TRUNG_VON_NHO", "BAN_TIA_XAC_SUAT_CAO"] = "CAN_BANG"
+    risk_profile: Literal[
+        "AN_TOAN",
+        "CAN_BANG",
+        "TAP_TRUNG_VON_NHO",
+        "BAN_TIA_XAC_SUAT_CAO",
+        "SAN_SONG_MANH_BAO",
+    ] = "CAN_BANG"
     allow_odd_lot: bool = True
     timeframe: str = "1D"
 
 
 class AutopilotRequest(BaseModel):
     budget_vnd: float = Field(default=500_000.0, gt=0)
-    risk_profile: Literal["AN_TOAN", "CAN_BANG", "TAP_TRUNG_VON_NHO", "BAN_TIA_XAC_SUAT_CAO"] = "CAN_BANG"
+    risk_profile: Literal[
+        "AN_TOAN",
+        "CAN_BANG",
+        "TAP_TRUNG_VON_NHO",
+        "BAN_TIA_XAC_SUAT_CAO",
+        "SAN_SONG_MANH_BAO",
+    ] = "CAN_BANG"
     allow_odd_lot: bool = True
 
 
@@ -164,8 +181,12 @@ class TerminalContainer:
                 risk_per_trade_pct=settings.default_risk_per_trade_pct,
                 max_single_position_weight_pct=settings.max_single_position_weight_pct,
                 max_total_exposure_pct=settings.max_total_exposure_pct,
-                daily_drawdown_kill_pct=settings.daily_drawdown_kill_pct,
-                min_conviction_score=62.0,
+                daily_drawdown_kill_pct=(
+                    max(settings.daily_drawdown_kill_pct, 0.10)
+                    if live_default_ready
+                    else settings.daily_drawdown_kill_pct
+                ),
+                min_conviction_score=52.0 if live_default_ready else 62.0,
                 execution_mode=ExecutionMode(settings.execution_mode),
                 ai_veto_blocks_auto_execution=settings.ai_veto_blocks_auto_execution,
                 allow_ato_atc_automation=settings.allow_ato_atc_automation,
@@ -279,13 +300,35 @@ class TerminalContainer:
         return self.paper_broker.get_orders(limit=limit)
 
     def scan_opportunities(self, symbols: list[str] | None = None, timeframe: str = "1D") -> list[dict[str, Any]]:
-        universe = symbols or self.settings.default_universe
+        bulk_map: dict[str, pd.DataFrame] = {}
+        if symbols is None:
+            loaded = self.duckdb_store.load_all_bars_by_symbol(timeframe=timeframe, limit_per_symbol=260, min_bars=35)
+            ranked_syms: list[tuple[float, str]] = []
+            for s_k, df_k in loaded.items():
+                if s_k == "VNINDEX":
+                    continue
+                ret_abs = (
+                    abs(float(df_k["close"].iloc[-1]) / max(1.0, float(df_k["close"].iloc[-2])) - 1.0)
+                    if len(df_k) >= 2
+                    else 0.0
+                )
+                val_last = float(df_k["value"].iloc[-1])
+                ranked_syms.append((ret_abs * 100.0 + (1.0 if val_last > 5_000_000_000 else 0.0), s_k))
+            ranked_syms.sort(key=lambda x: x[0], reverse=True)
+            top_movers = [s for _, s in ranked_syms[:48]]
+            universe = list(dict.fromkeys(self.settings.default_universe + top_movers))
+            bulk_map = loaded
+        else:
+            universe = symbols
+
         items: list[dict[str, Any]] = []
         for raw_sym in universe:
             sym = raw_sym.upper().strip()
             if sym == "VNINDEX":
                 continue
-            df = self.data_service.ensure_symbol_history(sym, timeframe=timeframe, min_bars=60)
+            df = bulk_map.get(sym)
+            if df is None or len(df) < 35:
+                df = self.data_service.ensure_symbol_history(sym, timeframe=timeframe, min_bars=60)
             if len(df) < 35:
                 continue
             exch = resolve_symbol_exchange(sym)
@@ -297,7 +340,7 @@ class TerminalContainer:
             prev_close = float(df["close"].iloc[-2]) if len(df) >= 2 else sig.entry_price_vnd
             change_pct = ((sig.entry_price_vnd - prev_close) / prev_close) * 100.0 if prev_close > 0 else 0.0
             cached_ai = self.ai_analyst.get_cached_for_signal(sig)
-            meta = KNOWN_SYMBOL_METADATA.get(sym, (exch, sym, "Vietnam Equities"))
+            meta = get_symbol_metadata(sym)
             items.append(
                 {
                     **sig.model_dump(mode="json"),
@@ -535,8 +578,7 @@ def build_api_router(container: TerminalContainer) -> APIRouter:
         for sym in universe:
             if sym == "VNINDEX":
                 continue
-            exch = resolve_symbol_exchange(sym)
-            meta = KNOWN_SYMBOL_METADATA.get(sym, (exch, sym, "Vietnam Equities"))
+            meta = get_symbol_metadata(sym)
             result.append(
                 {
                     "symbol": sym,
@@ -545,7 +587,13 @@ def build_api_router(container: TerminalContainer) -> APIRouter:
                     "sector": meta[2],
                 }
             )
-        return {"symbols": result}
+        return {"symbols": result, "count": len(result)}
+
+    @router.post("/api/market/sync-wide")
+    async def sync_market_wide_funnel(target_count: int = Query(default=220, ge=50, le=500)) -> dict[str, Any]:
+        res = await container.data_service.discover_and_seed_all_market_liquid_funnel(target_count=target_count)
+        container.deep_brain._eval_cache.clear()
+        return res
 
     @router.post("/api/data/ingest")
     async def ingest_data(req: IngestRequest) -> dict[str, Any]:
@@ -758,18 +806,28 @@ def build_api_router(container: TerminalContainer) -> APIRouter:
     @router.post("/api/advisor/decide")
     async def run_budget_advisor(req: BudgetAdvisorRequest) -> dict[str, Any]:
         sym = req.symbol.upper().strip()
-        universe = list(dict.fromkeys([sym] + container.settings.default_universe))
+        bulk_loaded = container.duckdb_store.load_all_bars_by_symbol(
+            timeframe=req.timeframe,
+            limit_per_symbol=260,
+            min_bars=40,
+        )
         bars_by_sym: dict[str, pd.DataFrame] = {}
         meta_by_sym = dict(KNOWN_SYMBOL_METADATA)
 
-        for u_sym in universe:
-            if u_sym == "VNINDEX":
+        for sym_k, df_k in bulk_loaded.items():
+            if sym_k == "VNINDEX":
+                continue
+            bars_by_sym[sym_k] = df_k
+            meta_by_sym[sym_k] = get_symbol_metadata(sym_k)
+
+        must_have = list(dict.fromkeys([sym] + container.settings.default_universe))
+        for u_sym in must_have:
+            if u_sym == "VNINDEX" or u_sym in bars_by_sym:
                 continue
             df = container.data_service.ensure_symbol_history(u_sym, timeframe=req.timeframe, min_bars=60)
             if len(df) >= 40:
                 bars_by_sym[u_sym] = df
-                if u_sym not in meta_by_sym:
-                    meta_by_sym[u_sym] = (resolve_symbol_exchange(u_sym), u_sym, "Cổ phiếu VN")
+                meta_by_sym[u_sym] = get_symbol_metadata(u_sym)
 
         if sym not in bars_by_sym:
             raise HTTPException(status_code=404, detail=f"Không có đủ dữ liệu cho mã {sym}")
@@ -778,7 +836,9 @@ def build_api_router(container: TerminalContainer) -> APIRouter:
         if replay_st.symbol == sym and replay_st.timeframe == req.timeframe and (replay_st.running or replay_st.paused):
             bars_by_sym[sym] = bars_by_sym[sym].iloc[: max(40, replay_st.cursor_index + 1)].copy()
 
-        vni_df = container.data_service.ensure_symbol_history("VNINDEX", timeframe="1D", min_bars=60)
+        vni_df = bulk_loaded.get("VNINDEX") if req.timeframe == "1D" else None
+        if vni_df is None or len(vni_df) < 40:
+            vni_df = container.data_service.ensure_symbol_history("VNINDEX", timeframe="1D", min_bars=60)
         exch = resolve_symbol_exchange(sym)
         sig = container.signal_engine.generate_latest_signal(bars_by_sym[sym], symbol=sym, exchange=exch)
         cached_ai = container.ai_analyst.get_cached_for_signal(sig) if sig else None
@@ -803,12 +863,31 @@ def build_api_router(container: TerminalContainer) -> APIRouter:
         if (replay_st.running or replay_st.paused) and replay_st.current_timestamp:
             replay_cutoff = pd.Timestamp(replay_st.current_timestamp).to_pydatetime()
 
+        bulk_loaded = container.duckdb_store.load_all_bars_by_symbol(
+            timeframe="1D",
+            limit_per_symbol=260,
+            min_bars=40,
+        )
         bars_by_sym: dict[str, pd.DataFrame] = {}
         meta_by_sym = dict(KNOWN_SYMBOL_METADATA)
         latest_px_map: dict[str, float] = {}
 
-        for u_sym in container.settings.default_universe:
+        for u_sym, raw_df in bulk_loaded.items():
             if u_sym == "VNINDEX":
+                continue
+            df = raw_df
+            if replay_cutoff is not None and not df.empty:
+                cutoff_naive = replay_cutoff.replace(tzinfo=None)
+                sliced = df[df["ts"] <= cutoff_naive]
+                if len(sliced) >= 45:
+                    df = sliced.copy()
+            if len(df) >= 40:
+                bars_by_sym[u_sym] = df
+                latest_px_map[u_sym] = float(df["close"].iloc[-1])
+                meta_by_sym[u_sym] = get_symbol_metadata(u_sym)
+
+        for u_sym in container.settings.default_universe:
+            if u_sym == "VNINDEX" or u_sym in bars_by_sym:
                 continue
             df = container.data_service.ensure_symbol_history(u_sym, timeframe="1D", min_bars=60)
             if replay_cutoff is not None and not df.empty:
@@ -819,10 +898,11 @@ def build_api_router(container: TerminalContainer) -> APIRouter:
             if len(df) >= 40:
                 bars_by_sym[u_sym] = df
                 latest_px_map[u_sym] = float(df["close"].iloc[-1])
-                if u_sym not in meta_by_sym:
-                    meta_by_sym[u_sym] = (resolve_symbol_exchange(u_sym), u_sym, "Cổ phiếu VN")
+                meta_by_sym[u_sym] = get_symbol_metadata(u_sym)
 
-        vni_df = container.data_service.ensure_symbol_history("VNINDEX", timeframe="1D", min_bars=60)
+        vni_df = bulk_loaded.get("VNINDEX")
+        if vni_df is None or len(vni_df) < 40:
+            vni_df = container.data_service.ensure_symbol_history("VNINDEX", timeframe="1D", min_bars=60)
         if replay_cutoff is not None and not vni_df.empty:
             vni_sliced = vni_df[vni_df["ts"] <= replay_cutoff.replace(tzinfo=None)]
             if len(vni_sliced) >= 30:

@@ -43,16 +43,21 @@ def create_app(custom_settings: Settings | None = None, seed_on_startup: bool = 
                         await container.dnse_adapter.sync_live_state(force=True)
                         container.auto_bot.start_background_loop()
                     existing = container.duckdb_store.list_symbols("1D")
-                    if len(existing) < 5:
-                        seed_count = 6 if low_ram else 10
-                        await asyncio.to_thread(
-                            container.data_service.ingest_universe,
-                            settings.default_universe[:seed_count],
-                            "1D",
-                            320 if low_ram else 450,
-                            True,
-                        )
-                        gc.collect()
+                    if low_ram:
+                        if len(existing) < 5:
+                            await asyncio.to_thread(
+                                container.data_service.ingest_universe,
+                                settings.default_universe[:6],
+                                "1D",
+                                320,
+                                True,
+                            )
+                            gc.collect()
+                    else:
+                        if len(existing) < 80:
+                            await container.data_service.discover_and_seed_all_market_liquid_funnel(target_count=220)
+                        else:
+                            await asyncio.to_thread(container.data_service.load_all_exchange_directory)
 
                     if not low_ram:
                         def _warm_brain() -> None:

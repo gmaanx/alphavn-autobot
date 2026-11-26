@@ -15,7 +15,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import RobustScaler
 
 from backend.core.models import Exchange, TickerHoldingBreakdown
-from backend.core.vn_rules import BOARD_LOT_SIZE, round_lot_quantity
+from backend.core.vn_rules import BOARD_LOT_SIZE, round_lot_quantity, round_price_to_tick
 from backend.quant.features import (
     FEATURE_COLUMNS,
     build_forward_labels,
@@ -32,7 +32,13 @@ from backend.quant.world_knowledge import (
     evaluate_world_masters,
 )
 
-RiskProfileType = Literal["AN_TOAN", "CAN_BANG", "TAP_TRUNG_VON_NHO", "BAN_TIA_XAC_SUAT_CAO"]
+RiskProfileType = Literal[
+    "AN_TOAN",
+    "CAN_BANG",
+    "TAP_TRUNG_VON_NHO",
+    "BAN_TIA_XAC_SUAT_CAO",
+    "SAN_SONG_MANH_BAO",
+]
 
 
 class CandlePatternReading(BaseModel):
@@ -515,8 +521,9 @@ class DeepMarketBrain:
             "ema20_above": ema20_above,
             "ema50_above": ema50_above,
         }
+        max_cache_items = 28 if self._max_workers <= 1 else 120
         with self._cache_lock:
-            if len(self._symbol_cache) >= 28:
+            if len(self._symbol_cache) >= max_cache_items:
                 oldest_k = min(self._symbol_cache.keys(), key=lambda key_i: self._symbol_cache[key_i][0])
                 self._symbol_cache.pop(oldest_k, None)
             self._symbol_cache[cache_key] = (now, result)
@@ -542,8 +549,9 @@ class DeepMarketBrain:
         world_k = evaluate_world_masters(df, rs_rating=rs_rating)
         math_k = evaluate_108_math_formulas(df, vnindex_df=vnindex_df)
         pair = (world_k, math_k)
+        max_syn_items = 28 if self._max_workers <= 1 else 120
         with self._cache_lock:
-            if len(self._synthesis_cache) >= 28:
+            if len(self._synthesis_cache) >= max_syn_items:
                 oldest_s = min(self._synthesis_cache.keys(), key=lambda key_i: self._synthesis_cache[key_i][0])
                 self._synthesis_cache.pop(oldest_s, None)
             self._synthesis_cache[syn_key] = (now, pair)
@@ -563,12 +571,49 @@ class DeepMarketBrain:
         t0 = time.perf_counter()
         sym = target_symbol.upper().strip()
 
-        candidate_items: list[tuple[str, Exchange, pd.DataFrame]] = []
+        all_valid_items: list[tuple[str, Exchange, pd.DataFrame]] = []
         for u_sym, u_df in bars_by_symbol.items():
             if u_sym == "VNINDEX" or len(u_df) < 40:
                 continue
             exch = meta_by_symbol.get(u_sym, (Exchange.HOSE, u_sym, ""))[0]
-            candidate_items.append((u_sym, exch, u_df))
+            all_valid_items.append((u_sym, exch, u_df))
+
+        total_market_pool = max(1, len(all_valid_items))
+        fast_rs_all: dict[str, float] = {}
+        fast_ema20_all: dict[str, bool] = {}
+        fast_ema50_all: dict[str, bool] = {}
+        stage1_priority: list[tuple[float, str, Exchange, pd.DataFrame]] = []
+
+        for u_sym, exch, u_df in all_valid_items:
+            c_np = u_df["close"].to_numpy(dtype=float)
+            v_np = u_df["volume"].to_numpy(dtype=float)
+            last_c = float(c_np[-1])
+            r5 = (last_c / float(c_np[-6]) - 1.0) if len(c_np) >= 6 else 0.0
+            r20 = (last_c / float(c_np[-21]) - 1.0) if len(c_np) >= 21 else r5
+            r60 = (last_c / float(c_np[-61]) - 1.0) if len(c_np) >= 61 else r20
+            rs_val = 0.45 * r5 + 0.35 * r20 + 0.20 * r60
+            fast_rs_all[u_sym] = rs_val
+            e20_approx = float(np.mean(c_np[-min(20, len(c_np)) :]))
+            e50_approx = float(np.mean(c_np[-min(50, len(c_np)) :]))
+            fast_ema20_all[u_sym] = last_c > e20_approx
+            fast_ema50_all[u_sym] = last_c > e50_approx
+            vol_spike = float(v_np[-1]) / (float(np.mean(v_np[-20:])) + 1.0)
+            afford_bonus = 0.04 if (last_c * 2.02 <= budget_vnd * 0.96) else 0.0
+            exch_amp_bonus = 0.025 if exch in (Exchange.HNX, Exchange.UPCOM) and risk_profile == "SAN_SONG_MANH_BAO" else 0.0
+            prio = rs_val + 0.03 * min(3.5, vol_spike) + afford_bonus + exch_amp_bonus
+            stage1_priority.append((prio, u_sym, exch, u_df))
+
+        if len(stage1_priority) > 48:
+            stage1_priority.sort(key=lambda x: x[0], reverse=True)
+            top_slice = stage1_priority[:48]
+            chosen_names = {item[1] for item in top_slice}
+            if sym not in chosen_names:
+                sym_entry = next((it for it in stage1_priority if it[1] == sym), None)
+                if sym_entry is not None:
+                    top_slice[-1] = sym_entry
+            candidate_items = [(it[1], it[2], it[3]) for it in top_slice]
+        else:
+            candidate_items = [(it[1], it[2], it[3]) for it in stage1_priority]
 
         workers_used = min(self._max_workers, max(1, len(candidate_items)))
         evaluated_universe: dict[str, dict[str, Any]] = {}
@@ -591,9 +636,9 @@ class DeepMarketBrain:
         if sym not in evaluated_universe:
             raise ValueError(f"Không đủ dữ liệu lịch sử để phân tích chuyên sâu mã {sym}")
 
-        total_u = max(1, len(evaluated_universe))
-        breadth_ema20 = (sum(1 for v in evaluated_universe.values() if v["ema20_above"]) / total_u) * 100.0
-        breadth_ema50 = (sum(1 for v in evaluated_universe.values() if v["ema50_above"]) / total_u) * 100.0
+        total_u = total_market_pool
+        breadth_ema20 = (sum(1 for flag in fast_ema20_all.values() if flag) / total_u) * 100.0
+        breadth_ema50 = (sum(1 for flag in fast_ema50_all.values() if flag) / total_u) * 100.0
 
         vni_last = 1_250.0
         vni_chg_5d = 0.0
@@ -614,11 +659,12 @@ class DeepMarketBrain:
             market_phase = "THỊ TRƯỜNG YẾU / PHÒNG THỦ (Đa số cổ phiếu đang giảm — Ưu tiên giữ tiền mặt)"
             breadth_bonus = -8.0
 
-        sorted_rs_syms = sorted(evaluated_universe.keys(), key=lambda k: float(evaluated_universe[k]["rs_raw"]))
-        rs_rating_by_sym: dict[str, int] = {}
+        sorted_rs_syms = sorted(fast_rs_all.keys(), key=lambda k: fast_rs_all[k])
+        rs_rating_all: dict[str, int] = {}
         for idx, k in enumerate(sorted_rs_syms):
             pct_rank = int(round(1 + (idx / max(1, len(sorted_rs_syms) - 1)) * 98))
-            rs_rating_by_sym[k] = max(1, min(99, pct_rank))
+            rs_rating_all[k] = max(1, min(99, pct_rank))
+        rs_rating_by_sym: dict[str, int] = {k: rs_rating_all.get(k, 50) for k in evaluated_universe}
 
         world_by_sym: dict[str, WorldKnowledgeSynthesis] = {}
         math_by_sym: dict[str, QuantitativeMathReport] = {}
@@ -735,8 +781,44 @@ class DeepMarketBrain:
         total_m = max(1, target_world.total_masters)
         total_f = max(1, target_math.total_formulas)
         is_sniper_mode = risk_profile == "BAN_TIA_XAC_SUAT_CAO"
+        is_aggressive_wave = risk_profile == "SAN_SONG_MANH_BAO"
 
-        if is_sniper_mode:
+        if is_aggressive_wave:
+            wave_catalyst = (
+                target_world.pocket_pivot_detected
+                or target_world.wyckoff_spring_detected
+                or target_world.bollinger_squeeze_detected
+                or target_world.bullish_masters_count >= int(round(total_m * 0.38))
+            )
+            agg_hit = (
+                not veto_active
+                and (
+                    target_master >= 52.0
+                    or (target_master >= 48.5 and (target_world.pocket_pivot_detected or target_world.wyckoff_spring_detected))
+                )
+                and wave_catalyst
+                and target_sig.risk_reward_ratio >= 1.20
+                and target_sig.rsi_14 <= 80.0
+            )
+            if agg_hit:
+                verdict_code: Literal["MUA_NGAY", "MUA_THAM_DO", "CHO_THEM", "KHONG_MUA"] = "MUA_NGAY"
+                should_place = True
+                verdict_title = (
+                    f"SĂN SÓNG XUNG KÍCH {sym} ({target_sig.exchange.value}) — "
+                    f"Điểm {target_master:.1f}/100 · Bắt Nhịp Nổ Sóng Toàn Sàn!"
+                )
+                alloc_scale = 1.0
+            elif not veto_active and target_master >= 43.0:
+                verdict_code = "CHO_THEM"
+                should_place = False
+                verdict_title = f"CANH SÁT NỔ SÓNG {sym} — Chờ Dòng Tiền Bứt Qua {target_world.darvas_box_top_vnd:,.0f}đ"
+                alloc_scale = 0.80
+            else:
+                verdict_code = "KHONG_MUA"
+                should_place = False
+                verdict_title = f"BỎ QUA {sym} — Chuyển Sang Mã Khác Nhạy Sóng Hơn"
+                alloc_scale = 0.0
+        elif is_sniper_mode:
             sniper_hit = (
                 not veto_active
                 and not has_bear_candle
@@ -815,13 +897,24 @@ class DeepMarketBrain:
         entry_px = target_sig.entry_price_vnd
         stop_px = target_sig.stop_loss_vnd
         tp_px = target_sig.take_profit_vnd
-        big_wave_tp = max(tp_px, target_world.asymmetric_upside_target_vnd)
+        if risk_profile == "SAN_SONG_MANH_BAO":
+            stop_px = max(
+                stop_px,
+                round_price_to_tick(entry_px * 0.915, target_sig.exchange, direction="down"),
+            )
+            exch_tp_mult = 1.18 if target_sig.exchange == Exchange.UPCOM else (1.14 if target_sig.exchange == Exchange.HNX else 1.11)
+            big_wave_tp = max(tp_px, target_world.asymmetric_upside_target_vnd, round_price_to_tick(entry_px * exch_tp_mult, target_sig.exchange, direction="up"))
+        else:
+            big_wave_tp = max(tp_px, target_world.asymmetric_upside_target_vnd)
         min_100_lot_cost = entry_px * BOARD_LOT_SIZE * 1.001
 
         is_micro_budget = budget_vnd < 10_000_000.0
         if risk_profile == "AN_TOAN":
             risk_pct_cap = 0.025 if is_micro_budget else 0.010
             max_alloc_pct = 0.70 if is_micro_budget else 0.18
+        elif risk_profile == "SAN_SONG_MANH_BAO":
+            risk_pct_cap = 0.088 if is_micro_budget else 0.028
+            max_alloc_pct = 0.97 if is_micro_budget else 0.35
         elif risk_profile == "TAP_TRUNG_VON_NHO":
             risk_pct_cap = 0.060 if is_micro_budget else 0.020
             max_alloc_pct = 0.96 if is_micro_budget else 0.28
@@ -916,7 +1009,7 @@ class DeepMarketBrain:
             )
 
         top_peers: list[PeerComparisonItem] = []
-        for idx, p_sym in enumerate(ranked_syms[:6], start=1):
+        for idx, p_sym in enumerate(ranked_syms[:12], start=1):
             p_ev = evaluated_universe[p_sym]
             p_sig: AlphaSignal = p_ev["signal"]
             p_world = world_by_sym[p_sym]

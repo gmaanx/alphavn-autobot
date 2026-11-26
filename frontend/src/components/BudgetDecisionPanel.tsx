@@ -178,6 +178,7 @@ export function BudgetDecisionPanel({
                 onChange={(e) => onChangeRiskProfile(e.target.value as RiskProfileCode)}
                 className="mt-1 w-full border border-hairline bg-panel px-2.5 py-1.5 text-xs text-ink"
               >
+                <option value="SAN_SONG_MANH_BAO">Săn sóng xung kích — Liều ăn nhiều toàn sàn (HOSE/HNX/UPCOM)</option>
                 <option value="BAN_TIA_XAC_SUAT_CAO">Bắn tỉa xác suất cao (104 Huyền thoại + 108 Toán)</option>
                 <option value="TAP_TRUNG_VON_NHO">Tập trung vốn nhỏ (200K–5Tr)</option>
                 <option value="CAN_BANG">Cân bằng tiêu chuẩn</option>

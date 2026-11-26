@@ -5,7 +5,12 @@ export type DNSEOtpType = "smart_otp" | "email_otp";
 export type OrderSide = "BUY" | "SELL";
 export type AIDecisionType = "APPROVE" | "WAIT" | "VETO";
 export type WorkspaceId = "beginner" | "terminal" | "quantlab" | "execution";
-export type RiskProfileCode = "AN_TOAN" | "CAN_BANG" | "TAP_TRUNG_VON_NHO" | "BAN_TIA_XAC_SUAT_CAO";
+export type RiskProfileCode =
+  | "AN_TOAN"
+  | "CAN_BANG"
+  | "TAP_TRUNG_VON_NHO"
+  | "BAN_TIA_XAC_SUAT_CAO"
+  | "SAN_SONG_MANH_BAO";
 
 export interface DNSEConnectionStatus {
   configured: boolean;

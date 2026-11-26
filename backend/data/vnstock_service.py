@@ -1,5 +1,8 @@
+import asyncio
 import html
 import re
+import time
+import warnings
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -75,11 +78,42 @@ VN_FINANCIAL_RSS_FEEDS: list[tuple[str, str]] = [
 ]
 
 
-def resolve_symbol_exchange(symbol: str) -> Exchange:
-    sym = symbol.upper()
-    if sym in KNOWN_SYMBOL_METADATA:
-        return KNOWN_SYMBOL_METADATA[sym][0]
+DYNAMIC_SYMBOL_METADATA: dict[str, tuple[Exchange, str, str]] = {}
+
+CURATED_HIGH_BETA_CANDIDATES: tuple[str, ...] = (
+    "SHB", "VIX", "VND", "SSI", "HPG", "GEX", "NVL", "DIG", "DXG", "PDR",
+    "CEO", "SHS", "MBS", "PVS", "BSR", "POW", "HAG", "CII", "VCG", "HHV",
+    "LCG", "FCN", "KBC", "SZC", "IDC", "PVD", "PVC", "OIL", "TNG", "VGT",
+    "ANV", "IDI", "VHC", "DBC", "BAF", "HAH", "VOS", "PVT", "FRT", "DGW",
+    "PET", "CTS", "BSI", "FTS", "AGR", "ORS", "VDS", "BVS", "LAS", "DDV",
+    "CSV", "EVF", "SCR", "KHG", "TCH", "HDC", "NLG", "KDH", "HDG", "PC1",
+    "CTR", "VGI", "FOX", "VEA", "ACV", "QNS", "MCH", "LPB", "EIB", "OCB",
+    "MSB", "VIB", "HDB", "MBB", "VPB", "TCB", "ACB", "STB", "CTG", "TPB",
+    "FPT", "MWG", "DGC", "GMD", "REE", "PNJ", "VNM", "VCB", "BID", "VHM",
+    "VIC", "MSN", "HUT", "VFS", "TIG", "AAS", "SBS", "VAB", "ABB", "BVB",
+)
+
+
+def _map_raw_exchange(raw_ex: Any) -> Exchange:
+    txt = str(raw_ex or "").strip().upper()
+    if "HNX" in txt:
+        return Exchange.HNX
+    if "UPCOM" in txt:
+        return Exchange.UPCOM
     return Exchange.HOSE
+
+
+def get_symbol_metadata(symbol: str) -> tuple[Exchange, str, str]:
+    sym = symbol.upper().strip()
+    if sym in DYNAMIC_SYMBOL_METADATA:
+        return DYNAMIC_SYMBOL_METADATA[sym]
+    if sym in KNOWN_SYMBOL_METADATA:
+        return KNOWN_SYMBOL_METADATA[sym]
+    return (Exchange.HOSE, sym, "Cổ phiếu Việt Nam")
+
+
+def resolve_symbol_exchange(symbol: str) -> Exchange:
+    return get_symbol_metadata(symbol)[0]
 
 
 def normalize_ohlcv_prices(df: pd.DataFrame, symbol: str) -> pd.DataFrame:
@@ -283,6 +317,172 @@ class VNStockDataService:
             except Exception:
                 pass
         return existing
+
+    async def _fetch_chart_df_async(
+        self,
+        client: httpx.AsyncClient,
+        sem: asyncio.Semaphore,
+        symbol: str,
+        from_epoch: int,
+        to_epoch: int,
+        min_points: int = 45,
+    ) -> tuple[str, pd.DataFrame]:
+        sym = symbol.upper().strip()
+        endpoint_kind = "index" if sym in INDEX_SYMBOLS else "stock"
+        url = f"{self.dnse_chart_base_url}/{endpoint_kind}"
+        async with sem:
+            try:
+                resp = await client.get(
+                    url,
+                    params={
+                        "from": from_epoch,
+                        "to": to_epoch,
+                        "symbol": sym,
+                        "resolution": "1D",
+                    },
+                )
+                if resp.status_code != 200:
+                    return sym, pd.DataFrame()
+                payload = resp.json()
+                timestamps = payload.get("t") or []
+                if len(timestamps) < min_points:
+                    return sym, pd.DataFrame()
+                raw_df = pd.DataFrame(
+                    {
+                        "ts": [
+                            datetime.fromtimestamp(int(ep), tz=ICT_TZ).replace(tzinfo=None)
+                            for ep in timestamps
+                        ],
+                        "open": payload.get("o", []),
+                        "high": payload.get("h", []),
+                        "low": payload.get("l", []),
+                        "close": payload.get("c", []),
+                        "volume": payload.get("v", []),
+                    }
+                )
+                return sym, normalize_ohlcv_prices(raw_df, sym)
+            except Exception:
+                return sym, pd.DataFrame()
+
+    def load_all_exchange_directory(self) -> int:
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                listing_df = vnstock.Reference(source="dnse").equity.list()
+            if not isinstance(listing_df, pd.DataFrame) or listing_df.empty:
+                return len(DYNAMIC_SYMBOL_METADATA)
+            for row in listing_df.to_dict(orient="records"):
+                sym = str(row.get("symbol") or "").strip().upper()
+                if len(sym) != 3 or not sym.isalpha():
+                    continue
+                exch = _map_raw_exchange(row.get("exchange"))
+                name = str(row.get("organ_short_name") or row.get("organ_name") or sym).strip()
+                sec = str(row.get("icb_name") or "Cổ phiếu Việt Nam").strip()
+                DYNAMIC_SYMBOL_METADATA[sym] = (exch, name, sec)
+            return len(DYNAMIC_SYMBOL_METADATA)
+        except Exception:
+            return len(DYNAMIC_SYMBOL_METADATA)
+
+    async def discover_and_seed_all_market_liquid_funnel(
+        self,
+        min_avg_turnover_vnd: float = 900_000_000.0,
+        target_count: int = 220,
+        lookback_days: int = 240,
+    ) -> dict[str, Any]:
+        t0 = time.perf_counter()
+        total_listed = 0
+        candidates: list[str] = list(CURATED_HIGH_BETA_CANDIDATES)
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                listing_df = await asyncio.to_thread(lambda: vnstock.Reference(source="dnse").equity.list())
+            if isinstance(listing_df, pd.DataFrame) and not listing_df.empty:
+                stocks_df = listing_df[listing_df["symbol"].astype(str).str.len() == 3].copy()
+                total_listed = len(stocks_df)
+                for row in stocks_df.to_dict(orient="records"):
+                    sym_r = str(row.get("symbol") or "").strip().upper()
+                    if len(sym_r) == 3 and sym_r.isalpha():
+                        DYNAMIC_SYMBOL_METADATA[sym_r] = (
+                            _map_raw_exchange(row.get("exchange")),
+                            str(row.get("organ_short_name") or row.get("organ_name") or sym_r).strip(),
+                            str(row.get("icb_name") or "Cổ phiếu Việt Nam").strip(),
+                        )
+                if "listed_shares" in stocks_df.columns:
+                    stocks_df["listed_shares"] = pd.to_numeric(stocks_df["listed_shares"], errors="coerce").fillna(0.0)
+                    hose_top = stocks_df[stocks_df["exchange"] == "HOSE"].sort_values("listed_shares", ascending=False)["symbol"].head(260).tolist()
+                    hnx_top = stocks_df[stocks_df["exchange"] == "HNX"].sort_values("listed_shares", ascending=False)["symbol"].head(150).tolist()
+                    upcom_top = stocks_df[stocks_df["exchange"] == "UPCOM"].sort_values("listed_shares", ascending=False)["symbol"].head(170).tolist()
+                    candidates.extend([str(x).upper().strip() for x in (hose_top + hnx_top + upcom_top)])
+        except Exception:
+            total_listed = len(DYNAMIC_SYMBOL_METADATA)
+
+        unique_candidates = [s for s in dict.fromkeys(candidates) if len(s) == 3 and s.isalpha()]
+        now_ep = int(time.time()) + 86400
+        from_ep = now_ep - max(120, lookback_days) * 86400
+        sem = asyncio.Semaphore(36)
+        headers = {"Accept": "application/json", "User-Agent": "AlphaVN-MarketWide/2.0"}
+
+        scored_liquid: list[tuple[float, str, pd.DataFrame]] = []
+        async with httpx.AsyncClient(timeout=10.0, headers=headers) as client:
+            tasks = [self._fetch_chart_df_async(client, sem, sym, from_ep, now_ep) for sym in unique_candidates]
+            fetched = await asyncio.gather(*tasks)
+            _, vni_df = await self._fetch_chart_df_async(client, sem, "VNINDEX", from_ep, now_ep)
+            if not vni_df.empty:
+                self.duckdb_store.upsert_dataframe(vni_df, "VNINDEX", Exchange.HOSE, "1D", source="dnse_chart_v2")
+
+        for sym, df in fetched:
+            if len(df) < 55:
+                continue
+            tail10 = df.tail(10)
+            avg_val = float(tail10["value"].mean())
+            last_vol = float(df["volume"].iloc[-1])
+            if avg_val < min_avg_turnover_vnd or last_vol < 15_000.0:
+                continue
+            ret5 = abs(float(df["close"].iloc[-1]) / max(1.0, float(df["close"].iloc[-6])) - 1.0)
+            activity_rank = np.log10(max(1.0, avg_val)) + ret5 * 12.0
+            scored_liquid.append((activity_rank, sym, df))
+
+        scored_liquid.sort(key=lambda x: x[0], reverse=True)
+        chosen = scored_liquid[:target_count]
+        selected_syms: list[str] = []
+        exch_counts = {"HOSE": 0, "HNX": 0, "UPCOM": 0}
+        batch_items: list[tuple[str, Exchange, pd.DataFrame, str, str]] = []
+
+        for _, sym, df in chosen:
+            meta = get_symbol_metadata(sym)
+            batch_items.append((sym, meta[0], df, meta[1], meta[2]))
+            selected_syms.append(sym)
+            exch_counts[meta[0].value] = exch_counts.get(meta[0].value, 0) + 1
+
+        self.duckdb_store.upsert_many_dataframes(batch_items, timeframe="1D", source="dnse_chart_v2")
+        elapsed_s = round(time.perf_counter() - t0, 2)
+        return {
+            "total_exchange_listed": max(total_listed, len(unique_candidates)),
+            "candidates_probed": len(unique_candidates),
+            "liquid_selected_count": len(selected_syms),
+            "exchange_breakdown": exch_counts,
+            "selected_symbols": selected_syms,
+            "elapsed_seconds": elapsed_s,
+        }
+
+    async def refresh_symbols_fast_async(self, symbols: list[str], lookback_days: int = 15) -> int:
+        targets = [s.upper().strip() for s in dict.fromkeys(symbols + ["VNINDEX"]) if s.strip()]
+        now_ep = int(time.time()) + 86400
+        from_ep = now_ep - max(5, lookback_days) * 86400
+        sem = asyncio.Semaphore(36)
+        headers = {"Accept": "application/json", "User-Agent": "AlphaVN-MarketWide/2.0"}
+        async with httpx.AsyncClient(timeout=8.0, headers=headers) as client:
+            results = await asyncio.gather(
+                *(self._fetch_chart_df_async(client, sem, sym, from_ep, now_ep, min_points=2) for sym in targets)
+            )
+        batch_items: list[tuple[str, Exchange, pd.DataFrame, str, str]] = []
+        for sym, df in results:
+            if not df.empty:
+                meta = get_symbol_metadata(sym)
+                batch_items.append((sym, meta[0], df.tail(12), meta[1], meta[2]))
+        if batch_items:
+            self.duckdb_store.upsert_many_dataframes(batch_items, timeframe="1D", source="dnse_live_fast")
+        return len(batch_items)
 
     async def fetch_company_and_market_news(
         self,

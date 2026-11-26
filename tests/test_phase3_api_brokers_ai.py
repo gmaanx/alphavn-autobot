@@ -487,3 +487,36 @@ async def test_telegram_bot_owner_lock_otp_and_commands(
     await container.alert_client.send_raw("Test Mirror", "Noi dung test", category="ORDER_ALERT")
     assert len(sent_messages) == before_cnt + 1
     assert "Test Mirror" in sent_messages[-1][1]
+
+    shutdown_calls: list[bool] = []
+
+    def fake_shutdown(abort: bool = False) -> bool:
+        shutdown_calls.append(abort)
+        return True
+
+    async def fake_answer_cb(callback_id: str, text: str = "") -> None:
+        return None
+
+    monkeypatch.setattr(bot, "_execute_windows_shutdown", fake_shutdown)
+    monkeypatch.setattr(bot, "_answer_callback", fake_answer_cb)
+
+    await bot.handle_update({"message": {"chat": {"id": 999001}, "text": "/tatmay"}})
+    assert shutdown_calls == []
+    assert "XÁC NHẬN TẮT HẲN NGUỒN" in sent_messages[-1][1]
+
+    await bot.handle_update(
+        {"callback_query": {"id": "cb1", "data": "cb:confirm_shutdown", "message": {"chat": {"id": 888002}}}}
+    )
+    assert shutdown_calls == []
+
+    await bot.handle_update(
+        {"callback_query": {"id": "cb2", "data": "cb:confirm_shutdown", "message": {"chat": {"id": 999001}}}}
+    )
+    assert shutdown_calls == [False]
+    assert "15 giây" in sent_messages[-1][1]
+
+    await bot.handle_update(
+        {"callback_query": {"id": "cb3", "data": "cb:abort_shutdown", "message": {"chat": {"id": 999001}}}}
+    )
+    assert shutdown_calls == [False, True]
+    assert "HỦY TẮT NGUỒN" in sent_messages[-1][1]

@@ -150,6 +150,111 @@ class DuckDBStore:
             conn.unregister("incoming_ohlcv_df")
         return int(len(ordered))
 
+    def upsert_many_dataframes(
+        self,
+        items: list[tuple[str, Exchange, pd.DataFrame, str, str]],
+        timeframe: str = "1D",
+        source: str = "dnse_chart_v2",
+    ) -> int:
+        if not items:
+            return 0
+        frames: list[pd.DataFrame] = []
+        meta_rows: list[dict[str, Any]] = []
+        now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+        for sym_raw, exch, df, comp_name, sector in items:
+            if df.empty:
+                continue
+            sym = sym_raw.upper().strip()
+            meta_rows.append(
+                {
+                    "symbol": sym,
+                    "exchange": exch.value,
+                    "company_name": comp_name,
+                    "sector": sector,
+                    "updated_at": now_utc,
+                }
+            )
+            prepared = df.copy()
+            prepared["symbol"] = sym
+            prepared["exchange"] = exch.value
+            prepared["timeframe"] = timeframe
+            prepared["ts"] = pd.to_datetime(prepared["ts"]).dt.tz_localize(None)
+            if "value" not in prepared.columns:
+                prepared["value"] = prepared["close"] * prepared["volume"]
+            prepared["source"] = source
+            frames.append(
+                prepared[
+                    [
+                        "symbol",
+                        "exchange",
+                        "timeframe",
+                        "ts",
+                        "open",
+                        "high",
+                        "low",
+                        "close",
+                        "volume",
+                        "value",
+                        "source",
+                    ]
+                ]
+            )
+        if not frames:
+            return 0
+        combined = pd.concat(frames, ignore_index=True).drop_duplicates(
+            subset=["symbol", "timeframe", "ts"], keep="last"
+        )
+        meta_df = pd.DataFrame(meta_rows).drop_duplicates(subset=["symbol"], keep="last")
+        with self._connect() as conn:
+            if not meta_df.empty:
+                conn.register("incoming_meta_df", meta_df)
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO ticker_metadata
+                    SELECT symbol, exchange, company_name, sector, updated_at
+                    FROM incoming_meta_df
+                    """
+                )
+                conn.unregister("incoming_meta_df")
+            conn.register("incoming_batch_ohlcv", combined)
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO ohlcv_bars
+                SELECT symbol, exchange, timeframe, ts, open, high, low, close, volume, value, source
+                FROM incoming_batch_ohlcv
+                """
+            )
+            conn.unregister("incoming_batch_ohlcv")
+        return int(len(combined))
+
+    def load_all_bars_by_symbol(
+        self,
+        timeframe: str = "1D",
+        limit_per_symbol: int = 260,
+        min_bars: int = 40,
+    ) -> dict[str, pd.DataFrame]:
+        query = """
+            SELECT symbol, exchange, timeframe, ts, open, high, low, close, volume, value, source
+            FROM (
+                SELECT symbol, exchange, timeframe, ts, open, high, low, close, volume, value, source,
+                       ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY ts DESC) AS rn
+                FROM ohlcv_bars
+                WHERE timeframe = ?
+            ) ranked
+            WHERE rn <= ?
+            ORDER BY symbol ASC, ts ASC
+        """
+        with self._connect() as conn:
+            big_df = conn.execute(query, [timeframe, int(limit_per_symbol)]).df()
+        if big_df.empty:
+            return {}
+        big_df["ts"] = pd.to_datetime(big_df["ts"])
+        out: dict[str, pd.DataFrame] = {}
+        for sym, grp in big_df.groupby("symbol", sort=False):
+            if len(grp) >= min_bars:
+                out[str(sym)] = grp.reset_index(drop=True)
+        return out
+
     def load_bars_df(
         self,
         symbol: str,

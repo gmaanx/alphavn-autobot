@@ -75,7 +75,7 @@ export function App() {
   const [otpBusy, setOtpBusy] = useState<boolean>(false);
 
   const [budgetVnd, setBudgetVnd] = useState<number>(readInitialBudget);
-  const [riskProfile, setRiskProfile] = useState<RiskProfileCode>("BAN_TIA_XAC_SUAT_CAO");
+  const [riskProfile, setRiskProfile] = useState<RiskProfileCode>("SAN_SONG_MANH_BAO");
   const [allowOddLot, setAllowOddLot] = useState<boolean>(true);
   const [budgetDecision, setBudgetDecision] = useState<FinalOrderDecision | null>(null);
   const [autopilotPlan, setAutopilotPlan] = useState<BeginnerAutopilotPlan | null>(null);
