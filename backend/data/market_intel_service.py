@@ -28,10 +28,22 @@ class LiveBoardSnapshot(BaseModel):
     ceiling_price_vnd: float = 0.0
     floor_price_vnd: float = 0.0
     match_price_vnd: float = 0.0
+    avg_match_price_vnd: float = 0.0
     best_ask_1_vnd: float = 0.0
     best_ask_1_vol: float = 0.0
     best_bid_1_vnd: float = 0.0
     best_bid_1_vol: float = 0.0
+    total_bid_3lvl_vol: float = 0.0
+    total_ask_3lvl_vol: float = 0.0
+    bid_order_count: int = 0
+    ask_order_count: int = 0
+    avg_bid_lot_size: float = 0.0
+    avg_ask_lot_size: float = 0.0
+    whale_lot_asymmetry_ratio: float = 1.0
+    order_book_imbalance_3lvl: float = 0.0
+    put_through_value_vnd: float = 0.0
+    ceiling_proximity_pct: float = 50.0
+    whale_signal_vi: str = "Cung cầu sổ lệnh cân bằng"
     accumulated_value_vnd: float = 0.0
     foreign_net_vol: float = 0.0
     foreign_net_value_vnd: float = 0.0
@@ -147,11 +159,49 @@ class MarketIntelligenceService:
                     bid1_px = float(bids[0].get("price") or 0.0) if bids and isinstance(bids[0], dict) else 0.0
                     bid1_vol = float(bids[0].get("volume") or 0.0) if bids and isinstance(bids[0], dict) else 0.0
 
+                    bid3_vol = sum(float(x.get("volume") or 0.0) for x in bids[:3] if isinstance(x, dict))
+                    ask3_vol = sum(float(x.get("volume") or 0.0) for x in asks[:3] if isinstance(x, dict))
+                    bid_cnt = int(ba.get("bidCount") or 0)
+                    ask_cnt = int(ba.get("askCount") or 0)
+                    avg_bid_lot = (bid3_vol / max(1, bid_cnt)) if bid_cnt > 0 and bid3_vol > 0 else bid1_vol
+                    avg_ask_lot = (ask3_vol / max(1, ask_cnt)) if ask_cnt > 0 and ask3_vol > 0 else ask1_vol
+                    if avg_bid_lot > 0 and avg_ask_lot > 0:
+                        whale_asym = float(np.clip(avg_bid_lot / avg_ask_lot, 0.15, 6.0))
+                    else:
+                        whale_asym = 1.0
+                    obi_3 = (
+                        float((bid3_vol - ask3_vol) / (bid3_vol + ask3_vol))
+                        if (bid3_vol + ask3_vol) > 0
+                        else 0.0
+                    )
+
                     f_buy_v = float(mp.get("foreignBuyVolume") or 0.0)
                     f_sell_v = float(mp.get("foreignSellVolume") or 0.0)
                     f_buy_val = float(mp.get("foreignBuyValue") or 0.0)
                     f_sell_val = float(mp.get("foreignSellValue") or 0.0)
-                    acc_val_vnd = float(mp.get("accumulatedValue") or 0.0) * 1_000_000.0
+                    acc_val_raw = float(mp.get("accumulatedValue") or 0.0)
+                    acc_g1_raw = float(mp.get("accumulatedValueG1") or acc_val_raw)
+                    acc_val_vnd = acc_val_raw * 1_000_000.0
+                    pt_val_vnd = max(0.0, acc_val_raw - acc_g1_raw) * 1_000_000.0
+
+                    ref_px = float(li.get("refPrice") or mp.get("referencePrice") or 0.0)
+                    ceil_px = float(li.get("ceiling") or mp.get("ceilingPrice") or 0.0)
+                    flr_px = float(li.get("floor") or mp.get("floorPrice") or 0.0)
+                    mtc_px = float(mp.get("matchPrice") or ref_px or 0.0)
+                    avg_mtc_px = float(mp.get("avgMatchPrice") or mtc_px or ref_px or 0.0)
+                    band_span = max(1.0, ceil_px - flr_px)
+                    ceil_prox = float(np.clip((mtc_px - flr_px) / band_span * 100.0, 0.0, 100.0)) if ceil_px > flr_px and mtc_px > 0 else 50.0
+
+                    if whale_asym >= 1.45 and obi_3 >= 0.15:
+                        whale_vi = f"Cá mập kê lệnh MUA lớn gấp {whale_asym:.2f}x nhỏ lẻ (OBI {obi_3:+.2f})"
+                    elif whale_asym <= 0.58 and obi_3 <= -0.18:
+                        whale_vi = f"Cảnh báo Cá mập kê lệnh BÁN lớn đè giá ({whale_asym:.2f}x · OBI {obi_3:+.2f})"
+                    elif ceil_prox >= 84.0 and ask1_vol > 0:
+                        whale_vi = f"Xung lực Hút Trần mạnh ({ceil_prox:.0f}% biên độ · Sẵn hàng khớp)"
+                    elif pt_val_vnd >= 5_000_000_000.0:
+                        whale_vi = f"Có giao dịch thỏa thuận tay to {pt_val_vnd / 1e9:.1f} tỷ"
+                    else:
+                        whale_vi = f"Tỷ lệ lệnh Mua/Bán {whale_asym:.2f}x · OBI 3 tầng {obi_3:+.2f}"
 
                     sec_st = str(li.get("securityStatus") or "N").upper().strip()
                     trd_st = str(li.get("tradingStatus") or "TRADING_ACTIVATED").upper().strip()
@@ -160,23 +210,36 @@ class MarketIntelligenceService:
                         delisted
                         or "SUSPEND" in trd_st
                         or "HALT" in trd_st
-                        or sec_st in ("S", "H", "D", "SUSPENDED", "DELISTED")
+                        or "RESTRICT" in trd_st
+                        or sec_st in ("S", "H", "D", "C", "R", "SUSPENDED", "DELISTED")
                     )
                     note_vi = (
-                        f"Bị hạn chế/đình chỉ ({trd_st}/{sec_st})"
+                        f"Bị hạn chế/kiểm soát ({trd_st}/{sec_st})"
                         if restricted
-                        else ("Cảnh báo sàn" if sec_st in ("W", "C") else "Giao dịch bình thường")
+                        else ("Cảnh báo sàn" if sec_st in ("W",) else "Giao dịch bình thường")
                     )
                     out[sym] = LiveBoardSnapshot(
                         symbol=sym,
-                        ref_price_vnd=float(li.get("refPrice") or mp.get("referencePrice") or 0.0),
-                        ceiling_price_vnd=float(li.get("ceiling") or mp.get("ceilingPrice") or 0.0),
-                        floor_price_vnd=float(li.get("floor") or mp.get("floorPrice") or 0.0),
-                        match_price_vnd=float(mp.get("matchPrice") or li.get("refPrice") or 0.0),
+                        ref_price_vnd=ref_px,
+                        ceiling_price_vnd=ceil_px,
+                        floor_price_vnd=flr_px,
+                        match_price_vnd=mtc_px,
+                        avg_match_price_vnd=avg_mtc_px,
                         best_ask_1_vnd=ask1_px,
                         best_ask_1_vol=ask1_vol,
                         best_bid_1_vnd=bid1_px,
                         best_bid_1_vol=bid1_vol,
+                        total_bid_3lvl_vol=bid3_vol,
+                        total_ask_3lvl_vol=ask3_vol,
+                        bid_order_count=bid_cnt,
+                        ask_order_count=ask_cnt,
+                        avg_bid_lot_size=round(avg_bid_lot, 1),
+                        avg_ask_lot_size=round(avg_ask_lot, 1),
+                        whale_lot_asymmetry_ratio=round(whale_asym, 2),
+                        order_book_imbalance_3lvl=round(obi_3, 3),
+                        put_through_value_vnd=pt_val_vnd,
+                        ceiling_proximity_pct=round(ceil_prox, 1),
+                        whale_signal_vi=whale_vi,
                         accumulated_value_vnd=acc_val_vnd,
                         foreign_net_vol=f_buy_v - f_sell_v,
                         foreign_net_value_vnd=f_buy_val - f_sell_val,
@@ -466,6 +529,15 @@ class MarketIntelligenceService:
         sec_wave = sector_map.get(sec_name, SectorWaveSnapshot(sector_name=sec_name))
 
         f_bonus = 1.5 if board.foreign_net_value_vnd >= 500_000_000.0 else (-1.0 if board.foreign_net_value_vnd <= -2_000_000_000.0 else 0.0)
+        whale_adj = 0.0
+        if board.whale_lot_asymmetry_ratio >= 1.45 and board.order_book_imbalance_3lvl >= 0.15:
+            whale_adj += 2.4
+        elif board.whale_lot_asymmetry_ratio <= 0.56 and board.order_book_imbalance_3lvl <= -0.18:
+            whale_adj -= 3.5
+        if board.put_through_value_vnd >= 5_000_000_000.0:
+            whale_adj += 1.1
+        if board.ceiling_proximity_pct >= 84.0 and board.best_ask_1_vol > 0 and board.match_price_vnd >= board.avg_match_price_vnd:
+            whale_adj += 1.6
         hard_blk = board.is_restricted_or_halted or fund.hard_blocked
         blk_reason = (
             board.status_note_vi
@@ -477,7 +549,7 @@ class MarketIntelligenceService:
         else:
             speculative_pen = 0.0
 
-        total_adj = -40.0 if hard_blk else (pulse.score_adjustment + fund.score_adjustment + sec_wave.score_adjustment + f_bonus + speculative_pen)
+        total_adj = -40.0 if hard_blk else (pulse.score_adjustment + fund.score_adjustment + sec_wave.score_adjustment + f_bonus + whale_adj + speculative_pen)
         return SymbolOmniIntel(
             symbol=sym,
             board=board,

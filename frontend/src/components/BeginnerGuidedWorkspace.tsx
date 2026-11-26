@@ -29,6 +29,7 @@ import type {
   DNSEConnectionStatus,
   DNSEOtpType,
   LiveAutoBotStatus,
+  PanelMLTrainingSummary,
   PortfolioSummary,
   PositionExitAdvice,
   ReplayStatus,
@@ -130,6 +131,7 @@ export function BeginnerGuidedWorkspace({
   const [showReauthOtp, setShowReauthOtp] = useState(false);
   const [futuresSignal, setFuturesSignal] = useState<DerivativeTournamentSignal | null>(null);
   const [futuresLoading, setFuturesLoading] = useState(false);
+  const [panelMlSummary, setPanelMlSummary] = useState<PanelMLTrainingSummary | null>(null);
 
   const loadFuturesSignal = async (forceRefresh = false) => {
     setFuturesLoading(true);
@@ -150,6 +152,19 @@ export function BeginnerGuidedWorkspace({
 
   useEffect(() => {
     void loadFuturesSignal();
+    void (async () => {
+      try {
+        const r = await fetch("/api/ml/panel-status", { credentials: "include" });
+        if (r.ok) {
+          const d = (await r.json()) as { summary?: PanelMLTrainingSummary };
+          if (d.summary) {
+            setPanelMlSummary(d.summary);
+          }
+        }
+      } catch {
+        setPanelMlSummary((prev) => prev);
+      }
+    })();
   }, []);
 
   const inPracticeReplay = Boolean(replay && (replay.running || replay.paused));
@@ -612,8 +627,8 @@ export function BeginnerGuidedWorkspace({
                 onChange={(e) => onChangeRiskProfile(e.target.value as RiskProfileCode)}
                 className="border border-hairline bg-panel px-2 py-1 text-xs text-ink"
               >
-                <option value="SAN_SONG_MANH_BAO">Săn sóng xung kích — Liều ăn nhiều toàn sàn (HOSE/HNX/UPCOM)</option>
-                <option value="BAN_TIA_XAC_SUAT_CAO">Bắn tỉa xác suất cao (160 Huyền thoại + 148 Toán + Bayes)</option>
+                <option value="SAN_SONG_MANH_BAO">Săn sóng xung kích v12.0 — 500 Alpha RankIC + Stacking Conformal 90%</option>
+                <option value="BAN_TIA_XAC_SUAT_CAO">Bắn tỉa xác suất cao (500 Tinh hoa + Conformal 90%)</option>
                 <option value="TAP_TRUNG_VON_NHO">Tối ưu vốn nhỏ (200K–5Tr)</option>
                 <option value="CAN_BANG">Cân bằng tiêu chuẩn</option>
                 <option value="AN_TOAN">Cẩn thận (An toàn cao)</option>
@@ -642,7 +657,7 @@ export function BeginnerGuidedWorkspace({
               <XCircle className="h-5 w-5 text-loss" aria-hidden="true" />
             )}
             <h2 className="text-sm font-bold uppercase tracking-wider text-ink">
-              BƯỚC 2 — HÔM NAY NÊN MUA GÌ? (160 HUYỀN THOẠI + 148 CÔNG THỨC TOÁN + HIỆU CHUẨN BAYES)
+              BƯỚC 2 — HÔM NAY NÊN MUA GÌ? (500 TINH HOA ALPHA RANKIC + STACKING AI 100.000+ MẪU CONFORMAL 90%)
             </h2>
           </div>
 
@@ -766,16 +781,32 @@ export function BeginnerGuidedWorkspace({
 
                   <article className="[container-type:inline-size] border border-hairline bg-panel p-2.5 text-xs">
                     <header className="flex items-center justify-between gap-1">
-                      <h4 className="text-[10px] font-semibold uppercase text-subtle">Nhịp Vốn &amp; Sổ Lệnh Sâu</h4>
-                      <span className="font-mono text-[10px] font-bold text-ink tabular-nums">
-                        {best.omni_intel.board.best_ask_1_vnd > 0 ? `Bán 1: ${formatVnd(best.omni_intel.board.best_ask_1_vnd)}đ` : "LO Khớp Nhanh"}
+                      <h4 className="text-[10px] font-semibold uppercase text-subtle">Vi Cấu Trúc Cá Mập 3 Tầng</h4>
+                      <span className="font-mono text-[10px] font-bold text-gain tabular-nums">
+                        {best.omni_intel.board.whale_lot_asymmetry_ratio ? `${best.omni_intel.board.whale_lot_asymmetry_ratio.toFixed(2)}x Lệnh` : "LO Khớp Nhanh"}
                       </span>
                     </header>
                     <p className="mt-1 text-[11px] text-ink">
-                      {plan?.capital_pacing_mode_vi ?? "Đánh gọn 1 nhịp (<350K)"} · Tự dời STOP Hòa vốn khi lãi &ge; 4.5%
+                      {best.omni_intel.board.whale_signal_vi ?? plan?.capital_pacing_mode_vi ?? "Đánh gọn 1 nhịp (<350K)"}
                     </p>
                   </article>
                 </div>
+              ) : null}
+
+              {best.alpha_500 ? (
+                <article className="mt-2.5 [container-type:inline-size] border border-gain/50 bg-panel p-3 text-xs">
+                  <header className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-[11px] font-bold uppercase tracking-wider text-gain">
+                      Hệ Sinh Thái {best.alpha_500.total_ecosystem_count} Tinh Hoa Alpha + Máy Tự Cắt Nhiễu RankIC ({best.alpha_500.smart_money_phase_vi})
+                    </h4>
+                    <span className="font-mono text-[11px] font-bold text-ink tabular-nums">
+                      Giữ {best.alpha_500.active_ic_verified_count}/{best.alpha_500.total_ecosystem_count} Alpha chuẩn · Khử nhiễu {best.alpha_500.pruned_redundant_or_noisy_count} · Điểm {best.alpha_500.orthogonal_alpha_score.toFixed(1)}/100 (IC-IR {best.alpha_500.ic_ir_ratio.toFixed(2)})
+                    </span>
+                  </header>
+                  <p className="mt-1 text-[11px] text-ink">
+                    {best.panel_ml ? best.panel_ml.summary_vi : best.alpha_500.summary_vi} · Độ hút trần {best.alpha_500.ceiling_magnet_score.toFixed(0)}/100 · {best.kelly_conviction_tier_vi ?? "Phân bổ Kelly Thích nghi"}
+                  </p>
+                </article>
               ) : null}
 
               {best.winrate_calibration ? (
@@ -1145,6 +1176,68 @@ export function BeginnerGuidedWorkspace({
           ) : null}
         </div>
       </section>
+
+      {panelMlSummary && panelMlSummary.total_panel_rows > 0 ? (
+        <article className="[container-type:inline-size] border border-hairline bg-panel p-4">
+          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
+            <div className="flex items-center gap-2">
+              <Cpu className="h-4 w-4 text-gain" aria-hidden="true" />
+              <h2 className="text-sm font-bold uppercase tracking-wider text-ink">
+                KIỂM ĐỊNH THỰC NGHIỆM SIÊU MÔ HÌNH STACKING TOÀN SÀN ({formatInt(panelMlSummary.total_panel_rows)} MẪU × {panelMlSummary.distinct_symbols} MÃ · CONFORMAL 90%)
+              </h2>
+            </div>
+            <span className="border border-gain/50 bg-gain/15 px-2.5 py-1 font-mono text-xs font-bold text-gain tabular-nums">
+              OOS Thắng T+2.5: {panelMlSummary.oos_top_decile_t25_win_rate_pct.toFixed(2)}% (CI 95%: {panelMlSummary.oos_ci95_win_low_pct.toFixed(1)}%–{panelMlSummary.oos_ci95_win_high_pct.toFixed(1)}%)
+            </span>
+          </header>
+
+          <div className="mt-3 space-y-2.5 text-xs">
+            <p className="text-muted">
+              Phân tách Purged &amp; Embargoed chống nhìn trộm tương lai ({panelMlSummary.purge_embargo_bars} phiên cách ly): Train {formatInt(panelMlSummary.train_rows)} mẫu · Calibration {formatInt(panelMlSummary.calibration_rows)} mẫu · Out-of-Sample Test độc lập {formatInt(panelMlSummary.test_rows)} mẫu.
+            </p>
+            <div
+              tabIndex={0}
+              role="region"
+              aria-labelledby="ml-compare-caption"
+              className="table-wrapper"
+            >
+              <table className="ml-compare-table text-left text-xs tabular-nums">
+                <caption id="ml-compare-caption" className="sr-only">
+                  Bảng đối chiếu kết quả kiểm thử độc lập giữa 6 mô hình Học máy định lượng trên toàn thị trường Việt Nam
+                </caption>
+                <thead>
+                  <tr className="border-b border-hairline text-[11px] uppercase text-subtle">
+                    <th scope="col" className="px-3 py-2">Mô Hình Định Lượng</th>
+                    <th scope="col" className="px-3 py-2">ROC-AUC</th>
+                    <th scope="col" className="px-3 py-2">PR-AUC</th>
+                    <th scope="col" className="px-3 py-2">Sai Số Brier</th>
+                    <th scope="col" className="px-3 py-2">Tỷ Lệ Thắng T+2.5</th>
+                    <th scope="col" className="px-3 py-2">Nổ Sóng Lớn (&ge;+6%..+15%)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {panelMlSummary.model_comparisons.map((mc) => (
+                    <tr key={mc.model_name} className="border-b border-hairline/60">
+                      <th scope="row" className="px-3 py-2 font-mono font-bold text-ink">
+                        {mc.model_name}
+                      </th>
+                      <td className="px-3 py-2 font-mono text-ink">{mc.roc_auc.toFixed(4)}</td>
+                      <td className="px-3 py-2 font-mono text-ink">{mc.pr_auc.toFixed(4)}</td>
+                      <td className="px-3 py-2 font-mono text-muted">{mc.brier_score.toFixed(4)}</td>
+                      <td className="px-3 py-2 font-mono font-bold text-gain">
+                        {mc.top_decile_win_rate_pct.toFixed(2)}%
+                      </td>
+                      <td className="px-3 py-2 font-mono text-ink">
+                        {mc.top_decile_explosive_rate_pct.toFixed(2)}%
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </article>
+      ) : null}
 
       {futuresSignal ? (
         <article className="[container-type:inline-size] border border-gain/50 bg-panel p-4">

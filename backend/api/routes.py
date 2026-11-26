@@ -47,6 +47,7 @@ from backend.quant.backtester import BacktestConfig, WalkForwardBacktester
 from backend.quant.deep_brain import DeepMarketBrain
 from backend.quant.derivatives_sniper import VN30FuturesSniperEngine
 from backend.quant.features import compute_causal_indicators
+from backend.quant.panel_ml_engine import GLOBAL_PANEL_STACKER
 from backend.quant.signals import AlphaSignal, EnsembleSignalEngine
 from backend.quant.world_knowledge import evaluate_when_to_sell_position
 from backend.risk.manager import HardRiskManager, RiskConfig
@@ -612,6 +613,21 @@ def build_api_router(container: TerminalContainer) -> APIRouter:
         res = await container.data_service.discover_and_seed_all_market_liquid_funnel(target_count=target_count)
         container.deep_brain._eval_cache.clear()
         return res
+
+    @router.get("/api/ml/panel-status")
+    async def get_panel_ml_status() -> dict[str, Any]:
+        return {
+            "ready": GLOBAL_PANEL_STACKER.is_ready,
+            "summary": GLOBAL_PANEL_STACKER.get_summary().model_dump(mode="json"),
+        }
+
+    @router.post("/api/ml/retrain")
+    async def retrain_panel_ml() -> dict[str, Any]:
+        bulk_loaded = container.duckdb_store.load_all_bars_by_symbol(timeframe="1D", limit_per_symbol=560, min_bars=45)
+        vni_df = bulk_loaded.get("VNINDEX")
+        ex_map = {s: resolve_symbol_exchange(s) for s in bulk_loaded if s != "VNINDEX"}
+        summary = await asyncio.to_thread(GLOBAL_PANEL_STACKER.train_on_panel, bulk_loaded, ex_map, vni_df)
+        return {"summary": summary.model_dump(mode="json")}
 
     @router.get("/api/derivatives/signal")
     async def get_derivatives_tournament_signal(force: bool = Query(default=False)) -> dict[str, Any]:

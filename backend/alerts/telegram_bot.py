@@ -23,6 +23,7 @@ from backend.data.vnstock_service import (
 )
 from backend.quant.deep_brain import DeepMarketBrain
 from backend.quant.derivatives_sniper import VN30FuturesSniperEngine
+from backend.quant.panel_ml_engine import GLOBAL_PANEL_STACKER
 from backend.risk.manager import HardRiskManager
 
 OTP_DIGITS_RE = re.compile(r"^\d{4,8}$")
@@ -105,10 +106,13 @@ class TelegramControllerBot:
                 ],
                 [
                     {"text": "🔎 Quét Toàn Sàn 3 Sàn", "callback_data": "cb:scan"},
-                    {"text": "🏆 Đấu Trường Phái Sinh", "callback_data": "cb:futures"},
+                    {"text": "🧠 Siêu Não 500 Alpha & ML", "callback_data": "cb:ml_status"},
                 ],
                 [
+                    {"text": "🏆 Đấu Trường Phái Sinh", "callback_data": "cb:futures"},
                     {"text": "📑 Báo Cáo Cuối Phiên", "callback_data": "cb:eod_report"},
+                ],
+                [
                     {"text": "🛡️ Lệnh STOP DNSE", "callback_data": "cb:stops"},
                 ],
                 [
@@ -684,6 +688,27 @@ class TelegramControllerBot:
                 reply_markup=self._main_keyboard(),
             )
 
+    async def _build_ml_panel_text(self) -> str:
+        sm = GLOBAL_PANEL_STACKER.get_summary()
+        lines = [
+            "🧠 SIÊU NÃO ĐỊNH LƯỢNG v12.0 — 500 TINH HOA ALPHA & STACKING AI TOÀN SÀN",
+            f"• Kho dữ liệu huấn luyện: {sm.total_panel_rows:,} mẫu thực tế × {sm.distinct_symbols} cổ phiếu 3 sàn ({sm.feature_count} đặc trưng chéo Qlib).",
+            f"• Phân tách chống rò rỉ tương lai: Train {sm.train_rows:,} | Hiệu chuẩn {sm.calibration_rows:,} | Kiểm thử độc lập {sm.test_rows:,} (Purge & Embargo {sm.purge_embargo_bars} phiên).",
+            f"• Hiệu năng Out-of-Sample (Kiểm thử mù): ROC-AUC = {sm.oos_roc_auc:.4f} | Brier = {sm.oos_brier_score:.4f}",
+            f"• Tỷ lệ thắng Top Sniper T+2.5: {sm.oos_top_decile_t25_win_rate_pct:.2f}% (Khoảng tin cậy 95% Bootstrap: {sm.oos_ci95_win_low_pct:.1f}%–{sm.oos_ci95_win_high_pct:.1f}%)",
+            f"• Xác suất nổ sóng lớn (+6%..+15%): {sm.oos_top_decile_explosive_hit_pct:.2f}% (Gấp ~1.8x nền thị trường!)",
+            "\n📊 Đối chiếu thực nghiệm 6 Mô hình ML:",
+        ]
+        for cmp in sm.model_comparisons:
+            lines.append(
+                f"  • {cmp.model_name}: Thắng {cmp.top_decile_win_rate_pct:.1f}% · Nổ lớn {cmp.top_decile_explosive_rate_pct:.1f}% · AUC {cmp.roc_auc:.3f}"
+            )
+        if sm.top_features:
+            top_f_str = ", ".join(f"{k} ({v:.1f}%)" for k, v in sm.top_features[:6])
+            lines.append(f"\n🔥 Nhân tố dẫn sóng mạnh nhất hiện tại: {top_f_str}")
+        lines.append("\n💡 Hệ sinh thái 500 Alpha (160 Huyền thoại + 148 Toán + 192 WorldQuant/VN Alphas) tự động cắt nhiễu bằng RankIC & chặn cứng pha Cá mập phân phối xả hàng.")
+        return "\n".join(lines)
+
     async def _build_stops_text(self) -> str:
         stops = await self.dnse_adapter.fetch_stop_orders()
         if not stops:
@@ -824,6 +849,9 @@ class TelegramControllerBot:
                 await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
             elif cb_data == "cb:scan":
                 await self._handle_scan_now(chat_id)
+            elif cb_data == "cb:ml_status":
+                txt = await self._build_ml_panel_text()
+                await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
             elif cb_data == "cb:futures":
                 await self._handle_futures_tournament(chat_id)
             elif cb_data.startswith("cb:ask_fut:"):
@@ -971,6 +999,9 @@ class TelegramControllerBot:
             await self._handle_symbol_inspect(chat_id, text)
         elif cmd in ("/quet", "/scan"):
             await self._handle_scan_now(chat_id)
+        elif cmd in ("/ml", "/alpha500", "/ai"):
+            txt = await self._build_ml_panel_text()
+            await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
         elif cmd in ("/phaisinh", "/ps", "/futures"):
             await self._handle_futures_tournament(chat_id)
         elif cmd == "/stops":

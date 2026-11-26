@@ -519,10 +519,22 @@ export interface SymbolOmniIntel {
     ceiling_price_vnd: number;
     floor_price_vnd: number;
     match_price_vnd: number;
+    avg_match_price_vnd?: number;
     best_ask_1_vnd: number;
     best_ask_1_vol: number;
     best_bid_1_vnd: number;
     best_bid_1_vol: number;
+    total_bid_3lvl_vol?: number;
+    total_ask_3lvl_vol?: number;
+    bid_order_count?: number;
+    ask_order_count?: number;
+    avg_bid_lot_size?: number;
+    avg_ask_lot_size?: number;
+    whale_lot_asymmetry_ratio?: number;
+    order_book_imbalance_3lvl?: number;
+    put_through_value_vnd?: number;
+    ceiling_proximity_pct?: number;
+    whale_signal_vi?: string;
     accumulated_value_vnd: number;
     foreign_net_vol: number;
     foreign_net_value_vnd: number;
@@ -636,6 +648,107 @@ export interface DerivativeTournamentSignal {
   backtest_5d: DerivativeBacktestStats;
 }
 
+export interface AlphaFamilySummary {
+  family_code: string;
+  family_vi: string;
+  total_count: number;
+  active_count: number;
+  bullish_count: number;
+  avg_active_score: number;
+  mean_abs_ic: number;
+}
+
+export interface InstitutionalAlphaItem {
+  alpha_id: string;
+  family_code: string;
+  family_vi: string;
+  name_vi: string;
+  score: number;
+  rank_ic: number;
+  active_after_prune: boolean;
+  effective_weight: number;
+  signal: "MUA_MANH" | "UNG_HO_MUA" | "TRUNG_LAP" | "CANH_BAO_BAN";
+}
+
+export interface Alpha500Synthesis {
+  symbol: string;
+  total_ecosystem_count: number;
+  legends_count: number;
+  math_formulas_count: number;
+  institutional_alphas_count: number;
+  active_ic_verified_count: number;
+  pruned_redundant_or_noisy_count: number;
+  bullish_active_count: number;
+  bearish_active_count: number;
+  orthogonal_alpha_score: number;
+  mean_rank_ic: number;
+  ic_ir_ratio: number;
+  smart_money_phase: "PHA_DAY_GIA_BUNG_NO" | "PHA_RU_BO_CAN_CUNG" | "PHA_GOM_NGAM" | "PHA_PHAN_PHOI_XA";
+  smart_money_phase_vi: string;
+  ceiling_magnet_score: number;
+  t25_absorption_score: number;
+  distribution_veto: boolean;
+  family_summaries: AlphaFamilySummary[];
+  top_active_alphas: InstitutionalAlphaItem[];
+  summary_vi: string;
+}
+
+export interface PanelMLStockPrediction {
+  symbol: string;
+  panel_trained: boolean;
+  active_head: "BREAKOUT_HUNTER" | "SPRING_REVERSAL";
+  active_head_vi: string;
+  lgbm_prob_pct: number;
+  hist_gbdt_prob_pct: number;
+  extra_trees_prob_pct: number;
+  logistic_base_prob_pct: number;
+  breakout_head_prob_pct: number;
+  spring_head_prob_pct: number;
+  calibrated_win_prob_pct: number;
+  explosive_hit_prob_pct: number;
+  conformal_lower_90_pct: number;
+  conformal_upper_90_pct: number;
+  conformal_interval_width_pct: number;
+  conformal_high_certainty: boolean;
+  cross_sectional_ranks: Record<string, number>;
+  kelly_fraction_suggested: number;
+  score_adjustment: number;
+  summary_vi: string;
+}
+
+export interface ModelComparisonMetric {
+  model_name: string;
+  roc_auc: number;
+  pr_auc: number;
+  brier_score: number;
+  top_decile_win_rate_pct: number;
+  top_decile_explosive_rate_pct: number;
+}
+
+export interface PanelMLTrainingSummary {
+  trained_at: string;
+  total_panel_rows: number;
+  distinct_symbols: number;
+  feature_count: number;
+  missing_value_rate_pct: number;
+  train_rows: number;
+  calibration_rows: number;
+  test_rows: number;
+  purge_embargo_bars: number;
+  oos_roc_auc: number;
+  oos_pr_auc: number;
+  oos_brier_score: number;
+  oos_top_decile_t25_win_rate_pct: number;
+  oos_top_decile_explosive_hit_pct: number;
+  oos_ci95_win_low_pct: number;
+  oos_ci95_win_high_pct: number;
+  conformal_alpha_level: number;
+  conformal_q90_width_pct: number;
+  model_comparisons: ModelComparisonMetric[];
+  top_features: Array<[string, number]>;
+  artifact_path: string;
+}
+
 export interface FinalOrderDecision {
   symbol: string;
   company_name?: string;
@@ -679,6 +792,9 @@ export interface FinalOrderDecision {
   math_report?: QuantitativeMathReport | null;
   omni_intel?: SymbolOmniIntel | null;
   winrate_calibration?: WinRateCalibrationReport | null;
+  alpha_500?: Alpha500Synthesis | null;
+  panel_ml?: PanelMLStockPrediction | null;
+  kelly_conviction_tier_vi?: string;
   symbol_rank: number;
   universe_size: number;
   top_alternatives: PeerComparisonItem[];

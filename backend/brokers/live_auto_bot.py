@@ -29,6 +29,7 @@ from backend.data.vnstock_service import (
     resolve_symbol_exchange,
 )
 from backend.quant.deep_brain import DeepMarketBrain, RiskProfileType
+from backend.quant.panel_ml_engine import GLOBAL_PANEL_STACKER
 from backend.quant.signals import EnsembleSignalEngine
 from backend.risk.manager import HardRiskManager
 
@@ -105,7 +106,7 @@ class LiveAutoTradingBot:
         self._last_best_score: float = 0.0
         self._last_market_badge_vi: str = ""
         self._last_action_vi: str = (
-            "Đang bật Săn Sóng Xung Kích Toàn Sàn (HOSE + HNX + UPCOM) — Quét 104 Huyền thoại + 108 Toán + 3 AI mỗi 60 giây."
+            "Đang bật Săn Sóng Xung Kích v12.0 (HOSE + HNX + UPCOM) — Quét 500 Tinh hoa Alpha RankIC + Stacking AI Conformal 90% mỗi 60 giây."
             if default_on
             else "Robot tự động đang tắt."
         )
@@ -294,6 +295,10 @@ class LiveAutoTradingBot:
             vni_df = bulk_loaded.get("VNINDEX")
             if vni_df is None or len(vni_df) < 40:
                 vni_df = self.data_service.ensure_symbol_history("VNINDEX", timeframe="1D", min_bars=60)
+
+            if sess == MarketSession.POST_CLOSE and now_ict.hour >= 15 and GLOBAL_PANEL_STACKER.needs_daily_retrain():
+                ex_map = {k: meta_by_sym.get(k, (resolve_symbol_exchange(k), k, ""))[0] for k in bars_by_sym}
+                await asyncio.to_thread(GLOBAL_PANEL_STACKER.train_on_panel, bars_by_sym, ex_map, vni_df)
 
             seen_today_ids: set[str] = set()
             today_bought_vnd = 0.0

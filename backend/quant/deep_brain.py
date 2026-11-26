@@ -17,6 +17,7 @@ from sklearn.preprocessing import RobustScaler
 from backend.core.models import Exchange, TickerHoldingBreakdown
 from backend.core.vn_rules import BOARD_LOT_SIZE, round_lot_quantity, round_price_to_tick
 from backend.data.market_intel_service import MarketIntelligenceService, SymbolOmniIntel
+from backend.quant.alpha_500_engine import Alpha500Synthesis, evaluate_alpha_500_ecosystem
 from backend.quant.features import (
     FEATURE_COLUMNS,
     build_forward_labels,
@@ -25,6 +26,7 @@ from backend.quant.features import (
 )
 from backend.quant.math_formulas import QuantitativeMathReport, evaluate_108_math_formulas
 from backend.quant.model import WalkForwardLGBMModel
+from backend.quant.panel_ml_engine import GLOBAL_PANEL_STACKER, PanelMLStockPrediction
 from backend.quant.signals import AlphaSignal, build_signal_from_row
 from backend.quant.winrate_optimizer import WinRateCalibrationReport, evaluate_empirical_winrate_and_meta_label
 from backend.quant.world_knowledge import (
@@ -135,6 +137,9 @@ class FinalOrderDecision(BaseModel):
     math_report: QuantitativeMathReport | None = None
     omni_intel: SymbolOmniIntel | None = None
     winrate_calibration: WinRateCalibrationReport | None = None
+    alpha_500: Alpha500Synthesis | None = None
+    panel_ml: PanelMLStockPrediction | None = None
+    kelly_conviction_tier_vi: str = "Chuẩn phân bổ tiêu chuẩn"
     symbol_rank: int
     universe_size: int
     top_alternatives: list[PeerComparisonItem] = Field(default_factory=list)
@@ -378,10 +383,10 @@ def _compute_confluence_win_probability(
 
 
 def _describe_sniper_tier(prob_pct: float, stage: int) -> str:
-    if prob_pct >= 85.0 and stage == 2:
-        return "HẠNG S+ (BẮN TỈA HỘI TỤ ĐỈNH — Cả 4 Trụ Cột Định Lượng Đồng Thuận Cao Nhất)"
-    if prob_pct >= 75.0 and stage == 2:
-        return "HẠNG A (ƯU THẾ ÁP ĐẢO — Đa Số 104 Huyền Thoại & 108 Công Thức Toán Ủng Hộ)"
+    if prob_pct >= 84.0 and stage == 2:
+        return "HẠNG S+ (BẮN TỈA DỒN ĐẠN KELLY — 500 Tinh Hoa Alpha + Stacking AI Conformal 90% Đồng Thuận Đỉnh)"
+    if prob_pct >= 74.0 and stage == 2:
+        return "HẠNG A (ƯU THẾ ÁP ĐẢO — Hệ Sinh Thái 500 Alpha RankIC & AI Toàn Sàn Ủng Hộ)"
     if prob_pct >= 62.0:
         return "HẠNG B (KHÁ TÍCH CỰC — Có Thể Thăm Dò Nhỏ Hoặc Chờ Điểm Nổ Chuẩn)"
     return "HẠNG C (NHIỄU CAO / CHƯA ĐỦ ĐỘ CHẮC THẮNG — Kỷ Luật Bắn Tỉa Yêu Cầu Đứng Ngoài)"
@@ -690,35 +695,84 @@ class DeepMarketBrain:
                 for k in evaluated_universe
             }
 
+        exch_by_sym_eval: dict[str, Exchange] = {
+            k: evaluated_universe[k]["signal"].exchange for k in evaluated_universe
+        }
+        panel_preds_by_sym: dict[str, PanelMLStockPrediction] = GLOBAL_PANEL_STACKER.predict_universe_batch(
+            bars_by_symbol={k: df_by_sym[k] for k in evaluated_universe},
+            exchange_by_symbol=exch_by_sym_eval,
+            vnindex_df=vnindex_df,
+        )
+
         winrate_by_sym: dict[str, WinRateCalibrationReport] = {}
+        alpha500_by_sym: dict[str, Alpha500Synthesis] = {}
         for k, ev in evaluated_universe.items():
             sig_k: AlphaSignal = ev["signal"]
-            votes_k: AIModelVotes = ev["ai_votes"]
+            local_votes: AIModelVotes = ev["ai_votes"]
+            p_ml = panel_preds_by_sym.get(k)
+            if p_ml is not None and p_ml.panel_trained:
+                blend_lgb = 0.70 * p_ml.lgbm_prob_pct + 0.30 * local_votes.lgbm_prob_pct
+                blend_lin = 0.65 * p_ml.hist_gbdt_prob_pct + 0.35 * local_votes.linear_factor_prob_pct
+                blend_for = 0.70 * p_ml.extra_trees_prob_pct + 0.30 * local_votes.forest_regime_prob_pct
+                blend_ens = 0.72 * p_ml.calibrated_win_prob_pct + 0.28 * local_votes.ensemble_prob_pct
+                std_3 = float(np.std([blend_lgb, blend_lin, blend_for]))
+                cons_pct = float(np.clip(100.0 - std_3 * 2.2, 25.0, 99.0))
+                votes_k = AIModelVotes(
+                    lgbm_prob_pct=round(float(np.clip(blend_lgb, 2.0, 98.0)), 1),
+                    linear_factor_prob_pct=round(float(np.clip(blend_lin, 2.0, 98.0)), 1),
+                    forest_regime_prob_pct=round(float(np.clip(blend_for, 2.0, 98.0)), 1),
+                    ensemble_prob_pct=round(float(np.clip(blend_ens, 2.0, 98.0)), 1),
+                    consensus_score_pct=round(cons_pct, 1),
+                    kelly_fraction_pct=round(float(p_ml.kelly_fraction_suggested * 100.0), 1),
+                )
+                ev["ai_votes"] = votes_k
+            else:
+                votes_k = local_votes
+
             c_score = float(ev["candle_score"])
             rs_k = rs_rating_by_sym[k]
             world_k, math_k = syn_results[k]
             wr_k = evaluate_empirical_winrate_and_meta_label(k, df_by_sym[k], horizon_bars=6)
+            a500_k = evaluate_alpha_500_ecosystem(
+                symbol=k,
+                exchange=sig_k.exchange,
+                df=df_by_sym[k],
+                world_k=world_k,
+                math_k=math_k,
+                vnindex_df=vnindex_df,
+                cross_sectional_ranks=p_ml.cross_sectional_ranks if p_ml is not None else None,
+            )
             world_by_sym[k] = world_k
             math_by_sym[k] = math_k
             winrate_by_sym[k] = wr_k
+            alpha500_by_sym[k] = a500_k
 
+            panel_adj = p_ml.score_adjustment if (p_ml is not None and p_ml.panel_trained) else 0.0
             raw_master = (
-                0.22 * sig_k.conviction_score
-                + 0.28 * world_k.composite_world_score
-                + 0.20 * math_k.composite_math_score
+                0.16 * sig_k.conviction_score
+                + 0.20 * world_k.composite_world_score
+                + 0.16 * math_k.composite_math_score
+                + 0.22 * a500_k.orthogonal_alpha_score
                 + 0.12 * votes_k.ensemble_prob_pct
-                + 0.06 * c_score
-                + 0.06 * float(rs_k)
+                + 0.04 * c_score
+                + 0.04 * float(rs_k)
                 + 0.06 * wr_k.bayesian_win_rate_pct
                 + wr_k.score_adjustment
+                + panel_adj * 0.45
                 + breadth_bonus
             )
+            if a500_k.distribution_veto:
+                raw_master -= 15.0
+            elif a500_k.smart_money_phase == "PHA_DAY_GIA_BUNG_NO":
+                raw_master += 3.2
+            elif a500_k.smart_money_phase == "PHA_RU_BO_CAN_CUNG":
+                raw_master += 2.0
             if world_k.weinstein_stage == 4 or world_k.elder_impulse_color == "RED":
                 raw_master -= 10.0
             if math_k.vpin_order_toxicity > 0.68:
                 raw_master -= 4.0
             if world_k.pocket_pivot_detected or world_k.wyckoff_spring_detected:
-                raw_master += 4.5
+                raw_master += 4.0
             if sig_k.rsi_14 > 74.0:
                 raw_master -= (sig_k.rsi_14 - 74.0) * 1.5
             master_score_by_sym[k] = round(float(np.clip(raw_master, 5.0, 98.0)), 1)
@@ -729,11 +783,15 @@ class DeepMarketBrain:
                 sig_k=sig_k,
                 veto_active=(k == sym and (ai_committee_decision or "").upper() == "VETO"),
             )
-            confluence_by_sym[k] = round(float(np.clip(0.60 * base_conf_k + 0.40 * wr_k.bayesian_win_rate_pct, 15.0, 95.5)), 1)
+            panel_win_anchor = p_ml.calibrated_win_prob_pct if (p_ml is not None and p_ml.panel_trained) else wr_k.bayesian_win_rate_pct
+            confluence_by_sym[k] = round(
+                float(np.clip(0.45 * base_conf_k + 0.30 * wr_k.bayesian_win_rate_pct + 0.25 * panel_win_anchor, 15.0, 95.5)),
+                1,
+            )
 
         ranked_syms = sorted(
             evaluated_universe.keys(),
-            key=lambda k: (master_score_by_sym[k], confluence_by_sym[k], world_by_sym[k].bullish_masters_count),
+            key=lambda k: (master_score_by_sym[k], confluence_by_sym[k], alpha500_by_sym[k].orthogonal_alpha_score),
             reverse=True,
         )
         symbol_rank = ranked_syms.index(sym) + 1
@@ -744,6 +802,8 @@ class DeepMarketBrain:
         target_world = world_by_sym[sym]
         target_math = math_by_sym[sym]
         target_wr = winrate_by_sym[sym]
+        target_a500 = alpha500_by_sym[sym]
+        target_panel = panel_preds_by_sym.get(sym, PanelMLStockPrediction(symbol=sym))
         target_master = master_score_by_sym[sym]
         target_conf_prob = confluence_by_sym[sym]
         sym_meta = meta_by_symbol.get(sym, (target_sig.exchange, sym, "Cổ phiếu Việt Nam"))
@@ -808,10 +868,20 @@ class DeepMarketBrain:
         is_sniper_mode = risk_profile == "BAN_TIA_XAC_SUAT_CAO"
         is_aggressive_wave = risk_profile == "SAN_SONG_MANH_BAO"
 
+        whale_dump_veto = bool(
+            omni_obj is not None
+            and omni_obj.board.whale_lot_asymmetry_ratio <= 0.50
+            and omni_obj.board.order_book_imbalance_3lvl <= -0.22
+        )
         if omni_obj is not None and omni_obj.hard_blocked:
             verdict_code = "KHONG_MUA"
             should_place = False
             verdict_title = f"CHẶN CỨNG CỔ PHIẾU RỦI RO {sym} — {omni_obj.hard_block_reason_vi}"
+            alloc_scale = 0.0
+        elif target_a500.distribution_veto or whale_dump_veto:
+            verdict_code = "KHONG_MUA"
+            should_place = False
+            verdict_title = f"KHÓA TAY BẢO VỆ {sym} — Phát Hiện Cá Mập Đang Pha Phân Phối Xả Hàng!"
             alloc_scale = 0.0
         elif is_aggressive_wave:
             dom10_avg = next(
@@ -978,6 +1048,26 @@ class DeepMarketBrain:
             risk_pct_cap = 0.040 if is_micro_budget else 0.015
             max_alloc_pct = 0.88 if is_micro_budget else 0.22
 
+        is_s_plus_kelly = bool(
+            should_place
+            and target_master >= 70.0
+            and target_a500.smart_money_phase in ("PHA_DAY_GIA_BUNG_NO", "PHA_RU_BO_CAN_CUNG")
+            and not target_a500.distribution_veto
+            and (target_panel.conformal_lower_90_pct >= 40.0 or target_wr.bayesian_win_rate_pct >= 62.0)
+            and (omni_obj is None or omni_obj.board.whale_lot_asymmetry_ratio >= 0.85)
+        )
+        if not should_place and (target_a500.distribution_veto or whale_dump_veto):
+            kelly_tier_vi = "KHÓA TAY BẢO VỆ — CÁ MẬP PHÂN PHỐI / XẢ LỆNH LỚN"
+        elif is_s_plus_kelly:
+            kelly_tier_vi = "HẠNG S+ DỒN ĐẠN KELLY BẤT ĐỐI XỨNG (500 Alpha + Conformal 90% Hội Tụ)"
+            max_alloc_pct = 0.985 if is_micro_budget else min(0.55, max_alloc_pct * 1.35)
+            s_plus_tp_mult = 1.21 if target_sig.exchange == Exchange.UPCOM else (1.17 if target_sig.exchange == Exchange.HNX else 1.14)
+            big_wave_tp = max(big_wave_tp, round_price_to_tick(entry_px * s_plus_tp_mult, target_sig.exchange, direction="up"))
+        elif should_place:
+            kelly_tier_vi = f"Phân bổ Kelly Thích nghi ({target_panel.active_head_vi})"
+        else:
+            kelly_tier_vi = "Giữ 100% Đạn Tiền Mặt — Chờ Kèo Hội Tụ Cao Hơn"
+
         effective_alloc_pct = max_alloc_pct * (alloc_scale if alloc_scale > 0 else 0.65)
         max_spend_vnd = budget_vnd * effective_alloc_pct
 
@@ -1039,15 +1129,15 @@ class DeepMarketBrain:
             ]
 
         reasons: list[str] = [
-            f"Trụ cột 1 — Hội đồng {total_m} Huyền thoại Thế giới (8 trường phái): Chấm {target_world.composite_world_score:.1f}/100 ({target_world.bullish_masters_count}/{total_m} ủng hộ mua, {target_world.weinstein_stage_name_vi}).",
-            f"Trụ cột 2 — {total_f} Công thức Toán & Kinh tế lượng (9 chuyên ngành): Chấm {target_math.composite_math_score:.1f}/100 ({target_math.bullish_formulas_count}/{total_f} tích cực · Xác suất Sharpe thực PSR = {target_math.probabilistic_sharpe_pct:.1f}% · Omega = {target_math.omega_ratio:.2f}).",
-            f"Trụ cột 3 — Tổ hợp 3 Mô hình AI Học máy: Xác suất tăng {target_votes.ensemble_prob_pct:.1f}% (Độ đồng thuận AI {target_votes.consensus_score_pct:.0f}% · Xử lý đa luồng {workers_used} nhân CPU).",
-            f"Trụ cột 4 — Hiệu chuẩn Xác suất Thắng Meta-Labeling: {target_wr.summary_vi} | Cắt lỗ chặt tại {stop_px:,.0f}đ (-{loss_vnd:,.0f}đ) để săn sóng lớn {big_wave_tp:,.0f}đ (+{profit_vnd:,.0f}đ).",
+            f"Trụ cột 1 — Hệ sinh thái {target_a500.total_ecosystem_count} Tinh hoa Alpha ({total_m} Huyền thoại + {total_f} Toán + {target_a500.institutional_alphas_count} WorldQuant/VN Alphas): Giữ {target_a500.active_ic_verified_count} Alpha có RankIC thực chiến, tự cắt {target_a500.pruned_redundant_or_noisy_count} nhiễu trùng lặp · Điểm {target_a500.orthogonal_alpha_score:.1f}/100 · {target_a500.smart_money_phase_vi}.",
+            f"Trụ cột 2 — Siêu mô hình Stacking Đa tầng Toàn sàn (Qlib + Conformal 90%): {target_panel.summary_vi}.",
+            f"Trụ cột 3 — Hội đồng Huyền thoại & Toán học: {target_world.bullish_masters_count}/{total_m} Huyền thoại ủng hộ ({target_world.weinstein_stage_name_vi}) · Toán PSR = {target_math.probabilistic_sharpe_pct:.1f}% · Omega = {target_math.omega_ratio:.2f}.",
+            f"Trụ cột 4 — Hiệu chuẩn Xác suất Thắng Bayes & Kelly ({kelly_tier_vi}): {target_wr.summary_vi} | Cắt lỗ chặt tại {stop_px:,.0f}đ (-{loss_vnd:,.0f}đ) để săn sóng lớn {big_wave_tp:,.0f}đ (+{profit_vnd:,.0f}đ).",
         ]
 
         if omni_obj is not None:
             reasons.append(
-                f"Trụ cột 5 — Mắt Thần Đa Tầng: {omni_obj.pulse_15m.summary_vi} | {omni_obj.sector_wave.summary_vi} | {omni_obj.fundamental.summary_vi}."
+                f"Trụ cột 5 — Vi Cấu Trúc Sổ Lệnh Cá Mập 3 Tầng: {omni_obj.board.whale_signal_vi} | {omni_obj.pulse_15m.summary_vi} | {omni_obj.sector_wave.summary_vi} | {omni_obj.fundamental.summary_vi}."
             )
 
         warnings: list[str] = [
@@ -1166,6 +1256,9 @@ class DeepMarketBrain:
             math_report=target_math,
             omni_intel=omni_obj,
             winrate_calibration=target_wr,
+            alpha_500=target_a500,
+            panel_ml=target_panel,
+            kelly_conviction_tier_vi=kelly_tier_vi,
             symbol_rank=symbol_rank,
             universe_size=total_u,
             top_alternatives=top_peers,
@@ -1210,27 +1303,35 @@ class DeepMarketBrain:
             for p in candidate_pool
             if p.price_vnd * 1.015 <= budget_vnd * 0.985
         ]
-        if affordable_multi:
-            best_sym = affordable_multi[0]
-        elif affordable_single:
-            best_sym = affordable_single[0]
-        else:
-            best_sym = candidate_pool[0].symbol if candidate_pool else seed_sym
-        best_decision = (
-            probe
-            if (best_sym == seed_sym and not enable_live_intel)
-            else self.analyze_symbol_and_budget(
-                target_symbol=best_sym,
-                budget_vnd=budget_vnd,
-                bars_by_symbol=bars_by_symbol,
-                meta_by_symbol=meta_by_symbol,
-                vnindex_df=vnindex_df,
-                risk_profile=risk_profile,
-                allow_odd_lot=allow_odd_lot,
-                market_intel=market_intel,
-                enable_live_intel=enable_live_intel,
+        ordered_syms = list(dict.fromkeys(affordable_multi + affordable_single))
+        if not ordered_syms:
+            ordered_syms = [candidate_pool[0].symbol] if candidate_pool else [seed_sym]
+
+        best_decision: FinalOrderDecision | None = None
+        fallback_decision: FinalOrderDecision | None = None
+        for cand_sym in ordered_syms[:5]:
+            cand_dec = (
+                probe
+                if (cand_sym == seed_sym and not enable_live_intel)
+                else self.analyze_symbol_and_budget(
+                    target_symbol=cand_sym,
+                    budget_vnd=budget_vnd,
+                    bars_by_symbol=bars_by_symbol,
+                    meta_by_symbol=meta_by_symbol,
+                    vnindex_df=vnindex_df,
+                    risk_profile=risk_profile,
+                    allow_odd_lot=allow_odd_lot,
+                    market_intel=market_intel,
+                    enable_live_intel=enable_live_intel,
+                )
             )
-        )
+            if fallback_decision is None:
+                fallback_decision = cand_dec
+            if cand_dec.should_place_order:
+                best_decision = cand_dec
+                break
+        if best_decision is None:
+            best_decision = fallback_decision or probe
 
         breadth20 = best_decision.market_regime.breadth_above_ema20_pct
         tot_m = best_decision.world_knowledge.total_masters if best_decision.world_knowledge else 104
