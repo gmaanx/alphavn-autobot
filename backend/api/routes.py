@@ -35,6 +35,7 @@ from backend.core.models import (
     PortfolioSummary,
 )
 from backend.core.vn_rules import ICT_TZ, to_ict
+from backend.data.market_intel_service import MarketIntelligenceService
 from backend.data.vnstock_service import (
     KNOWN_SYMBOL_METADATA,
     VNStockDataService,
@@ -225,6 +226,7 @@ class TerminalContainer:
             data_service=self.data_service,
         )
         self.deep_brain = DeepMarketBrain(horizon_bars=7)
+        self.market_intel = MarketIntelligenceService(state_store=self.state_store)
         self.backtester = WalkForwardBacktester()
         self.ws_hub = WebSocketHub()
         self.replay_engine = MarketReplayEngine(
@@ -249,6 +251,7 @@ class TerminalContainer:
             ai_analyst=self.ai_analyst,
             alert_client=self.alert_client,
             ws_hub=self.ws_hub,
+            market_intel=self.market_intel,
         )
         self.telegram_bot = TelegramControllerBot(
             settings=settings,
@@ -256,6 +259,10 @@ class TerminalContainer:
             dnse_adapter=self.dnse_adapter,
             auto_bot=self.auto_bot,
             risk_manager=self.risk_manager,
+            duckdb_store=self.duckdb_store,
+            data_service=self.data_service,
+            deep_brain=self.deep_brain,
+            market_intel=self.market_intel,
         )
         self.alert_client.set_telegram_mirror(self.telegram_bot.mirror_alert)
 
@@ -844,6 +851,7 @@ def build_api_router(container: TerminalContainer) -> APIRouter:
         cached_ai = container.ai_analyst.get_cached_for_signal(sig) if sig else None
         ai_dec = cached_ai.verdict.decision if cached_ai else None
 
+        live_intel_on = container.is_live_broker_active() and not (replay_st.running or replay_st.paused)
         decision = container.deep_brain.analyze_symbol_and_budget(
             target_symbol=sym,
             budget_vnd=req.budget_vnd,
@@ -853,6 +861,8 @@ def build_api_router(container: TerminalContainer) -> APIRouter:
             risk_profile=req.risk_profile,
             allow_odd_lot=req.allow_odd_lot,
             ai_committee_decision=ai_dec,
+            market_intel=container.market_intel,
+            enable_live_intel=live_intel_on,
         )
         return {"decision": decision.model_dump(mode="json")}
 
@@ -914,6 +924,12 @@ def build_api_router(container: TerminalContainer) -> APIRouter:
             as_of=as_of_eval,
         )
 
+        live_intel_on = container.is_live_broker_active() and replay_cutoff is None
+        pacing_label = (
+            "Gối đầu 2 nhịp T+2.5 (55% vốn/ngày)"
+            if req.budget_vnd >= 350_000.0
+            else "Đánh gọn 1 nhịp (<350K)"
+        )
         plan = container.deep_brain.build_beginner_autopilot_plan(
             budget_vnd=req.budget_vnd,
             bars_by_symbol=bars_by_sym,
@@ -922,6 +938,9 @@ def build_api_router(container: TerminalContainer) -> APIRouter:
             current_holdings=port_summary.holdings,
             risk_profile=req.risk_profile,
             allow_odd_lot=req.allow_odd_lot,
+            market_intel=container.market_intel,
+            enable_live_intel=live_intel_on,
+            capital_pacing_mode_vi=pacing_label,
         )
         return {
             "plan": plan.model_dump(mode="json"),

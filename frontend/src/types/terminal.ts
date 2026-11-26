@@ -511,6 +511,73 @@ export interface PositionExitAdvice {
   reasons_vi: string[];
 }
 
+export interface SymbolOmniIntel {
+  symbol: string;
+  board: {
+    symbol: string;
+    ref_price_vnd: number;
+    ceiling_price_vnd: number;
+    floor_price_vnd: number;
+    match_price_vnd: number;
+    best_ask_1_vnd: number;
+    best_ask_1_vol: number;
+    best_bid_1_vnd: number;
+    best_bid_1_vol: number;
+    accumulated_value_vnd: number;
+    foreign_net_vol: number;
+    foreign_net_value_vnd: number;
+    is_restricted_or_halted: boolean;
+    status_note_vi: string;
+  };
+  pulse_15m: {
+    symbol: string;
+    available: boolean;
+    bars_count: number;
+    last_close_15m_vnd: number;
+    vwap_15m_vnd: number;
+    ema9_15m_vnd: number;
+    ema21_15m_vnd: number;
+    rsi14_15m: number;
+    vol_surge_15m: number;
+    intraday_breakout: boolean;
+    pulse_score: number;
+    score_adjustment: number;
+    summary_vi: string;
+  };
+  fundamental: {
+    symbol: string;
+    available: boolean;
+    pe: number;
+    pb: number;
+    roe_pct: number;
+    roa_pct: number;
+    net_margin_pct: number;
+    debt_to_equity: number;
+    market_cap_billion_vnd: number;
+    tier_code: string;
+    tier_label_vi: string;
+    hard_blocked: boolean;
+    block_reason_vi: string;
+    score_adjustment: number;
+    summary_vi: string;
+  };
+  sector_wave: {
+    sector_name: string;
+    rank: number;
+    total_sectors: number;
+    avg_change_pct: number;
+    advancers_pct: number;
+    total_turnover_billion_vnd: number;
+    foreign_net_billion_vnd: number;
+    is_leading_sector: boolean;
+    score_adjustment: number;
+    summary_vi: string;
+  };
+  total_score_adjustment: number;
+  hard_blocked: boolean;
+  hard_block_reason_vi: string;
+}
+
 export interface FinalOrderDecision {
   symbol: string;
   company_name?: string;
@@ -552,6 +619,7 @@ export interface FinalOrderDecision {
   market_regime: MarketRegimeSnapshot;
   world_knowledge?: WorldKnowledgeSynthesis | null;
   math_report?: QuantitativeMathReport | null;
+  omni_intel?: SymbolOmniIntel | null;
   symbol_rank: number;
   universe_size: number;
   top_alternatives: PeerComparisonItem[];
@@ -560,6 +628,7 @@ export interface FinalOrderDecision {
 
 export interface BeginnerAutopilotPlan {
   budget_vnd: number;
+  capital_pacing_mode_vi?: string;
   market_status_badge_vi: string;
   market_advice_plain_vi: string;
   has_actionable_buy: boolean;

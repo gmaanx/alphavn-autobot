@@ -670,7 +670,9 @@ export function BeginnerGuidedWorkspace({
                 </div>
 
                 <div className="border border-hairline bg-panel p-2.5 text-xs">
-                  <div className="text-[10px] uppercase text-subtle">104 Huyền Thoại Thế Giới</div>
+                  <div className="text-[10px] uppercase text-subtle">
+                    {world?.total_masters ?? 136} Huyền Thoại Thế Giới
+                  </div>
                   <div className="mt-0.5 font-mono text-base font-bold text-ink tabular-nums">
                     {world ? `${world.bullish_masters_count}/${world.total_masters} Ủng hộ` : "—"}
                   </div>
@@ -680,7 +682,9 @@ export function BeginnerGuidedWorkspace({
                 </div>
 
                 <div className="border border-hairline bg-panel p-2.5 text-xs">
-                  <div className="text-[10px] uppercase text-subtle">108 Công Thức Toán &amp; Kinh Tế Lượng</div>
+                  <div className="text-[10px] uppercase text-subtle">
+                    {mathReport?.total_formulas ?? 128} Công Thức Toán &amp; Bắt Đáy
+                  </div>
                   <div className="mt-0.5 font-mono text-base font-bold text-ink tabular-nums">
                     {mathReport ? `${mathReport.bullish_formulas_count}/${mathReport.total_formulas} Tích cực` : "—"}
                   </div>
@@ -692,17 +696,63 @@ export function BeginnerGuidedWorkspace({
                 </div>
 
                 <div className="border border-hairline bg-panel p-2.5 text-xs">
-                  <div className="text-[10px] uppercase text-subtle">3 AI Học Máy &amp; Khiên Rủi Ro Đuôi</div>
+                  <div className="text-[10px] uppercase text-subtle">3 AI Học Máy &amp; Khiên STOP 3 Bậc</div>
                   <div className="mt-0.5 font-mono text-base font-bold text-ink tabular-nums">
                     AI Tăng {best.ai_votes.ensemble_prob_pct.toFixed(1)}%
                   </div>
                   <div className="mt-0.5 text-[11px] text-muted tabular-nums">
                     {mathReport
-                      ? `CVaR(95%) -${mathReport.cvar_95_pct.toFixed(2)}% · Lệnh STOP DNSE bảo vệ`
+                      ? `CVaR(95%) -${mathReport.cvar_95_pct.toFixed(2)}% · Tự dời STOP Hòa vốn`
                       : `Đồng thuận AI ${best.ai_votes.consensus_score_pct.toFixed(0)}%`}
                   </div>
                 </div>
               </div>
+
+              {best.omni_intel ? (
+                <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                  <article className="[container-type:inline-size] border border-hairline bg-panel p-2.5 text-xs">
+                    <header className="flex items-center justify-between gap-1">
+                      <h4 className="text-[10px] font-semibold uppercase text-subtle">Mắt Thần Nến 15 Phút</h4>
+                      <span className={`font-mono text-[10px] font-bold ${best.omni_intel.pulse_15m.intraday_breakout ? "text-gain" : "text-muted"}`}>
+                        {best.omni_intel.pulse_15m.intraday_breakout ? "NỔ VOL 15M" : "TÍCH LŨY"}
+                      </span>
+                    </header>
+                    <p className="mt-1 text-[11px] text-ink">{best.omni_intel.pulse_15m.summary_vi}</p>
+                  </article>
+
+                  <article className="[container-type:inline-size] border border-hairline bg-panel p-2.5 text-xs">
+                    <header className="flex items-center justify-between gap-1">
+                      <h4 className="text-[10px] font-semibold uppercase text-subtle">Sóng Ngành &amp; Khối Ngoại</h4>
+                      <span className={`font-mono text-[10px] font-bold tabular-nums ${best.omni_intel.board.foreign_net_value_vnd >= 0 ? "text-gain" : "text-loss"}`}>
+                        NN {(best.omni_intel.board.foreign_net_value_vnd / 1_000_000).toFixed(0)}Tr
+                      </span>
+                    </header>
+                    <p className="mt-1 text-[11px] text-ink">{best.omni_intel.sector_wave.summary_vi}</p>
+                  </article>
+
+                  <article className="[container-type:inline-size] border border-hairline bg-panel p-2.5 text-xs">
+                    <header className="flex items-center justify-between gap-1">
+                      <h4 className="text-[10px] font-semibold uppercase text-subtle">Khiên Kiểm Toán BCTC</h4>
+                      <span className={`font-mono text-[10px] font-bold ${best.omni_intel.fundamental.hard_blocked ? "text-loss" : "text-gain"}`}>
+                        {best.omni_intel.fundamental.tier_code === "CO_BAN_KIM_CUONG" ? "KIM CƯƠNG" : "AN TOÀN"}
+                      </span>
+                    </header>
+                    <p className="mt-1 text-[11px] text-ink">{best.omni_intel.fundamental.summary_vi}</p>
+                  </article>
+
+                  <article className="[container-type:inline-size] border border-hairline bg-panel p-2.5 text-xs">
+                    <header className="flex items-center justify-between gap-1">
+                      <h4 className="text-[10px] font-semibold uppercase text-subtle">Nhịp Vốn &amp; Sổ Lệnh Sâu</h4>
+                      <span className="font-mono text-[10px] font-bold text-ink tabular-nums">
+                        {best.omni_intel.board.best_ask_1_vnd > 0 ? `Bán 1: ${formatVnd(best.omni_intel.board.best_ask_1_vnd)}đ` : "LO Khớp Nhanh"}
+                      </span>
+                    </header>
+                    <p className="mt-1 text-[11px] text-ink">
+                      {plan?.capital_pacing_mode_vi ?? "Đánh gọn 1 nhịp (<350K)"} · Tự dời STOP Hòa vốn khi lãi &ge; 4.5%
+                    </p>
+                  </article>
+                </div>
+              ) : null}
 
               <p className="mt-2.5 text-[11px] text-subtle">
                 Nguyên tắc trung thực định lượng: Không thuật toán nào đảm bảo thắng cứng 100% trước thiên nga đen; Chế độ Bắn Tỉa từ chối &gt;90% kèo nhiễu để chỉ đánh khi cả 104 Huyền thoại + 108 Công thức Toán + 3 AI cùng hội tụ xác suất cao nhất, đồng thời khóa rủi ro bằng lệnh STOP trên máy chủ DNSE.

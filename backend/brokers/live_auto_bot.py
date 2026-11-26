@@ -21,6 +21,7 @@ from backend.core.models import (
     OrderType,
 )
 from backend.core.vn_rules import ICT_TZ, detect_hose_session, round_price_to_tick, to_ict
+from backend.data.market_intel_service import MarketIntelligenceService
 from backend.data.vnstock_service import (
     KNOWN_SYMBOL_METADATA,
     VNStockDataService,
@@ -74,6 +75,7 @@ class LiveAutoTradingBot:
         ai_analyst: AIAnalystService,
         alert_client: NtfyAlertClient,
         ws_hub: WebSocketHub,
+        market_intel: MarketIntelligenceService | None = None,
     ) -> None:
         self.settings = settings
         self.duckdb_store = duckdb_store
@@ -86,6 +88,7 @@ class LiveAutoTradingBot:
         self.ai_analyst = ai_analyst
         self.alert_client = alert_client
         self.ws_hub = ws_hub
+        self.market_intel = market_intel or MarketIntelligenceService(state_store=state_store)
 
         default_on = bool(settings.live_trading_enabled and dnse_adapter.has_credentials())
         self._enabled: bool = default_on
@@ -291,7 +294,31 @@ class LiveAutoTradingBot:
             vni_df = bulk_loaded.get("VNINDEX")
             if vni_df is None or len(vni_df) < 40:
                 vni_df = self.data_service.ensure_symbol_history("VNINDEX", timeframe="1D", min_bars=60)
-            eff_budget = max(5_000.0, portfolio.cash_vnd)
+
+            seen_today_ids: set[str] = set()
+            today_bought_vnd = 0.0
+            for o_hist in (list(live_orders) + self.state_store.list_orders(limit=40)):
+                if o_hist.order_id in seen_today_ids:
+                    continue
+                seen_today_ids.add(o_hist.order_id)
+                if (
+                    o_hist.mode == self.dnse_adapter.mode_name
+                    and o_hist.side == OrderSide.BUY
+                    and o_hist.status in (OrderStatus.FILLED, OrderStatus.PENDING)
+                    and to_ict(o_hist.created_at).date() == now_ict.date()
+                ):
+                    px_used = o_hist.fill_price_vnd or o_hist.requested_price_vnd
+                    today_bought_vnd += o_hist.quantity * px_used * 1.0005
+
+            liquid_pool_today = portfolio.cash_vnd + today_bought_vnd
+            if liquid_pool_today >= 350_000.0:
+                deployable_cash_today = max(0.0, min(portfolio.cash_vnd, liquid_pool_today * 0.55 - today_bought_vnd))
+                pacing_mode_vi = f"Gối đầu 2 nhịp T+2.5 (55% vốn/ngày · Nay đã mua {today_bought_vnd:,.0f}đ, còn hạn mức {deployable_cash_today:,.0f}đ)"
+            else:
+                deployable_cash_today = portfolio.cash_vnd
+                pacing_mode_vi = "Đánh gọn 1 nhịp (<350K)"
+
+            eff_budget = max(5_000.0, deployable_cash_today if deployable_cash_today >= 10_000.0 else portfolio.cash_vnd)
 
             plan = self.deep_brain.build_beginner_autopilot_plan(
                 budget_vnd=eff_budget,
@@ -301,6 +328,9 @@ class LiveAutoTradingBot:
                 current_holdings=portfolio.holdings,
                 risk_profile=self._risk_profile,
                 allow_odd_lot=True,
+                market_intel=self.market_intel,
+                enable_live_intel=True,
+                capital_pacing_mode_vi=pacing_mode_vi,
             )
 
             self._scan_count += 1
@@ -354,8 +384,8 @@ class LiveAutoTradingBot:
                     if o.status == OrderStatus.PENDING and o.order_id not in cancelled_stale_ids
                 }
                 existing_stops = await self.dnse_adapter.fetch_stop_orders()
-                armed_sl_syms = {
-                    s.symbol.upper()
+                active_stop_by_sym = {
+                    s.symbol.upper(): s
                     for s in existing_stops
                     if s.side == OrderSide.SELL
                     and s.condition_operator == "<="
@@ -406,24 +436,53 @@ class LiveAutoTradingBot:
                             self._last_action_vi = (
                                 f"ĐÃ TỰ ĐỘNG ĐẶT BÁN {target_sell_qty} cp {sym} @ {sell_px:,.0f}đ ({sell_reason_vi})!"
                             )
-                    elif sym not in armed_sl_syms and adv.trailing_stop_vnd > 0 and adv.trailing_stop_vnd < adv.current_price_vnd:
-                        try:
-                            exch = resolve_symbol_exchange(sym)
-                            sl_trigger = round_price_to_tick(adv.trailing_stop_vnd, exch, direction="down")
-                            sl_limit = round_price_to_tick(sl_trigger * 0.992, exch, direction="down")
-                            await self.dnse_adapter.submit_stop_order(
-                                symbol=sym,
-                                side=OrderSide.SELL,
-                                quantity=hold_obj.sellable_qty,
-                                stop_price_vnd=sl_trigger,
-                                order_price_vnd=sl_limit,
-                                condition_operator="<=",
-                                valid_days=20,
-                                reason="AUTO_SERVER_STOP_LOSS",
+                    else:
+                        exch = resolve_symbol_exchange(sym)
+                        pnl_pct = ((adv.current_price_vnd - hold_obj.avg_cost_vnd) / max(1.0, hold_obj.avg_cost_vnd)) * 100.0
+                        if pnl_pct >= 9.0:
+                            desired_stop = max(
+                                round_price_to_tick(hold_obj.avg_cost_vnd * 1.045, exch, direction="up"),
+                                adv.trailing_stop_vnd,
+                                round_price_to_tick(adv.current_price_vnd * 0.965, exch, direction="down"),
                             )
-                            armed_sl_syms.add(sym)
-                        except Exception:
-                            pass
+                            stop_reason = "STOP_BAC3_BAM_DINH"
+                        elif pnl_pct >= 4.5:
+                            desired_stop = max(
+                                adv.trailing_stop_vnd,
+                                round_price_to_tick(hold_obj.avg_cost_vnd * 1.008, exch, direction="up"),
+                            )
+                            stop_reason = "STOP_BAC2_HOA_VON_CO_LAI"
+                        else:
+                            desired_stop = max(
+                                adv.hard_stop_vnd,
+                                round_price_to_tick(hold_obj.avg_cost_vnd * 0.940, exch, direction="down"),
+                            )
+                            stop_reason = "STOP_BAC1_BAO_VE_VON"
+
+                        curr_stop = active_stop_by_sym.get(sym)
+                        need_new_stop = curr_stop is None
+                        need_ratchet_up = (
+                            curr_stop is not None and desired_stop >= curr_stop.stop_price_vnd * 1.008
+                        )
+                        if (need_new_stop or need_ratchet_up) and 0 < desired_stop < adv.current_price_vnd * 0.994:
+                            try:
+                                if curr_stop is not None and need_ratchet_up:
+                                    await self.dnse_adapter.cancel_stop_order(curr_stop.order_id)
+                                sl_trigger = round_price_to_tick(desired_stop, exch, direction="down")
+                                sl_limit = round_price_to_tick(sl_trigger * 0.992, exch, direction="down")
+                                new_st = await self.dnse_adapter.submit_stop_order(
+                                    symbol=sym,
+                                    side=OrderSide.SELL,
+                                    quantity=hold_obj.sellable_qty,
+                                    stop_price_vnd=sl_trigger,
+                                    order_price_vnd=sl_limit,
+                                    condition_operator="<=",
+                                    valid_days=20,
+                                    reason=stop_reason,
+                                )
+                                active_stop_by_sym[sym] = new_st
+                            except Exception:
+                                pass
 
                 has_pending_buy = any(
                     o.status == OrderStatus.PENDING and o.side == OrderSide.BUY for o in live_orders
@@ -439,7 +498,7 @@ class LiveAutoTradingBot:
                     and plan.has_actionable_buy
                     and bp.should_place_order
                     and bp.recommended_shares >= 1
-                    and portfolio.cash_vnd >= bp.estimated_total_cost_vnd * 0.98
+                    and deployable_cash_today >= bp.estimated_total_cost_vnd * 0.96
                 ):
                     sym_df = bars_by_sym.get(bp.symbol)
                     sig = (
@@ -466,27 +525,46 @@ class LiveAutoTradingBot:
                     else:
                         target_tp = bp.big_wave_target_vnd if bp.big_wave_target_vnd > 0 else bp.take_profit_vnd
                         is_odd = bp.recommended_shares < 100
-                        cushion_mult = 1.012 if is_odd else 1.005
-                        raw_fast_px = bp.recommended_entry_vnd * cushion_mult
-                        limits = await self.dnse_adapter.fetch_symbol_price_limits_vnd(bp.symbol, odd_lot=is_odd)
-                        ref_px = bp.recommended_entry_vnd
-                        if limits is not None:
-                            ref_px, floor_px, ceil_px = limits
-                            raw_fast_px = min(max(raw_fast_px, floor_px), ceil_px)
-                        fast_entry_px = round_price_to_tick(raw_fast_px, bp.exchange, direction="down")
-                        if limits is not None and fast_entry_px < limits[1]:
-                            fast_entry_px = round_price_to_tick(limits[1], bp.exchange, direction="up")
-
-                        unit_cost_est = fast_entry_px * (
-                            1.0
-                            + self.dnse_adapter.friction.buy_fee_pct
-                            + self.dnse_adapter.friction.slippage_bps / 10_000.0
-                            + 0.001
+                        sec_row = await self.dnse_adapter.fetch_symbol_secdef_info(bp.symbol, odd_lot=is_odd)
+                        admin_st = str((sec_row or {}).get("symbolAdminStatusCode") or "NRM").upper()
+                        sec_st = str((sec_row or {}).get("securityStatus") or "NO_HALT").upper()
+                        method_st = str((sec_row or {}).get("symbolTradingMethodStatusCode") or "NRM").upper()
+                        krx_blocked = (
+                            admin_st in ("SUS", "DEL", "RES", "HALT")
+                            or sec_st not in ("NO_HALT", "N", "")
+                            or method_st not in ("NRM", "")
                         )
-                        max_afford_qty = int(portfolio.cash_vnd // max(1.0, unit_cost_est))
-                        final_qty = min(bp.recommended_shares, max_afford_qty)
-                        if not is_odd and final_qty >= 100:
-                            final_qty = (final_qty // 100) * 100
+                        if krx_blocked:
+                            self._last_action_vi = f"Đã chặn mua {bp.symbol} do mã thuộc diện hạn chế/đình chỉ trên KRX ({admin_st}/{sec_st})."
+                            final_qty = 0
+                            fast_entry_px = bp.recommended_entry_vnd
+                            ref_px = bp.recommended_entry_vnd
+                        else:
+                            live_ask = bp.omni_intel.board.best_ask_1_vnd if bp.omni_intel is not None else 0.0
+                            if live_ask > 0:
+                                raw_fast_px = live_ask * (1.004 if is_odd else 1.0)
+                            else:
+                                cushion_mult = 1.012 if is_odd else 1.005
+                                raw_fast_px = bp.recommended_entry_vnd * cushion_mult
+                            limits = await self.dnse_adapter.fetch_symbol_price_limits_vnd(bp.symbol, odd_lot=is_odd)
+                            ref_px = bp.recommended_entry_vnd
+                            if limits is not None:
+                                ref_px, floor_px, ceil_px = limits
+                                raw_fast_px = min(max(raw_fast_px, floor_px), ceil_px)
+                            fast_entry_px = round_price_to_tick(raw_fast_px, bp.exchange, direction="down")
+                            if limits is not None and fast_entry_px < limits[1]:
+                                fast_entry_px = round_price_to_tick(limits[1], bp.exchange, direction="up")
+
+                            unit_cost_est = fast_entry_px * (
+                                1.0
+                                + self.dnse_adapter.friction.buy_fee_pct
+                                + self.dnse_adapter.friction.slippage_bps / 10_000.0
+                                + 0.001
+                            )
+                            max_afford_qty = int(deployable_cash_today // max(1.0, unit_cost_est))
+                            final_qty = min(bp.recommended_shares, max_afford_qty)
+                            if not is_odd and final_qty >= 100:
+                                final_qty = (final_qty // 100) * 100
                         target_tp = max(target_tp, round_price_to_tick(fast_entry_px * 1.06, bp.exchange, direction="up"))
 
                         if final_qty >= 1:

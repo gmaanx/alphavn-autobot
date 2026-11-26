@@ -463,7 +463,7 @@ class DNSELightSpeedAdapter(BrokerAdapter):
         self._cash_loan_package_cache[sym] = pkg_id
         return pkg_id
 
-    async def fetch_symbol_price_limits_vnd(self, symbol: str, odd_lot: bool = False) -> tuple[float, float, float] | None:
+    async def fetch_symbol_secdef_info(self, symbol: str, odd_lot: bool = False) -> dict[str, Any] | None:
         sym = symbol.upper().strip()
         board = "G4" if odd_lot else "G1"
         try:
@@ -477,11 +477,18 @@ class DNSELightSpeedAdapter(BrokerAdapter):
             else:
                 return None
 
-        if not isinstance(data, dict):
+        row = data[0] if isinstance(data, list) and data else data
+        if not isinstance(row, dict):
             return None
-        ref_px = _normalize_stock_price_vnd(data.get("basicPrice"))
-        ceil_px = _normalize_stock_price_vnd(data.get("ceilingPrice"))
-        floor_px = _normalize_stock_price_vnd(data.get("floorPrice"))
+        return row
+
+    async def fetch_symbol_price_limits_vnd(self, symbol: str, odd_lot: bool = False) -> tuple[float, float, float] | None:
+        row = await self.fetch_symbol_secdef_info(symbol, odd_lot=odd_lot)
+        if row is None:
+            return None
+        ref_px = _normalize_stock_price_vnd(row.get("basicPrice"))
+        ceil_px = _normalize_stock_price_vnd(row.get("ceilingPrice"))
+        floor_px = _normalize_stock_price_vnd(row.get("floorPrice"))
         if ref_px > 0 and ceil_px > 0 and floor_px > 0:
             return ref_px, floor_px, ceil_px
         return None

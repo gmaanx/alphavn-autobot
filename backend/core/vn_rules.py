@@ -262,6 +262,46 @@ def count_vn_business_days(
     return business_days
 
 
+def add_vn_business_days(
+    start_date: date,
+    num_days: int,
+    holidays: set[date] | None = None,
+) -> date:
+    if num_days <= 0:
+        return start_date
+    holiday_set = holidays or set()
+    added = 0
+    cursor = start_date
+    while added < num_days:
+        cursor += timedelta(days=1)
+        if cursor.weekday() < 5 and cursor not in holiday_set:
+            added += 1
+    return cursor
+
+
+def format_t25_unlock_eta_vi(
+    trade_date: date,
+    as_of: datetime | None = None,
+    holidays: set[date] | None = None,
+) -> str:
+    now_ict = to_ict(as_of or datetime.now(tz=ICT_TZ))
+    stage = classify_lot_settlement(trade_date, now_ict, holidays=holidays)
+    if stage == SettlementStage.SELLABLE:
+        return "Đã về ví (Bán / Gài STOP được ngay)"
+    unlock_date = add_vn_business_days(trade_date, 2, holidays=holidays)
+    weekday_map = {
+        0: "Thứ 2",
+        1: "Thứ 3",
+        2: "Thứ 4",
+        3: "Thứ 5",
+        4: "Thứ 6",
+        5: "Thứ 7",
+        6: "Chủ Nhật",
+    }
+    w_label = weekday_map.get(unlock_date.weekday(), "")
+    return f"13:00 {w_label} ({unlock_date.strftime('%d/%m/%Y')})"
+
+
 def classify_lot_settlement(
     trade_date: date,
     as_of: datetime,

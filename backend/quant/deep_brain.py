@@ -16,6 +16,7 @@ from sklearn.preprocessing import RobustScaler
 
 from backend.core.models import Exchange, TickerHoldingBreakdown
 from backend.core.vn_rules import BOARD_LOT_SIZE, round_lot_quantity, round_price_to_tick
+from backend.data.market_intel_service import MarketIntelligenceService, SymbolOmniIntel
 from backend.quant.features import (
     FEATURE_COLUMNS,
     build_forward_labels,
@@ -131,6 +132,7 @@ class FinalOrderDecision(BaseModel):
     market_regime: MarketRegimeSnapshot
     world_knowledge: WorldKnowledgeSynthesis | None = None
     math_report: QuantitativeMathReport | None = None
+    omni_intel: SymbolOmniIntel | None = None
     symbol_rank: int
     universe_size: int
     top_alternatives: list[PeerComparisonItem] = Field(default_factory=list)
@@ -139,6 +141,7 @@ class FinalOrderDecision(BaseModel):
 
 class BeginnerAutopilotPlan(BaseModel):
     budget_vnd: float
+    capital_pacing_mode_vi: str = "Đánh gọn 1 nhịp (<350K)"
     market_status_badge_vi: str
     market_advice_plain_vi: str
     has_actionable_buy: bool
@@ -567,6 +570,8 @@ class DeepMarketBrain:
         risk_profile: RiskProfileType = "CAN_BANG",
         allow_odd_lot: bool = True,
         ai_committee_decision: str | None = None,
+        market_intel: MarketIntelligenceService | None = None,
+        enable_live_intel: bool = False,
     ) -> FinalOrderDecision:
         t0 = time.perf_counter()
         sym = target_symbol.upper().strip()
@@ -738,6 +743,17 @@ class DeepMarketBrain:
         if veto_active:
             target_master = round(max(10.0, target_master - 18.0), 1)
 
+        omni_obj: SymbolOmniIntel | None = None
+        if enable_live_intel and market_intel is not None:
+            omni_obj = market_intel.inspect_symbol_omni_sync(
+                symbol=sym,
+                universe_symbols=list(evaluated_universe.keys()),
+                meta_by_symbol=meta_by_symbol,
+            )
+            target_master = round(float(np.clip(target_master + omni_obj.total_score_adjustment, 5.0, 98.5)), 1)
+            if omni_obj.hard_blocked:
+                veto_active = True
+
         sym_closes: pd.Series = df_by_sym[sym]["close"].astype(float)
         beta_60 = 1.0
         alpha_20_pct = 0.0
@@ -783,7 +799,12 @@ class DeepMarketBrain:
         is_sniper_mode = risk_profile == "BAN_TIA_XAC_SUAT_CAO"
         is_aggressive_wave = risk_profile == "SAN_SONG_MANH_BAO"
 
-        if is_aggressive_wave:
+        if omni_obj is not None and omni_obj.hard_blocked:
+            verdict_code = "KHONG_MUA"
+            should_place = False
+            verdict_title = f"CHẶN CỨNG CỔ PHIẾU RỦI RO {sym} — {omni_obj.hard_block_reason_vi}"
+            alloc_scale = 0.0
+        elif is_aggressive_wave:
             dom10_avg = next(
                 (d.avg_score for d in target_math.domain_summaries if d.domain_code == "DOM_10"),
                 55.0,
@@ -794,15 +815,24 @@ class DeepMarketBrain:
                 and (has_bull_reversal_candle or target_world.wyckoff_spring_detected or target_world.pocket_pivot_detected)
                 and target_sig.rsi_14 <= 56.0
             )
+            speculative_ok = True
+            if omni_obj is not None and omni_obj.fundamental.tier_code == "DAU_CO_HOI_SINH":
+                speculative_ok = (
+                    omni_obj.pulse_15m.intraday_breakout
+                    or omni_obj.sector_wave.is_leading_sector
+                    or target_master >= 57.0
+                )
             wave_catalyst = (
                 target_world.pocket_pivot_detected
                 or target_world.wyckoff_spring_detected
                 or target_world.bollinger_squeeze_detected
                 or bottom_reversal_hit
+                or (omni_obj is not None and omni_obj.pulse_15m.intraday_breakout)
                 or target_world.bullish_masters_count >= int(round(total_m * 0.38))
             )
             agg_hit = (
                 not veto_active
+                and speculative_ok
                 and (
                     target_master >= 52.0
                     or (target_master >= 47.5 and (target_world.pocket_pivot_detected or bottom_reversal_hit))
@@ -1005,8 +1035,13 @@ class DeepMarketBrain:
             f"Trụ cột 4 — Cược bất đối xứng & Quản trị đuôi CVaR: Rủi ro đuôi CVaR(95%) = {target_math.cvar_95_pct:.2f}%, cắt lỗ chặt tại {stop_px:,.0f}đ (-{loss_vnd:,.0f}đ) để săn sóng lớn {big_wave_tp:,.0f}đ (+{profit_vnd:,.0f}đ).",
         ]
 
+        if omni_obj is not None:
+            reasons.append(
+                f"Trụ cột 5 — Mắt Thần Đa Tầng: {omni_obj.pulse_15m.summary_vi} | {omni_obj.sector_wave.summary_vi} | {omni_obj.fundamental.summary_vi}."
+            )
+
         warnings: list[str] = [
-            "Nguyên tắc trung thực định lượng: Không có hệ thống nào trên thế giới thắng tuyệt đối 100% mọi lệnh trước thiên nga đen; bộ lọc 104 Huyền thoại + 108 Công thức Toán loại bỏ >90% nhiễu để tối đa hóa xác suất thắng và dùng lệnh điều kiện STOP trên máy chủ DNSE để khóa rủi ro."
+            f"Nguyên tắc trung thực định lượng: Không có hệ thống nào thắng tuyệt đối 100% trước thiên nga đen; bộ lọc {total_m} Huyền thoại + {total_f} Công thức Toán + Mắt Thần Đa Tầng loại bỏ >90% nhiễu và tự gài lệnh STOP 3 bậc trên máy chủ DNSE để khóa rủi ro."
         ]
         if lot_type_used == "LO_LE":
             warnings.append(
@@ -1119,6 +1154,7 @@ class DeepMarketBrain:
             market_regime=regime_snap,
             world_knowledge=target_world,
             math_report=target_math,
+            omni_intel=omni_obj,
             symbol_rank=symbol_rank,
             universe_size=total_u,
             top_alternatives=top_peers,
@@ -1134,6 +1170,9 @@ class DeepMarketBrain:
         current_holdings: list[TickerHoldingBreakdown],
         risk_profile: RiskProfileType = "CAN_BANG",
         allow_odd_lot: bool = True,
+        market_intel: MarketIntelligenceService | None = None,
+        enable_live_intel: bool = False,
+        capital_pacing_mode_vi: str = "Đánh gọn 1 nhịp (<350K)",
     ) -> BeginnerAutopilotPlan:
         t0 = time.perf_counter()
         seed_sym = next((s for s in bars_by_symbol.keys() if s != "VNINDEX"), "HPG")
@@ -1145,6 +1184,8 @@ class DeepMarketBrain:
             vnindex_df=vnindex_df,
             risk_profile=risk_profile,
             allow_odd_lot=allow_odd_lot,
+            market_intel=market_intel,
+            enable_live_intel=False,
         )
         held_syms = {h.symbol.upper() for h in current_holdings if h.total_qty > 0}
         candidate_pool = [p for p in probe.top_alternatives if p.symbol.upper() not in held_syms] or list(probe.top_alternatives)
@@ -1166,7 +1207,7 @@ class DeepMarketBrain:
             best_sym = candidate_pool[0].symbol if candidate_pool else seed_sym
         best_decision = (
             probe
-            if best_sym == seed_sym
+            if (best_sym == seed_sym and not enable_live_intel)
             else self.analyze_symbol_and_budget(
                 target_symbol=best_sym,
                 budget_vnd=budget_vnd,
@@ -1175,6 +1216,8 @@ class DeepMarketBrain:
                 vnindex_df=vnindex_df,
                 risk_profile=risk_profile,
                 allow_odd_lot=allow_odd_lot,
+                market_intel=market_intel,
+                enable_live_intel=enable_live_intel,
             )
         )
 
@@ -1221,6 +1264,7 @@ class DeepMarketBrain:
 
         return BeginnerAutopilotPlan(
             budget_vnd=budget_vnd,
+            capital_pacing_mode_vi=capital_pacing_mode_vi,
             market_status_badge_vi=badge,
             market_advice_plain_vi=advice,
             has_actionable_buy=best_decision.should_place_order,

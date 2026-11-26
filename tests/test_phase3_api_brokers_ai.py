@@ -520,3 +520,22 @@ async def test_telegram_bot_owner_lock_otp_and_commands(
     )
     assert shutdown_calls == [False, True]
     assert "HỦY TẮT NGUỒN" in sent_messages[-1][1]
+
+    from backend.core.models import Exchange
+    from backend.data.vnstock_service import generate_deterministic_test_ohlcv
+
+    hpg_df = generate_deterministic_test_ohlcv("HPG", bars=180, start_price_vnd=26_000.0, seed=77)
+    vni_df = generate_deterministic_test_ohlcv("VNINDEX", bars=180, start_price_vnd=1_280.0, seed=88)
+    container.duckdb_store.upsert_dataframe(hpg_df, "HPG", Exchange.HOSE, "1D")
+    container.duckdb_store.upsert_dataframe(vni_df, "VNINDEX", Exchange.HOSE, "1D")
+
+    await bot.handle_update({"message": {"chat": {"id": 999001}, "text": "HPG"}})
+    assert "HỒ SƠ MẮT THẦN HPG" in sent_messages[-1][1]
+
+    await bot.handle_update({"message": {"chat": {"id": 999001}, "text": "/baocao"}})
+    assert "BÁO CÁO TỔNG KẾT CUỐI PHIÊN" in sent_messages[-1][1]
+
+    await bot.handle_update(
+        {"callback_query": {"id": "cb4", "data": "cb:ask_buy:HPG:5:26500", "message": {"chat": {"id": 999001}}}}
+    )
+    assert "XÁC NHẬN ĐẶT LỆNH MUA THẬT" in sent_messages[-1][1]

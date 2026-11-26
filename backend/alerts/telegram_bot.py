@@ -1,20 +1,31 @@
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
 import re
 import subprocess
 import sys
 from typing import Any, Literal
 
 import httpx
+import pandas as pd
 
 from backend.brokers.dnse_adapter import DNSELightSpeedAdapter
 from backend.brokers.live_auto_bot import LiveAutoTradingBot
 from backend.config import Settings
-from backend.core.database import SQLiteStateStore
-from backend.core.vn_rules import ICT_TZ
+from backend.core.database import DuckDBStore, SQLiteStateStore
+from backend.core.models import OrderRequest, OrderSide, OrderStatus, OrderType
+from backend.core.vn_rules import ICT_TZ, format_t25_unlock_eta_vi, round_price_to_tick, to_ict
+from backend.data.market_intel_service import MarketIntelligenceService
+from backend.data.vnstock_service import (
+    KNOWN_SYMBOL_METADATA,
+    VNStockDataService,
+    get_symbol_metadata,
+    resolve_symbol_exchange,
+)
+from backend.quant.deep_brain import DeepMarketBrain
 from backend.risk.manager import HardRiskManager
 
 OTP_DIGITS_RE = re.compile(r"^\d{4,8}$")
+TICKER_SYM_RE = re.compile(r"^[A-Za-z]{3}$")
 
 
 class TelegramControllerBot:
@@ -25,13 +36,22 @@ class TelegramControllerBot:
         dnse_adapter: DNSELightSpeedAdapter,
         auto_bot: LiveAutoTradingBot,
         risk_manager: HardRiskManager,
+        duckdb_store: DuckDBStore | None = None,
+        data_service: VNStockDataService | None = None,
+        deep_brain: DeepMarketBrain | None = None,
+        market_intel: MarketIntelligenceService | None = None,
     ) -> None:
         self.settings = settings
         self.state_store = state_store
         self.dnse_adapter = dnse_adapter
         self.auto_bot = auto_bot
         self.risk_manager = risk_manager
+        self.duckdb_store = duckdb_store or auto_bot.duckdb_store
+        self.data_service = data_service or auto_bot.data_service
+        self.deep_brain = deep_brain or auto_bot.deep_brain
+        self.market_intel = market_intel or auto_bot.market_intel
         self._task: asyncio.Task[None] | None = None
+        self._sched_task: asyncio.Task[None] | None = None
         self._offset: int = 0
         self._preferred_otp_type: Literal["email_otp", "smart_otp"] = "email_otp"
         self._running: bool = False
@@ -79,23 +99,24 @@ class TelegramControllerBot:
             "inline_keyboard": [
                 [
                     {"text": "📧 Gửi Email OTP (8H)", "callback_data": "cb:otp"},
-                    {"text": "📊 Số Dư & Cổ Phiếu", "callback_data": "cb:status"},
+                    {"text": "📊 Số Dư & Lịch Hàng Về", "callback_data": "cb:status"},
                 ],
                 [
                     {"text": "🔎 Quét Toàn Sàn 3 Sàn", "callback_data": "cb:scan"},
-                    {"text": "🛡️ Lệnh STOP DNSE", "callback_data": "cb:stops"},
+                    {"text": "📑 Báo Cáo Cuối Phiên", "callback_data": "cb:eod_report"},
                 ],
                 [
+                    {"text": "🛡️ Lệnh STOP DNSE", "callback_data": "cb:stops"},
                     {
                         "text": "⏸️ Tắt Robot Tự Động" if bot_on else "▶️ Bật Robot Tự Động",
                         "callback_data": "cb:toggle_bot",
                     },
+                ],
+                [
                     {
                         "text": "✅ Mở Khóa Khẩn Cấp" if ks_on else "🛑 KHÓA KHẨN CẤP",
                         "callback_data": "cb:toggle_ks",
                     },
-                ],
-                [
                     {"text": "🔌 Tắt Nguồn Laptop", "callback_data": "cb:ask_shutdown"},
                 ],
             ]
@@ -179,20 +200,23 @@ class TelegramControllerBot:
     def start_background_loop(self) -> None:
         if not self.is_configured():
             return
-        if self._task is not None and not self._task.done():
-            return
         self._running = True
-        self._task = asyncio.create_task(self._poll_loop())
+        if self._task is None or self._task.done():
+            self._task = asyncio.create_task(self._poll_loop())
+        if self._sched_task is None or self._sched_task.done():
+            self._sched_task = asyncio.create_task(self._scheduler_loop())
 
     async def stop_background_loop(self) -> None:
         self._running = False
-        if self._task is not None and not self._task.done():
-            self._task.cancel()
-            try:
-                await self._task
-            except asyncio.CancelledError:
-                pass
+        for t_ref in (self._task, self._sched_task):
+            if t_ref is not None and not t_ref.done():
+                t_ref.cancel()
+                try:
+                    await t_ref
+                except asyncio.CancelledError:
+                    pass
         self._task = None
+        self._sched_task = None
 
     async def _poll_loop(self) -> None:
         await asyncio.sleep(1.5)
@@ -222,10 +246,57 @@ class TelegramControllerBot:
             except Exception:
                 await asyncio.sleep(5.0)
 
+    async def _scheduler_loop(self) -> None:
+        await asyncio.sleep(8.0)
+        while self._running:
+            try:
+                owner = self.resolved_owner_chat_id()
+                now_ict = datetime.now(tz=ICT_TZ)
+                if owner and now_ict.weekday() < 5:
+                    today_str = now_ict.strftime("%Y-%m-%d")
+                    hm = (now_ict.hour, now_ict.minute)
+                    if (8, 50) <= hm <= (9, 4):
+                        last_m = self.state_store.get_kv("tg_morning_brief_date")
+                        if last_m != today_str:
+                            self.state_store.set_kv("tg_morning_brief_date", today_str)
+                            brief = await self._build_morning_brief_text(now_ict)
+                            await self.send_message(brief, chat_id=owner, reply_markup=self._main_keyboard())
+                    elif (15, 5) <= hm <= (15, 45):
+                        last_c = self.state_store.get_kv("tg_close_brief_date")
+                        if last_c != today_str:
+                            self.state_store.set_kv("tg_close_brief_date", today_str)
+                            rep = await self._build_eod_report_text(now_ict)
+                            await self.send_message(rep, chat_id=owner, reply_markup=self._main_keyboard())
+                await asyncio.sleep(40.0)
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                await asyncio.sleep(40.0)
+
+    def _resolve_holding_t25_eta(
+        self,
+        symbol: str,
+        sellable_qty: int,
+        pending_t1: int,
+        pending_t2: int,
+        now_ict: datetime,
+    ) -> str:
+        if sellable_qty > 0:
+            return "✅ Đã về ví — Bán / Gài STOP được ngay"
+        sym = symbol.upper().strip()
+        for ord_item in self.state_store.list_orders(limit=60):
+            if ord_item.symbol.upper() == sym and ord_item.side == OrderSide.BUY and ord_item.status in (OrderStatus.FILLED, OrderStatus.PENDING):
+                t_date = to_ict(ord_item.created_at).date()
+                return f"⏳ Chờ T+2.5 → Mở bán lúc {format_t25_unlock_eta_vi(t_date, as_of=now_ict)}"
+        back_days = 0 if pending_t2 > 0 and pending_t1 == 0 else (1 if pending_t1 > 0 else 0)
+        est_trade_date = (now_ict - timedelta(days=back_days)).date()
+        return f"⏳ Chờ T+2.5 → Mở bán lúc {format_t25_unlock_eta_vi(est_trade_date, as_of=now_ict)}"
+
     async def _build_status_text(self) -> str:
+        now_ict = datetime.now(tz=ICT_TZ)
         portfolio = await self.dnse_adapter.sync_live_state(force=True)
         dnse_st = self.dnse_adapter.get_connection_status()
-        bot_st = self.auto_bot.status()
+        bot_st = self.auto_bot.status(now_ict)
         otp_txt = (
             f"✅ ĐÃ MỞ KHÓA (còn {dnse_st.trading_token_minutes_left} phút)"
             if dnse_st.trading_token_active
@@ -235,31 +306,325 @@ class TelegramControllerBot:
         ks_txt = "🛑 ĐANG KHÓA KHẨN CẤP" if self.risk_manager.kill_switch_active else "✅ An toàn"
 
         lines = [
-            f"📊 BẢNG ĐIỀU KHIỂN ALPHAVN ({datetime.now(tz=ICT_TZ).strftime('%H:%M %d/%m/%Y')})",
-            f"• Tài khoản Entrade X: {dnse_st.account_no or 'DNSE'} ({dnse_st.custody_code or 'Tiền mặt 100%'})",
-            f"• Tiền mặt sẵn mua: {portfolio.cash_vnd:,.0f} đ",
-            f"• Tổng tài sản (NAV): {portfolio.nav_vnd:,.0f} đ",
+            f"📊 TRẠM CHỈ HUY ALPHAVN ({now_ict.strftime('%H:%M %d/%m/%Y')})",
+            f"• Tiểu khoản Entrade X: {dnse_st.account_no or 'DNSE'} ({dnse_st.custody_code or 'Tiền mặt 100%'})",
+            f"• Tiền mặt thật sẵn mua: {portfolio.cash_vnd:,.0f} đ",
+            f"• Tổng tài sản ròng (NAV): {portfolio.nav_vnd:,.0f} đ",
             f"• Phiên OTP 8 tiếng: {otp_txt}",
-            f"• Robot Tự Động (104 Huyền thoại + 108 Toán): {bot_txt}",
+            f"• Robot (136 Huyền thoại + 128 Toán + 15m): {bot_txt}",
             f"• Khóa khẩn cấp: {ks_txt}",
             f"• Phiên sàn: {bot_st.session_label_vi}",
         ]
         if portfolio.holdings:
-            lines.append("\n📦 CỔ PHIẾU ĐANG NẮM GIỮ:")
+            lines.append("\n📦 DANH MỤC CỔ PHIẾU & LỊCH HÀNG VỀ T+2.5:")
             for h in portfolio.holdings:
+                eta_str = self._resolve_holding_t25_eta(h.symbol, h.sellable_qty, h.pending_t1, h.pending_t2, now_ict)
+                pnl_pct_disp = ((h.market_price_vnd - h.avg_cost_vnd) / max(1.0, h.avg_cost_vnd)) * 100.0
                 lines.append(
-                    f"  - {h.symbol}: {h.total_qty:,} cp (Bán được ngay: {h.sellable_qty:,}) | "
-                    f"Vốn {h.avg_cost_vnd:,.0f}đ → Nay {h.market_price_vnd:,.0f}đ ({h.unrealized_pnl_pct:+.2f}%)"
+                    f"  • {h.symbol} ({h.exchange.value}): {h.total_qty:,} cp | "
+                    f"Giá vốn {h.avg_cost_vnd:,.0f}đ → Thị giá {h.market_price_vnd:,.0f}đ ({pnl_pct_disp:+.2f}% / {h.unrealized_pnl_vnd:+,.0f}đ)\n"
+                    f"    ↳ {eta_str}"
                 )
         else:
             lines.append("\n💵 Hiện đang giữ 100% tiền mặt, chưa nắm giữ cổ phiếu nào.")
-        lines.append(f"\n🤖 Nhật ký gần nhất: {bot_st.last_action_vi}")
+        lines.append("\n💡 Mẹo nhanh: Gõ thẳng 3 chữ cái mã bất kỳ (VD: CTI, HPG, CEO) vào chat để soi 136 Huyền thoại & đặt lệnh tay!")
+        lines.append(f"🤖 Nhật ký gần nhất: {bot_st.last_action_vi}")
         return "\n".join(lines)
+
+    async def _build_morning_brief_text(self, now_ict: datetime | None = None) -> str:
+        ts = now_ict or datetime.now(tz=ICT_TZ)
+        portfolio = await self.dnse_adapter.sync_live_state(force=True)
+        dnse_st = self.dnse_adapter.get_connection_status()
+        otp_line = (
+            f"✅ Phiên OTP 8H đã mở sẵn ({dnse_st.trading_token_minutes_left} phút)!"
+            if dnse_st.trading_token_active
+            else "🔑 Hôm nay chưa mở OTP 8H — Bấm nút [📧 Gửi Email OTP (8H)] bên dưới rồi nhắn 6 số vào đây trước 09:15 nhé!"
+        )
+        lines = [
+            f"🌅 BẢN TIN TRƯỚC GIỜ MỞ CỬA ({ts.strftime('%H:%M %d/%m/%Y')})",
+            f"• {otp_line}",
+            f"• Tiền mặt sẵn mua: {portfolio.cash_vnd:,.0f} đ | NAV: {portfolio.nav_vnd:,.0f} đ",
+        ]
+        if portfolio.holdings:
+            lines.append("\n📦 LỊCH HÀNG VỀ T+2.5 TRONG DANH MỤC:")
+            for h in portfolio.holdings:
+                eta = self._resolve_holding_t25_eta(h.symbol, h.sellable_qty, h.pending_t1, h.pending_t2, ts)
+                lines.append(f"  • {h.symbol} ({h.total_qty} cp): {eta}")
+
+        top_picks = await asyncio.to_thread(self._compute_top_watchlist_sync, max(200_000.0, portfolio.cash_vnd))
+        if top_picks:
+            lines.append("\n🎯 TOP 3 SIÊU CỔ RÌNH BẮN ĐẦU PHIÊN:")
+            for item in top_picks[:3]:
+                lines.append(
+                    f"  #{item['rank']} {item['symbol']} ({item['exchange']}) — {item['master_score']:.1f}/100đ | "
+                    f"Giá ~{item['price_vnd']:,.0f}đ ({item['sector']})"
+                )
+        return "\n".join(lines)
+
+    async def _build_eod_report_text(self, now_ict: datetime | None = None) -> str:
+        ts = now_ict or datetime.now(tz=ICT_TZ)
+        portfolio = await self.dnse_adapter.sync_live_state(force=True)
+        stops = await self.dnse_adapter.fetch_stop_orders()
+
+        total_unreal = sum(h.unrealized_pnl_vnd for h in portfolio.holdings)
+        lines = [
+            f"📑 BÁO CÁO TỔNG KẾT CUỐI PHIÊN ({ts.strftime('%H:%M %d/%m/%Y')})",
+            f"• Tổng tài sản ròng (NAV): {portfolio.nav_vnd:,.0f} đ",
+            f"• Tiền mặt còn dư: {portfolio.cash_vnd:,.0f} đ",
+            f"• Tổng tạm tính cổ phiếu đang giữ: {total_unreal:+,.0f} đ",
+        ]
+        if portfolio.holdings:
+            lines.append("\n📦 CHI TIẾT MÃ ĐANG GIỮ & ĐẾM NGƯỢC T+2.5:")
+            for h in portfolio.holdings:
+                eta = self._resolve_holding_t25_eta(h.symbol, h.sellable_qty, h.pending_t1, h.pending_t2, ts)
+                pnl_p = ((h.market_price_vnd - h.avg_cost_vnd) / max(1.0, h.avg_cost_vnd)) * 100.0
+                lines.append(
+                    f"  • {h.symbol} ({h.exchange.value} · {h.total_qty} cp): Mua {h.avg_cost_vnd:,.0f}đ → Đóng cửa {h.market_price_vnd:,.0f}đ "
+                    f"({pnl_p:+.2f}% / {h.unrealized_pnl_vnd:+,.0f}đ)\n    ↳ {eta}"
+                )
+        else:
+            lines.append("\n💵 Danh mục hiện giữ 100% tiền mặt.")
+
+        lines.append(f"\n🛡️ Lệnh STOP bảo vệ trên server DNSE: {len(stops)} lệnh đang gác 24/7.")
+        for st in stops[:5]:
+            lines.append(f"  • #{st.order_id} {st.symbol}: Kích hoạt <= {st.stop_price_vnd:,.0f}đ → Đặt {st.order_price_vnd:,.0f}đ")
+
+        top_picks, top_sectors = await asyncio.to_thread(self._compute_eod_leaders_sync)
+        if top_sectors:
+            lines.append("\n🌊 TOP SÓNG NGÀNH HÚT TIỀN HÔM NAY:")
+            for sec in top_sectors[:3]:
+                lines.append(f"  • {sec}")
+        if top_picks:
+            lines.append("\n🔥 TOP 3 ỨNG VIÊN NÉN NỔ CHO SÁNG MAI (136 Huyền thoại + 128 Toán):")
+            for p in top_picks[:3]:
+                lines.append(f"  #{p['rank']} {p['symbol']} ({p['exchange']}) — {p['master_score']:.1f}/100đ · Giá {p['price_vnd']:,.0f}đ")
+        return "\n".join(lines)
+
+    def _compute_top_watchlist_sync(self, budget_vnd: float) -> list[dict[str, Any]]:
+        bulk = self.duckdb_store.load_all_bars_by_symbol(timeframe="1D", limit_per_symbol=260, min_bars=40)
+        bars_map = {k: v for k, v in bulk.items() if k != "VNINDEX"}
+        if not bars_map:
+            return []
+        meta_map = {k: get_symbol_metadata(k) for k in bars_map}
+        vni = bulk.get("VNINDEX")
+        seed = next(iter(bars_map.keys()))
+        dec = self.deep_brain.analyze_symbol_and_budget(
+            target_symbol=seed,
+            budget_vnd=max(200_000.0, budget_vnd),
+            bars_by_symbol=bars_map,
+            meta_by_symbol=meta_map,
+            vnindex_df=vni,
+            risk_profile="SAN_SONG_MANH_BAO",
+            allow_odd_lot=True,
+        )
+        return [p.model_dump(mode="json") for p in dec.top_alternatives[:5]]
+
+    def _compute_eod_leaders_sync(self) -> tuple[list[dict[str, Any]], list[str]]:
+        picks = self._compute_top_watchlist_sync(500_000.0)
+        syms = [s for s in self.duckdb_store.list_symbols("1D") if s != "VNINDEX"][:180]
+        board = self.market_intel.fetch_live_price_board_sync(syms)
+        meta_map = {s: get_symbol_metadata(s) for s in syms}
+        sec_waves = self.market_intel.compute_sector_waves(board, meta_by_symbol=meta_map)
+        sec_lines = [
+            f"#{w.rank} {w.sector_name}: {w.avg_change_pct:+.2f}% ({w.advancers_pct:.0f}% mã tăng · Khối ngoại {w.foreign_net_billion_vnd:+.1f} tỷ)"
+            for w in list(sec_waves.values())[:3]
+        ]
+        return picks, sec_lines
+
+    async def _handle_symbol_inspect(self, chat_id: str, raw_symbol: str) -> None:
+        sym = raw_symbol.upper().strip()
+        if not TICKER_SYM_RE.match(sym) or sym == "VNI":
+            await self.send_message(f"⚠️ Mã '{raw_symbol}' không hợp lệ (hãy nhập 3 chữ cái, ví dụ: CTI, HPG, CEO).", chat_id=chat_id)
+            return
+        await self.send_message(f"🔬 Đang soi chuyên sâu mã {sym} bằng 136 Huyền thoại + 128 Toán + Nến 15m + BCTC...", chat_id=chat_id)
+        try:
+            portfolio = await self.dnse_adapter.sync_live_state(force=False)
+
+            def _run_inspect() -> tuple[dict[str, Any], dict[str, Any]]:
+                bulk = self.duckdb_store.load_all_bars_by_symbol(timeframe="1D", limit_per_symbol=260, min_bars=40)
+                bars_map: dict[str, pd.DataFrame] = {k: v for k, v in bulk.items() if k != "VNINDEX"}
+                if sym not in bars_map:
+                    df_sym = self.data_service.ensure_symbol_history(sym, timeframe="1D", min_bars=60)
+                    if len(df_sym) >= 40:
+                        bars_map[sym] = df_sym
+                if sym not in bars_map:
+                    return {}, {}
+                meta_map = dict(KNOWN_SYMBOL_METADATA)
+                for k in bars_map:
+                    meta_map[k] = get_symbol_metadata(k)
+                vni = bulk.get("VNINDEX")
+                eff_b = max(200_000.0, portfolio.cash_vnd)
+                dec = self.deep_brain.analyze_symbol_and_budget(
+                    target_symbol=sym,
+                    budget_vnd=eff_b,
+                    bars_by_symbol=bars_map,
+                    meta_by_symbol=meta_map,
+                    vnindex_df=vni,
+                    risk_profile="SAN_SONG_MANH_BAO",
+                    allow_odd_lot=True,
+                    market_intel=self.market_intel,
+                    enable_live_intel=True,
+                )
+                return dec.model_dump(mode="json"), (dec.omni_intel.model_dump(mode="json") if dec.omni_intel else {})
+
+            dec_d, omni_d = await asyncio.to_thread(_run_inspect)
+            if not dec_d:
+                await self.send_message(f"⚠️ Không tìm thấy đủ dữ liệu lịch sử cho mã {sym}.", chat_id=chat_id, reply_markup=self._main_keyboard())
+                return
+
+            exch_str = str(dec_d.get("exchange", "HOSE"))
+            exch_enum = resolve_symbol_exchange(sym)
+            entry_px = float(dec_d.get("recommended_entry_vnd", 0.0))
+            sl_px = float(dec_d.get("stop_loss_vnd", 0.0))
+            tp_px = float(dec_d.get("big_wave_target_vnd") or dec_d.get("take_profit_vnd") or 0.0)
+            wk = dec_d.get("world_knowledge") or {}
+            mr = dec_d.get("math_report") or {}
+            board_d = omni_d.get("board") or {}
+            pulse_d = omni_d.get("pulse_15m") or {}
+            fund_d = omni_d.get("fundamental") or {}
+            sec_d = omni_d.get("sector_wave") or {}
+
+            ask1 = float(board_d.get("best_ask_1_vnd") or 0.0)
+            bid1 = float(board_d.get("best_bid_1_vnd") or 0.0)
+            buy_px = round_price_to_tick((ask1 * 1.004 if ask1 > 0 else entry_px * 1.012), exch_enum, direction="down")
+            sell_px = round_price_to_tick((bid1 * 0.998 if bid1 > 0 else entry_px * 0.996), exch_enum, direction="down")
+
+            afford_qty = int(portfolio.cash_vnd // max(1.0, buy_px * 1.002))
+            if afford_qty >= 100:
+                afford_qty = (afford_qty // 100) * 100
+            hold_match = next((h for h in portfolio.holdings if h.symbol.upper() == sym), None)
+
+            lines = [
+                f"🔬 HỒ SƠ MẮT THẦN {sym} ({exch_str} — {dec_d.get('company_name', sym)})",
+                f"• Điểm tổng hợp: {dec_d.get('master_score', 0):.1f}/100 (Hạng #{dec_d.get('symbol_rank')}/{dec_d.get('universe_size')} · Hội tụ {dec_d.get('confluence_win_prob_pct', 50):.1f}%)",
+                f"• Phán quyết: {dec_d.get('verdict_title_vi', '')}",
+                f"• 136 Huyền thoại: {wk.get('bullish_masters_count', 0)}/{wk.get('total_masters', 136)} ủng hộ ({wk.get('weinstein_stage_name_vi', '')})",
+                f"• 128 Công thức Toán: {mr.get('bullish_formulas_count', 0)}/{mr.get('total_formulas', 128)} tích cực (PSR {mr.get('probabilistic_sharpe_pct', 50):.0f}% · Omega {mr.get('omega_ratio', 1):.2f})",
+                f"• Nến 15 phút: {pulse_d.get('summary_vi', 'Đang tích lũy')}",
+                f"• Sóng ngành: {sec_d.get('summary_vi', dec_d.get('sector', ''))}",
+                f"• Cơ bản BCTC: {fund_d.get('summary_vi', 'Đang cập nhật')}",
+                f"• Khối ngoại hôm nay: {(float(board_d.get('foreign_net_value_vnd') or 0.0) / 1e6):+,.0f} triệu đ | Kê bán 1: {ask1:,.0f}đ · Kê mua 1: {bid1:,.0f}đ",
+                f"• Kịch bản giá: Vào ~{entry_px:,.0f}đ | Chốt lời {tp_px:,.0f}đ | Cắt lỗ chặt {sl_px:,.0f}đ",
+            ]
+
+            kb_rows: list[list[dict[str, str]]] = []
+            if afford_qty >= 1 and not omni_d.get("hard_blocked"):
+                est_c = afford_qty * buy_px
+                kb_rows.append(
+                    [
+                        {
+                            "text": f"🟢 Đặt MUA {afford_qty} cp {sym} @ {buy_px:,.0f}đ (~{est_c:,.0f}đ)",
+                            "callback_data": f"cb:ask_buy:{sym}:{afford_qty}:{int(buy_px)}",
+                        }
+                    ]
+                )
+            if hold_match is not None and hold_match.sellable_qty >= 1:
+                kb_rows.append(
+                    [
+                        {
+                            "text": f"🔴 Đặt BÁN {hold_match.sellable_qty} cp {sym} @ {sell_px:,.0f}đ",
+                            "callback_data": f"cb:ask_sell:{sym}:{hold_match.sellable_qty}:{int(sell_px)}",
+                        }
+                    ]
+                )
+            elif hold_match is not None and hold_match.total_qty >= 1:
+                eta = self._resolve_holding_t25_eta(sym, hold_match.sellable_qty, hold_match.pending_t1, hold_match.pending_t2, datetime.now(tz=ICT_TZ))
+                lines.append(f"\n📦 Đang nắm giữ {hold_match.total_qty} cp {sym} (vốn {hold_match.avg_cost_vnd:,.0f}đ) — {eta}")
+
+            kb_rows.append([{"text": "🔙 Bảng Điều Khiển Chính", "callback_data": "cb:menu"}])
+            await self.send_message("\n".join(lines), chat_id=chat_id, reply_markup={"inline_keyboard": kb_rows})
+        except Exception as exc:
+            await self.send_message(f"⚠️ Lỗi khi soi mã {sym}: {exc}", chat_id=chat_id, reply_markup=self._main_keyboard())
+
+    async def _handle_ask_remote_order(
+        self,
+        chat_id: str,
+        side: OrderSide,
+        symbol: str,
+        qty: int,
+        price_vnd: int,
+    ) -> None:
+        dnse_st = self.dnse_adapter.get_connection_status()
+        otp_warn = (
+            "✅ Phiên OTP 8H đang mở — lệnh sẽ vào thẳng sàn ngay khi bấm xác nhận!"
+            if dnse_st.trading_token_active
+            else "⚠️ Chưa mở khóa OTP 8H — hãy mở OTP trước khi gửi lệnh thật!"
+        )
+        side_vi = "MUA" if side == OrderSide.BUY else "BÁN"
+        total_vnd = qty * price_vnd
+        cb_exec = f"cb:exec_{'buy' if side == OrderSide.BUY else 'sell'}:{symbol}:{qty}:{price_vnd}"
+        msg = (
+            f"⚠️ XÁC NHẬN ĐẶT LỆNH {side_vi} THẬT TRÊN ENTRADE X?\n\n"
+            f"• Mã cổ phiếu: {symbol} ({resolve_symbol_exchange(symbol).value})\n"
+            f"• Loại lệnh: {side_vi} LO (Gói Tiền mặt 100%)\n"
+            f"• Khối lượng: {qty:,} cp {'(Lô lẻ)' if qty < 100 else '(Lô chẵn)'}\n"
+            f"• Giá đặt LO: {price_vnd:,.0f} đ/cp\n"
+            f"• Tổng giá trị ước tính: ~{total_vnd:,.0f} đ\n"
+            f"• {otp_warn}"
+        )
+        markup = {
+            "inline_keyboard": [
+                [{"text": f"✅ XÁC NHẬN {side_vi} {qty} CP {symbol}", "callback_data": cb_exec}],
+                [{"text": "❌ Hủy Lệnh Này", "callback_data": "cb:menu"}],
+            ]
+        }
+        await self.send_message(msg, chat_id=chat_id, reply_markup=markup)
+
+    async def _handle_exec_remote_order(
+        self,
+        chat_id: str,
+        side: OrderSide,
+        symbol: str,
+        qty: int,
+        price_vnd: int,
+    ) -> None:
+        exch = resolve_symbol_exchange(symbol)
+        limits = await self.dnse_adapter.fetch_symbol_price_limits_vnd(symbol, odd_lot=(qty < 100))
+        ref_px = float(price_vnd)
+        clamped_px = float(price_vnd)
+        if limits is not None:
+            ref_px, fl_px, ce_px = limits
+            clamped_px = min(max(float(price_vnd), fl_px), ce_px)
+        final_px = round_price_to_tick(clamped_px, exch, direction="down" if side == OrderSide.BUY else "up")
+        sl_px = round_price_to_tick(final_px * 0.94, exch, direction="down") if side == OrderSide.BUY else None
+        tp_px = round_price_to_tick(final_px * 1.12, exch, direction="up") if side == OrderSide.BUY else None
+
+        req = OrderRequest(
+            symbol=symbol,
+            exchange=exch,
+            side=side,
+            order_type=OrderType.LO,
+            quantity=qty,
+            price_vnd=final_px,
+            reference_price_vnd=ref_px,
+            stop_loss_vnd=sl_px,
+            take_profit_vnd=tp_px,
+            bypass_session_filter=True,
+            allow_odd_lot=(qty < 100),
+            timestamp=datetime.now(tz=ICT_TZ),
+            reason="TELEGRAM_LENH_TAY_2_BUOC",
+        )
+        rec = await self.dnse_adapter.submit_order(req)
+        if rec.status in (OrderStatus.PENDING, OrderStatus.FILLED):
+            txt = (
+                f"✅ ĐÃ GỬI LỆNH THẬT LÊN ENTRADE X (#{rec.order_id})!\n"
+                f"• Lệnh: {side.value} {qty:,} cp {symbol} @ {final_px:,.0f} đ/cp\n"
+                f"• Trạng thái sàn: {rec.status.value} ({rec.reason})"
+            )
+        else:
+            txt = f"❌ Sàn từ chối / Chưa gửi được lệnh {symbol}: {rec.reason}"
+        await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
 
     async def _build_stops_text(self) -> str:
         stops = await self.dnse_adapter.fetch_stop_orders()
         if not stops:
-            return "🛡️ Hiện chưa có lệnh điều kiện STOP nào đang treo trên máy chủ DNSE.\n(Khi cổ phiếu T+2.5 về tài khoản, Robot sẽ tự động gài lệnh STOP bảo vệ vốn cho bạn!)"
+            return (
+                "🛡️ Hiện chưa có lệnh điều kiện STOP nào đang treo trên máy chủ DNSE.\n"
+                "👉 Ngay khi cổ phiếu về ví (T+2.5), Robot sẽ tự động gài & dời lệnh STOP 3 bậc thang:\n"
+                "  • Bậc 1 (< +4.5%): Bảo vệ vốn gốc (-6%)\n"
+                "  • Bậc 2 (>= +4.5%): Dời lên Hòa vốn có lãi (+0.8%)\n"
+                "  • Bậc 3 (>= +9.0%): Bám đỉnh Chandelier gồng sóng trần!"
+            )
         lines = [f"🛡️ DANH SÁCH LỆNH BẢO VỆ STOP TRÊN MÁY CHỦ DNSE ({len(stops)} lệnh):"]
         for st in stops:
             lines.append(
@@ -274,9 +639,9 @@ class TelegramControllerBot:
             res = await self.dnse_adapter.request_email_otp()
             msg = (
                 f"📧 {res.get('message_vi', 'Đã gửi mã OTP về Email!')}\n\n"
-                "👉 Bước tiếp theo: Mở Gmail lấy 6 chữ số rồi nhắn thẳng 6 số đó vào khung chat này "
+                "👉 Bước tiếp theo: Mở Gmail cuộn xuống bức thư MỚI NHẤT lấy 6 chữ số rồi nhắn thẳng 6 số đó vào khung chat này "
                 "(ví dụ: 482915) là mở khóa tự động 8 tiếng ngay lập tức!\n"
-                "(Nếu bạn dùng Smart OTP trên app Entrade X thì nhắn: /smart 482915)"
+                "(Nếu bạn dùng Smart OTP trên app Entrade X thì cũng chỉ cần gõ thẳng 6 số vào đây!)"
             )
             await self.send_message(msg, chat_id=chat_id)
         except Exception as exc:
@@ -333,7 +698,7 @@ class TelegramControllerBot:
         )
 
     async def _handle_scan_now(self, chat_id: str) -> None:
-        await self.send_message("🔎 Đang quét xung kích toàn sàn 3 sàn (HOSE + HNX + UPCOM) với 104 Huyền thoại + 108 Toán...", chat_id=chat_id)
+        await self.send_message("🔎 Đang quét xung kích toàn sàn 3 sàn (136 Huyền thoại + 128 Toán + Nến 15m + Sóng Ngành)...", chat_id=chat_id)
         try:
             res = await self.auto_bot.run_cycle(manual_trigger=True)
             plan = res.get("plan", {})
@@ -350,13 +715,15 @@ class TelegramControllerBot:
             qty = int(bp.get("recommended_shares") or bp.get("preview_shares_if_triggered") or 0)
             verdict = str(bp.get("verdict_title_vi", ""))
             badge = str(plan.get("market_status_badge_vi", "")) if isinstance(plan, dict) else ""
+            pacing = str(plan.get("capital_pacing_mode_vi", "")) if isinstance(plan, dict) else ""
             lat = float(plan.get("compute_latency_ms", 0.0)) if isinstance(plan, dict) else 0.0
 
             msg = (
                 f"⚡ KẾT QUẢ QUÉT XUNG KÍCH {u_size} MÃ TOÀN SÀN ({lat:.0f} ms):\n"
                 f"• Thị trường: {badge}\n"
-                f"• Mã nổ xung lực số #1: {sym} ({exch}) — {score:.1f}/100đ (Hội tụ: {conf:.1f}%)\n"
-                f"• Phán quyết Săn Sóng: {verdict}\n"
+                f"• Nhịp đi vốn: {pacing}\n"
+                f"• Ứng viên kế tiếp số #1: {sym} ({exch}) — {score:.1f}/100đ (Hội tụ: {conf:.1f}%)\n"
+                f"• Phán quyết: {verdict}\n"
                 f"• Phương án dự kiến: {qty} cp @ {entry_px:,.0f}đ | Chốt lời: {tp_px:,.0f}đ | Cắt lỗ: {sl_px:,.0f}đ\n"
                 f"• Số lệnh thật vừa đặt trong vòng này: {len(executed) if isinstance(executed, list) else 0}"
             )
@@ -376,10 +743,15 @@ class TelegramControllerBot:
                 await self._answer_callback(cb_id, "Không có quyền truy cập.")
                 return
             await self._answer_callback(cb_id, "Đang xử lý...")
-            if cb_data == "cb:otp":
+            if cb_data == "cb:menu":
+                await self.send_message("📱 Trạm Chỉ Huy AlphaVN:", chat_id=chat_id, reply_markup=self._main_keyboard())
+            elif cb_data == "cb:otp":
                 await self._handle_otp_request(chat_id)
             elif cb_data == "cb:status":
                 txt = await self._build_status_text()
+                await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
+            elif cb_data == "cb:eod_report":
+                txt = await self._build_eod_report_text()
                 await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
             elif cb_data == "cb:scan":
                 await self._handle_scan_now(chat_id)
@@ -401,6 +773,16 @@ class TelegramControllerBot:
                 else:
                     self.risk_manager.trigger_kill_switch("Kích hoạt từ Telegram điện thoại")
                     await self.send_message("🛑 ĐÃ KÍCH HOẠT KHÓA KHẨN CẤP — Tạm ngừng mọi lệnh MUA mới!", chat_id=chat_id, reply_markup=self._main_keyboard())
+            elif cb_data.startswith("cb:ask_buy:") or cb_data.startswith("cb:ask_sell:"):
+                seg = cb_data.split(":")
+                if len(seg) == 5:
+                    sd = OrderSide.BUY if seg[1] == "ask_buy" else OrderSide.SELL
+                    await self._handle_ask_remote_order(chat_id, sd, seg[2], int(seg[3]), int(seg[4]))
+            elif cb_data.startswith("cb:exec_buy:") or cb_data.startswith("cb:exec_sell:"):
+                seg = cb_data.split(":")
+                if len(seg) == 5:
+                    sd = OrderSide.BUY if seg[1] == "exec_buy" else OrderSide.SELL
+                    await self._handle_exec_remote_order(chat_id, sd, seg[2], int(seg[3]), int(seg[4]))
             elif cb_data == "cb:ask_shutdown":
                 await self._handle_ask_shutdown(chat_id)
             elif cb_data == "cb:cancel_shutdown":
@@ -461,17 +843,16 @@ class TelegramControllerBot:
                 )
                 return
             welcome = (
-                "🚀 CHÀO MỪNG ĐẾN VỚI ALPHAVN TELEGRAM AUTOBOT!\n"
-                f"🔐 Đã khóa độc quyền cho thiết bị của bạn (Chat ID: {chat_id}). Người lạ nhắn vào Bot sẽ bị chặn 100%.\n\n"
-                "📌 Cách dùng siêu nhàn khi đi ra ngoài:\n"
-                "• 09:00 sáng: Bấm nút [📧 Gửi Email OTP] → lấy 6 số trong Gmail rồi gõ thẳng 6 số đó gửi vào đây là mở khóa tự động suốt 8 tiếng!\n"
-                "• Suốt phiên sáng/chiều: Robot tự quét 104 Huyền thoại + 108 Công thức Toán, tự mua, tự bán, tự gài lệnh STOP trên máy chủ DNSE và báo lãi lỗ ngay tại đây!\n\n"
+                "🚀 CHÀO MỪNG ĐẾN VỚI SIÊU TRẠM CHỈ HUY ALPHAVN!\n"
+                f"🔐 Đã khóa độc quyền cho thiết bị của bạn (Chat ID: {chat_id}).\n\n"
+                "✨ TÍNH NĂNG MỚI:\n"
+                "• Tự động gửi Bản tin 08:50 sáng & Báo cáo tổng kết 15:05 chiều (kèm lịch ngày giờ hàng T+2.5 về ví).\n"
+                "• Gõ thẳng 3 chữ cái mã cổ phiếu bất kỳ (VD: CTI, HPG, CEO) để soi 136 Huyền thoại + Nến 15m + BCTC & bấm Mua/Bán tay từ xa!\n\n"
                 "⌨️ Các lệnh nhanh:\n"
-                "/otp — Gửi mã OTP về Email\n"
-                "/unlock 123456 — Mở khóa bằng Email OTP (hoặc gõ thẳng 6 số)\n"
-                "/smart 123456 — Mở khóa bằng Smart OTP app Entrade X\n"
-                "/sodu — Xem tiền mặt & cổ phiếu thật\n"
-                "/quet — Quét sàn 3 sàn ngay\n"
+                "/otp — Gửi mã OTP về Email (sau đó gõ thẳng 6 số)\n"
+                "/sodu — Số dư & đếm ngược T+2.5\n"
+                "/baocao — Báo cáo tổng kết cuối phiên & Sóng ngành\n"
+                "/soi HPG — Soi chi tiết mã bất kỳ\n"
                 "/tatmay — Tắt nguồn Laptop từ xa (xác nhận 2 lớp)\n"
                 "/stop — Khóa khẩn cấp ngừng mua | /resume — Mở lại"
             )
@@ -488,7 +869,7 @@ class TelegramControllerBot:
             return
 
         if cmd in ("/menu", "/help"):
-            await self.send_message("📱 Bảng điều khiển nhanh AlphaVN:", chat_id=chat_id, reply_markup=self._main_keyboard())
+            await self.send_message("📱 Trạm Chỉ Huy AlphaVN:", chat_id=chat_id, reply_markup=self._main_keyboard())
         elif cmd == "/otp":
             await self._handle_otp_request(chat_id)
         elif cmd == "/unlock" and len(parts) >= 2:
@@ -500,6 +881,13 @@ class TelegramControllerBot:
         elif cmd in ("/status", "/sodu"):
             txt = await self._build_status_text()
             await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
+        elif cmd in ("/baocao", "/report", "/eod"):
+            txt = await self._build_eod_report_text()
+            await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
+        elif cmd == "/soi" and len(parts) >= 2:
+            await self._handle_symbol_inspect(chat_id, parts[1])
+        elif len(parts) == 1 and TICKER_SYM_RE.match(text):
+            await self._handle_symbol_inspect(chat_id, text)
         elif cmd in ("/quet", "/scan"):
             await self._handle_scan_now(chat_id)
         elif cmd == "/stops":
@@ -537,7 +925,7 @@ class TelegramControllerBot:
             )
         else:
             await self.send_message(
-                "Mình chưa rõ lệnh này — bạn bấm nút bên dưới hoặc gõ thẳng 6 số OTP để mở khóa nhé!",
+                "💡 Bạn có thể bấm nút bên dưới, gõ 6 số OTP để mở khóa, hoặc gõ thẳng 3 chữ cái mã cổ phiếu (VD: CTI, HPG) để soi nhanh nhé!",
                 chat_id=chat_id,
                 reply_markup=self._main_keyboard(),
             )
