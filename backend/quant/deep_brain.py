@@ -1362,7 +1362,7 @@ class DeepMarketBrain:
 
         best_decision: FinalOrderDecision | None = None
         fallback_decision: FinalOrderDecision | None = None
-        for cand_sym in ordered_syms[:5]:
+        for cand_sym in ordered_syms[:3]:
             cand_dec = (
                 probe
                 if (cand_sym == seed_sym and not enable_live_intel)

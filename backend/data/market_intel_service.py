@@ -530,21 +530,30 @@ class MarketIntelligenceService:
         sector_map = self.compute_sector_waves(board_map, meta_by_symbol=meta_by_symbol)
 
         board = board_map.get(sym, LiveBoardSnapshot(symbol=sym))
-        pulse = self.fetch_intraday_15m_pulse_sync(sym)
-        fund = self.fetch_fundamental_shield_sync(sym)
-
         meta = (meta_by_symbol or {}).get(sym) or get_symbol_metadata(sym)
         comp_name = meta[1] if meta and len(meta) >= 2 else sym
         sec_name = meta[2] if meta and meta[2] else "Cổ phiếu Việt Nam"
         sec_wave = sector_map.get(sec_name, SectorWaveSnapshot(sector_name=sec_name))
 
-        tape_audit = GLOBAL_MACRO_EVENT_TAPE.inspect_active_tape_sync(
-            symbol=sym,
-            resting_whale_asymmetry=board.whale_lot_asymmetry_ratio,
-            resting_obi_3lvl=board.order_book_imbalance_3lvl,
-        )
-        ev_shield, _ = GLOBAL_MACRO_EVENT_TAPE.fetch_ticker_news_and_event_shield_sync(sym, company_name=comp_name)
-        macro_cmp = GLOBAL_MACRO_EVENT_TAPE.fetch_intermarket_macro_compass_sync()
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            f_pulse = pool.submit(self.fetch_intraday_15m_pulse_sync, sym)
+            f_fund = pool.submit(self.fetch_fundamental_shield_sync, sym)
+            f_tape = pool.submit(
+                GLOBAL_MACRO_EVENT_TAPE.inspect_active_tape_sync,
+                sym,
+                board.whale_lot_asymmetry_ratio,
+                board.order_book_imbalance_3lvl,
+            )
+            f_ev = pool.submit(GLOBAL_MACRO_EVENT_TAPE.fetch_ticker_news_and_event_shield_sync, sym, comp_name)
+            f_mac = pool.submit(GLOBAL_MACRO_EVENT_TAPE.fetch_intermarket_macro_compass_sync)
+            pulse = f_pulse.result()
+            fund = f_fund.result()
+            tape_audit = f_tape.result()
+            ev_shield, _ = f_ev.result()
+            macro_cmp = f_mac.result()
+
         macro_sec_adj = GLOBAL_MACRO_EVENT_TAPE.sector_macro_adjustment(sym, sec_name, macro_cmp)
 
         f_bonus = 1.5 if board.foreign_net_value_vnd >= 500_000_000.0 else (-1.0 if board.foreign_net_value_vnd <= -2_000_000_000.0 else 0.0)

@@ -127,6 +127,13 @@ class MacroEventTapeService:
         if cached is not None and (now_s - cached[0]) < 25.0:
             return cached[1]
 
+        now_ict = datetime.now(tz=ICT_TZ)
+        in_market_hours = now_ict.weekday() < 5 and (9 <= now_ict.hour <= 15)
+        if not in_market_hours:
+            idle_res = ActiveTapeAudit(symbol=sym)
+            self._tape_cache[sym] = (now_s, idle_res)
+            return idle_res
+
         poc_px = 0.0
         try:
             with warnings.catch_warnings():
@@ -372,11 +379,26 @@ class MacroEventTapeService:
             return c_val
 
         headers = {"User-Agent": "Mozilla/5.0"}
-        with httpx.Client(timeout=4.0, headers=headers) as client:
-            sp500 = self._fetch_yahoo_tick(client, "%5EGSPC", "SP500", "S&P 500 Mỹ")
-            dxy = self._fetch_yahoo_tick(client, "DX-Y.NYB", "DXY", "Chỉ số USD (DXY)")
-            brent = self._fetch_yahoo_tick(client, "BZ=F", "BRENT", "Dầu Thô Brent")
-            usdvnd = self._fetch_yahoo_tick(client, "VND=X", "USDVND", "Tỷ giá USD/VND")
+        from concurrent.futures import ThreadPoolExecutor
+
+        def _get_yh(args: tuple[str, str, str]) -> MacroAssetTick:
+            with httpx.Client(timeout=3.2, headers=headers) as c_yh:
+                return self._fetch_yahoo_tick(c_yh, args[0], args[1], args[2])
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            sp500, dxy, brent, usdvnd = list(
+                pool.map(
+                    _get_yh,
+                    [
+                        ("%5EGSPC", "SP500", "S&P 500 Mỹ"),
+                        ("DX-Y.NYB", "DXY", "Chỉ số USD (DXY)"),
+                        ("BZ=F", "BRENT", "Dầu Thô Brent"),
+                        ("VND=X", "USDVND", "Tỷ giá USD/VND"),
+                    ],
+                )
+            )
+
+        with httpx.Client(timeout=3.2, headers=headers) as client:
 
             f_px = vn30f_price
             f_chg = 0.0
