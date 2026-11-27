@@ -1094,6 +1094,37 @@ export interface AllWeatherDispatchReport {
   top_picks: AllWeatherSignalPick[];
 }
 
+export interface HouseWealthScenario {
+  scenario_name_vi: string;
+  monthly_topup_vnd: number;
+  assumed_monthly_return_pct: number;
+  months_to_downpayment_750m: number;
+  years_to_downpayment_750m: number;
+  months_to_full_house_2500m: number;
+  years_to_full_house_2500m: number;
+  note_vi: string;
+}
+
+export interface HouseFundAutoGearShield {
+  active_gear_code:
+    | "GEAR1_MICRO_TURBO_200PCT"
+    | "GEAR2_GROWTH_ACCEL"
+    | "GEAR3_DOWNPAYMENT_BUILDER"
+    | "GEAR4_HOUSE_VAULT_SHIELD";
+  active_gear_title_vi: string;
+  month1_challenge_target_pct: number;
+  month1_challenge_profit_vnd: number;
+  month1_challenge_target_nav_vnd: number;
+  required_compound_per_t25_turn_pct: number;
+  max_cw_allocation_pct: number;
+  circuit_breaker_nav_vnd: number;
+  circuit_breaker_triggered: boolean;
+  reality_warning_vi: string;
+  house_downpayment_target_vnd: number;
+  full_house_target_vnd: number;
+  house_scenarios: HouseWealthScenario[];
+}
+
 export interface MillionVndCampaignPlan {
   baseline_principal_vnd: number;
   current_nav_vnd: number;
@@ -1122,6 +1153,7 @@ export interface MillionVndCampaignPlan {
   qullamaggie_setups: QullamaggieSetupItem[];
   cw_sniper_report: CoveredWarrantSniperReport;
   all_weather_report?: AllWeatherDispatchReport;
+  house_shield?: HouseFundAutoGearShield;
   month1_kpi_days_window?: number;
   target_profit_per_t25_turn_vnd?: number;
   staggered_conveyor_status_vi?: string;

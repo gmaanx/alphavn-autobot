@@ -135,7 +135,7 @@ def test_500k_micro_budget_world_masters_autopilot_and_sell_advisor(tmp_path: Pa
         assert auto_plan["campaign_1m"]["target_profit_per_t25_turn_vnd"] > 0
         assert len(auto_plan["campaign_1m"]["scale_up_roadmap_vi"]) >= 3
 
-        camp_res = client.get("/api/v16/campaign?allow_network_cw=false")
+        camp_res = client.get("/api/v16/campaign?budget_vnd=300000&allow_network_cw=false")
         assert camp_res.status_code == 200
         camp_json = camp_res.json()["campaign"]
         assert camp_json["all_weather_report"]["weather_code"] in (
@@ -145,6 +145,16 @@ def test_500k_micro_budget_world_masters_autopilot_and_sell_advisor(tmp_path: Pa
             "SEASON_4_PANIC_V_BOUNCE",
         )
         assert len(camp_json["scale_up_roadmap_vi"]) >= 3
+        assert camp_json["house_shield"]["month1_challenge_target_pct"] == 200.0
+        assert camp_json["house_shield"]["active_gear_code"] == "GEAR1_MICRO_TURBO_200PCT"
+        assert len(camp_json["house_shield"]["house_scenarios"]) >= 4
+
+        vault_res = client.get("/api/v16/campaign?budget_vnd=400000000&allow_network_cw=false")
+        assert vault_res.status_code == 200
+        vault_json = vault_res.json()["campaign"]
+        assert vault_json["house_shield"]["active_gear_code"] == "GEAR4_HOUSE_VAULT_SHIELD"
+        assert vault_json["house_shield"]["max_cw_allocation_pct"] == 0.0
+        assert vault_json["auto_cw_booster_authorized"] is False
 
         sell_unsettled = client.post(
             "/api/advisor/sell-check",

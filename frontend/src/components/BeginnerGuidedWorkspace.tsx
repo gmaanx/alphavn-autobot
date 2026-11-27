@@ -1050,15 +1050,15 @@ export function BeginnerGuidedWorkspace({
               <Award className="h-4 w-4 text-gain" aria-hidden="true" />
               <div>
                 <h2 className="text-sm font-bold uppercase tracking-wider text-ink">
-                  KPI THÁNG ĐẦU +1.000.000 Đ (v17.0 — BĂNG CHUYỀN 4 MÙA KHÔNG Ủ TIỀN · LÒ XO RSI2 · LÔ CHẴN 100 CW)
+                  THỬ THÁCH XUNG KÍCH +{plan.campaign_1m.house_shield?.month1_challenge_target_pct.toFixed(0) ?? "200"}% THÁNG ĐẦU &amp; HỘP SỐ MUA NHÀ (v18.0)
                 </h2>
                 <p className="text-xs text-muted">
-                  {plan.campaign_1m.all_weather_report?.weather_title_vi ?? plan.campaign_1m.hmm_regime_vi}
+                  {plan.campaign_1m.house_shield?.active_gear_title_vi ?? plan.campaign_1m.all_weather_report?.weather_title_vi ?? plan.campaign_1m.hmm_regime_vi}
                 </p>
               </div>
             </div>
             <span className="border border-gain bg-gain/15 px-2.5 py-1 font-mono text-[11px] font-bold text-gain tabular-nums">
-              KPI 22 Phiên: +{formatVnd(plan.campaign_1m.target_profit_per_t25_turn_vnd ?? 143000)} đ / vòng T+2.5
+              Đích +200%: {formatVnd(plan.campaign_1m.house_shield?.month1_challenge_target_nav_vnd ?? plan.campaign_1m.target_nav_vnd)} đ (Cầu chì CW: {formatVnd(plan.campaign_1m.house_shield?.circuit_breaker_nav_vnd ?? plan.campaign_1m.locked_floor_nav_vnd)} đ)
             </span>
           </div>
 
@@ -1109,10 +1109,61 @@ export function BeginnerGuidedWorkspace({
 
             <p className="mt-2.5 border-l-2 border-gain pl-2.5 text-ink">{plan.campaign_1m.mindset_coaching_vi}</p>
 
+            {plan.campaign_1m.house_shield ? (
+              <div className="mt-2.5 space-y-2 border-t border-hairline pt-2.5">
+                <p className="border border-warn/50 bg-warn/10 p-2 text-[11px] text-ink">
+                  <strong className="text-warn">CẢNH BÁO RỦI RO &amp; HỘP SỐ TỰ ĐỘNG BẢO VỆ TIỀN MUA NHÀ:</strong>{" "}
+                  {plan.campaign_1m.house_shield.reality_warning_vi}
+                </p>
+
+                <div
+                  tabIndex={0}
+                  role="region"
+                  aria-labelledby="house-roadmap-caption"
+                  className="[container-type:inline-size] max-w-full overflow-auto border border-hairline bg-panel"
+                >
+                  <table className="w-full border-separate border-spacing-0 text-left font-mono text-[11px] tabular-nums">
+                    <caption
+                      id="house-roadmap-caption"
+                      className="border-b border-hairline bg-canvas px-2.5 py-1.5 text-left font-sans text-xs font-bold uppercase tracking-wider text-gain"
+                    >
+                      Bản Đồ Thời Gian Cầm Chìa Khóa Nhà Thực Tế (Cọc 30% = 750 Triệu đ · Mua Đứt = 2,5 Tỷ đ)
+                    </caption>
+                    <thead className="sticky top-0 z-10 bg-canvas text-[10px] uppercase text-subtle">
+                      <tr>
+                        <th scope="col" className="border-b border-hairline px-2.5 py-1.5">Phương Án Tích Sản &amp; Lãi Kép</th>
+                        <th scope="col" className="whitespace-nowrap border-b border-hairline px-2.5 py-1.5">Nạp Đều/Tháng</th>
+                        <th scope="col" className="whitespace-nowrap border-b border-hairline px-2.5 py-1.5">Đủ Cọc 750 Triệu</th>
+                        <th scope="col" className="whitespace-nowrap border-b border-hairline px-2.5 py-1.5">Mua Đứt 2,5 Tỷ</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {plan.campaign_1m.house_shield.house_scenarios.map((sc, idxSc) => (
+                        <tr key={idxSc} className="odd:bg-panel even:bg-canvas/70">
+                          <th scope="row" className="sticky left-0 border-b border-hairline bg-inherit px-2.5 py-1.5 font-sans font-semibold text-ink">
+                            {sc.scenario_name_vi}
+                          </th>
+                          <td className="whitespace-nowrap border-b border-hairline px-2.5 py-1.5 text-ink">
+                            {formatVnd(sc.monthly_topup_vnd)} đ
+                          </td>
+                          <td className="whitespace-nowrap border-b border-hairline px-2.5 py-1.5 font-bold text-gain">
+                            {sc.months_to_downpayment_750m} tháng ({sc.years_to_downpayment_750m.toFixed(1)} năm)
+                          </td>
+                          <td className="whitespace-nowrap border-b border-hairline px-2.5 py-1.5 text-ink">
+                            {sc.months_to_full_house_2500m} tháng ({sc.years_to_full_house_2500m.toFixed(1)} năm)
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : null}
+
             {plan.campaign_1m.scale_up_roadmap_vi && plan.campaign_1m.scale_up_roadmap_vi.length > 0 ? (
               <div className="mt-2.5 border-t border-hairline pt-2.5">
                 <div className="font-bold uppercase tracking-wider text-gain">
-                  Lộ Trình Sinh Lời Từ Từ Chứng Minh Hiệu Quả → Nạp Thêm Cán Đích +1.000.000 Đ Tháng Đầu:
+                  3 Nguyên Tắc Vàng Đi Từ Vốn Nhỏ Thử Lửa Đến Mua Được Nhà:
                 </div>
                 <ul className="mt-1.5 space-y-1 text-[11px] text-muted">
                   {plan.campaign_1m.scale_up_roadmap_vi.map((stepTxt, idxStep) => (

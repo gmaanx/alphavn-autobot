@@ -206,13 +206,20 @@ def evaluate_all_weather_4season_engine(
             aw_score = 63.0 + (28.0 - rsi2) * 0.4 + clv * 6.0
 
         if eng is not None:
+            band_convexity_bonus = (
+                5.5
+                if (exch == Exchange.UPCOM and atr_pct >= 2.2)
+                else (3.5 if (exch == Exchange.HNX and atr_pct >= 2.0) else 0.0)
+            )
+            aw_score += band_convexity_bonus
             sl_mult = 0.952 if eng == "CONNORS_RSI2_SPRING" else 0.945
             sl_px = round_price_to_tick(last_px * sl_mult, exch, direction="down")
-            q_mult = 1.055 if exch == Exchange.HOSE else (1.075 if exch == Exchange.HNX else 1.095)
-            r_mult = 1.135 if exch == Exchange.HOSE else (1.175 if exch == Exchange.HNX else 1.225)
+            q_mult = 1.055 if exch == Exchange.HOSE else (1.082 if exch == Exchange.HNX else 1.115)
+            r_mult = 1.140 if exch == Exchange.HOSE else (1.195 if exch == Exchange.HNX else 1.265)
             q_tp = round_price_to_tick(max(last_px * q_mult, ema20 * 1.015 if eng == "CONNORS_RSI2_SPRING" else last_px * q_mult), exch, direction="up")
             r_tp = round_price_to_tick(last_px * r_mult, exch, direction="up")
             q_gain = (q_tp - last_px) / max(1.0, last_px) * 100.0
+            band_tag = " · Biên ±15% UPCOM" if exch == Exchange.UPCOM else (" · Biên ±10% HNX" if exch == Exchange.HNX else "")
             picks.append(
                 AllWeatherSignalPick(
                     symbol=sym,
@@ -231,7 +238,7 @@ def evaluate_all_weather_4season_engine(
                     rel_volume=round(rel_v, 2),
                     all_weather_score=round(min(98.5, aw_score), 1),
                     rationale_vi=(
-                        f"{eng_vi} · RSI(2)={rsi2:.1f} · Vol {rel_v:.2f}x · "
+                        f"{eng_vi}{band_tag} · RSI(2)={rsi2:.1f} · Vol {rel_v:.2f}x · "
                         f"Đích băng chuyền T+2.5 +{q_gain:.1f}% (Gồng mở rộng tới {r_tp:,.0f}đ)."
                     ),
                 )

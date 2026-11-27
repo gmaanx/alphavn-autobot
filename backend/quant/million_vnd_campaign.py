@@ -65,6 +65,38 @@ class CompoundingMilestoneStep(BaseModel):
     achieved: bool
 
 
+class HouseWealthScenario(BaseModel):
+    scenario_name_vi: str
+    monthly_topup_vnd: float
+    assumed_monthly_return_pct: float
+    months_to_downpayment_750m: int
+    years_to_downpayment_750m: float
+    months_to_full_house_2500m: int
+    years_to_full_house_2500m: float
+    note_vi: str
+
+
+class HouseFundAutoGearShield(BaseModel):
+    active_gear_code: Literal[
+        "GEAR1_MICRO_TURBO_200PCT",
+        "GEAR2_GROWTH_ACCEL",
+        "GEAR3_DOWNPAYMENT_BUILDER",
+        "GEAR4_HOUSE_VAULT_SHIELD",
+    ]
+    active_gear_title_vi: str
+    month1_challenge_target_pct: float
+    month1_challenge_profit_vnd: float
+    month1_challenge_target_nav_vnd: float
+    required_compound_per_t25_turn_pct: float
+    max_cw_allocation_pct: float
+    circuit_breaker_nav_vnd: float
+    circuit_breaker_triggered: bool
+    reality_warning_vi: str
+    house_downpayment_target_vnd: float = 750_000_000.0
+    full_house_target_vnd: float = 2_500_000_000.0
+    house_scenarios: list[HouseWealthScenario]
+
+
 class MillionVndCampaignPlan(BaseModel):
     baseline_principal_vnd: float
     current_nav_vnd: float
@@ -94,6 +126,7 @@ class MillionVndCampaignPlan(BaseModel):
     qullamaggie_setups: list[QullamaggieSetupItem]
     cw_sniper_report: CoveredWarrantSniperReport
     all_weather_report: AllWeatherDispatchReport
+    house_shield: HouseFundAutoGearShield
     month1_kpi_days_window: int = 22
     target_profit_per_t25_turn_vnd: float = 0.0
     staggered_conveyor_status_vi: str = ""
@@ -337,6 +370,141 @@ def _scan_sector_lead_lag_and_qullamaggie(
     return sector_items[:5], ep_list[:5]
 
 
+def _simulate_months_to_house_goal(
+    start_nav_vnd: float,
+    monthly_topup_vnd: float,
+    monthly_rate_pct: float,
+    goal_vnd: float,
+    tiered_auto_geardown: bool = False,
+) -> int:
+    bal = max(0.0, start_nav_vnd)
+    for m in range(1, 601):
+        if bal >= goal_vnd:
+            return m - 1
+        if tiered_auto_geardown:
+            if bal < 50_000_000.0:
+                eff_r = monthly_rate_pct / 100.0
+            elif bal < 300_000_000.0:
+                eff_r = min(monthly_rate_pct, 6.8) / 100.0
+            else:
+                eff_r = min(monthly_rate_pct, 4.5) / 100.0
+        else:
+            eff_r = monthly_rate_pct / 100.0
+        bal = bal * (1.0 + eff_r) + monthly_topup_vnd
+        if bal >= goal_vnd:
+            return m
+    return 600
+
+
+def _build_house_fund_shield(
+    eff_nav: float,
+    base_principal: float,
+) -> HouseFundAutoGearShield:
+    downpayment_goal = 750_000_000.0
+    full_house_goal = 2_500_000_000.0
+    cb_floor = round(base_principal * 0.82, 0)
+    cb_triggered = bool(eff_nav < cb_floor)
+
+    if eff_nav < 5_000_000.0:
+        g_code: Literal[
+            "GEAR1_MICRO_TURBO_200PCT",
+            "GEAR2_GROWTH_ACCEL",
+            "GEAR3_DOWNPAYMENT_BUILDER",
+            "GEAR4_HOUSE_VAULT_SHIELD",
+        ] = "GEAR1_MICRO_TURBO_200PCT"
+        g_title = "HỘP SỐ 1 (VỐN NHỎ <5 TRIỆU) — XUNG KÍCH THỬ THÁCH +200% THÁNG ĐẦU (X3 TÀI KHOẢN CÓ CẦU CHÌ)"
+        m1_pct = 200.0
+        max_cw_pct = 0.0 if cb_triggered else 58.0
+    elif eff_nav < 50_000_000.0:
+        g_code = "GEAR2_GROWTH_ACCEL"
+        g_title = "HỘP SỐ 2 (VỐN VỪA 5–50 TRIỆU) — TĂNG TỐC KIỂM SOÁT (+20%..+35%/THÁNG KHI CÓ SÓNG)"
+        m1_pct = 30.0
+        max_cw_pct = 0.0 if cb_triggered else 28.0
+    elif eff_nav < 300_000_000.0:
+        g_code = "GEAR3_DOWNPAYMENT_BUILDER"
+        g_title = "HỘP SỐ 3 (QUỸ TÍCH CỌC 50–300 TRIỆU) — XÂY TIỀN CỌC MUA NHÀ (+8%..+15%/THÁNG)"
+        m1_pct = 12.0
+        max_cw_pct = 0.0 if cb_triggered else 12.0
+    else:
+        g_code = "GEAR4_HOUSE_VAULT_SHIELD"
+        g_title = "HỘP SỐ 4 (KÉT SẮT MUA NHÀ >=300 TRIỆU) — BẢO VỆ TUYỆT ĐỐI VỐN MUA NHÀ (KHÓA CỨNG CW 0%)"
+        m1_pct = 6.0
+        max_cw_pct = 0.0
+
+    m1_profit = round(base_principal * (m1_pct / 100.0), 0)
+    m1_nav = round(base_principal + m1_profit, 0)
+    req_turn_pct = round(((1.0 + m1_pct / 100.0) ** (1.0 / 7.0) - 1.0) * 100.0, 2)
+
+    raw_specs = [
+        (
+            "Chỉ gửi Tiết kiệm Ngân hàng (6%/năm) + Tiết kiệm 5 Triệu/tháng",
+            5_000_000.0,
+            0.5,
+            False,
+            "Lạm phát giá nhà nuốt gần hết tốc độ tích lũy",
+        ),
+        (
+            "AlphaVN Định Lượng Bền Vững (+5.5%/tháng) + Nạp đều 5 Triệu/tháng",
+            5_000_000.0,
+            5.5,
+            False,
+            "Nhịp chuẩn thực tế dài hạn cả tháng thắng lẫn tháng phòng thủ",
+        ),
+        (
+            "AlphaVN Định Lượng Bền Vững (+5.5%/tháng) + Nạp đều 10 Triệu/tháng",
+            10_000_000.0,
+            5.5,
+            False,
+            "Rút ngắn hơn 3 lần thời gian so với gửi tiết kiệm ngân hàng",
+        ),
+        (
+            "AlphaVN Hộp Số Tự Động (+8.5% vốn nhỏ → hạ 4.5% khi >300Tr) + Nạp 10 Triệu/tháng",
+            10_000_000.0,
+            8.5,
+            True,
+            "Tối ưu nhất: Tấn công khi vốn nhỏ, khóa két sắt khi gần đủ tiền cọc nhà!",
+        ),
+    ]
+    scenarios: list[HouseWealthScenario] = []
+    for s_name, topup_v, m_ret, is_tiered, note_txt in raw_specs:
+        m_dp = _simulate_months_to_house_goal(eff_nav, topup_v, m_ret, downpayment_goal, tiered_auto_geardown=is_tiered)
+        m_fh = _simulate_months_to_house_goal(eff_nav, topup_v, m_ret, full_house_goal, tiered_auto_geardown=is_tiered)
+        scenarios.append(
+            HouseWealthScenario(
+                scenario_name_vi=s_name,
+                monthly_topup_vnd=topup_v,
+                assumed_monthly_return_pct=m_ret,
+                months_to_downpayment_750m=m_dp,
+                years_to_downpayment_750m=round(m_dp / 12.0, 1),
+                months_to_full_house_2500m=m_fh,
+                years_to_full_house_2500m=round(m_fh / 12.0, 1),
+                note_vi=note_txt,
+            )
+        )
+
+    warning_vi = (
+        f"Sự thật Toán học Quản trị Rủi ro: Mục tiêu +200%/tháng (nhân 3x trong 22 phiên = +{req_turn_pct:.1f}% kép mỗi vòng T+2.5) "
+        f"là mức XUNG KÍCH CỰC HẠN chỉ khả thi trên VỐN NHỎ (<5 Triệu đ) nhờ đòn bẩy Lô chẵn 100 CW (5x–8x) & cổ phiếu UPCOM (±15%), "
+        f"đi kèm Cầu chì bảo vệ gốc tại {cb_floor:,.0f} đ (-18% tự ngắt đòn bẩy CW để cấm cháy tài khoản). "
+        "Khi bạn tích lũy tiền mua nhà lên >50 Triệu – 300 Triệu+, Robot TỰ ĐỘNG GIẢM HỘP SỐ về +5%..+12%/tháng và khóa CW để không bao giờ đánh cược tiền mua nhà!"
+    )
+    return HouseFundAutoGearShield(
+        active_gear_code=g_code,
+        active_gear_title_vi=g_title,
+        month1_challenge_target_pct=m1_pct,
+        month1_challenge_profit_vnd=m1_profit,
+        month1_challenge_target_nav_vnd=m1_nav,
+        required_compound_per_t25_turn_pct=req_turn_pct,
+        max_cw_allocation_pct=max_cw_pct,
+        circuit_breaker_nav_vnd=cb_floor,
+        circuit_breaker_triggered=cb_triggered,
+        reality_warning_vi=warning_vi,
+        house_downpayment_target_vnd=downpayment_goal,
+        full_house_target_vnd=full_house_goal,
+        house_scenarios=scenarios,
+    )
+
+
 def build_million_vnd_campaign_plan(
     current_nav_vnd: float,
     available_cash_vnd: float,
@@ -349,6 +517,7 @@ def build_million_vnd_campaign_plan(
 ) -> MillionVndCampaignPlan:
     eff_nav = max(current_nav_vnd, available_cash_vnd, 200_000.0)
     base_principal, peak_nav = _load_or_update_campaign_state(state_store, eff_nav)
+    house_shield = _build_house_fund_shield(eff_nav, base_principal)
     target_profit = 1_000_000.0
     target_nav = base_principal + target_profit
     cum_profit = eff_nav - base_principal
@@ -356,31 +525,33 @@ def build_million_vnd_campaign_plan(
     rem_needed = max(0.0, target_nav - eff_nav)
     prog_pct = float(np.clip((cum_profit / target_profit) * 100.0, 0.0, 100.0))
 
+    p200_nav = house_shield.month1_challenge_target_nav_vnd
+    p200_profit = house_shield.month1_challenge_profit_vnd
     milestones = [
         CompoundingMilestoneStep(
             step_index=1,
-            milestone_label_vi="Trạm 1: Đệm Lãi Đầu Tiên (+50K) → Mở Khóa Pháo Chứng Quyền CW",
-            target_nav_vnd=round(base_principal + 50_000.0, 0),
-            locked_floor_nav_vnd=round(base_principal + 15_000.0, 0),
-            achieved=peak_nav >= base_principal + 50_000.0,
+            milestone_label_vi="Trạm 1: Đệm Lãi +20% (+60K) → Mở Tối Đa 2 Lô Chẵn 100 CW",
+            target_nav_vnd=round(base_principal * 1.20, 0),
+            locked_floor_nav_vnd=round(base_principal * 1.05, 0),
+            achieved=peak_nav >= base_principal * 1.20,
         ),
         CompoundingMilestoneStep(
             step_index=2,
-            milestone_label_vi="Trạm 2: Tăng Tốc Lãi Kép (+200K) → Đánh 2 Lô Chẵn 100 CW + EP",
-            target_nav_vnd=round(base_principal + 200_000.0, 0),
-            locked_floor_nav_vnd=round(base_principal + 130_000.0, 0),
-            achieved=peak_nav >= base_principal + 200_000.0,
+            milestone_label_vi="Trạm 2: Nhân Đôi Tài Khoản +100% (X2 Vốn) → Khóa Cứng 100% Gốc",
+            target_nav_vnd=round(base_principal * 2.00, 0),
+            locked_floor_nav_vnd=round(base_principal * 1.65, 0),
+            achieved=peak_nav >= base_principal * 2.00,
         ),
         CompoundingMilestoneStep(
             step_index=3,
-            milestone_label_vi="Trạm 3: Nửa Chặng Đường (+500K) → Khóa Cứng Nửa Triệu Tiền Lời",
-            target_nav_vnd=round(base_principal + 500_000.0, 0),
-            locked_floor_nav_vnd=round(base_principal + 390_000.0, 0),
-            achieved=peak_nav >= base_principal + 500_000.0,
+            milestone_label_vi=f"ĐÍCH KPI THÁNG 1: +200% LỢI NHUẬN (+{p200_profit:,.0f}Đ · X3 TÀI KHOẢN!)",
+            target_nav_vnd=p200_nav,
+            locked_floor_nav_vnd=round(base_principal + p200_profit * 0.80, 0),
+            achieved=peak_nav >= p200_nav,
         ),
         CompoundingMilestoneStep(
             step_index=4,
-            milestone_label_vi="ĐÍCH CHIẾN DỊCH: LÃI RÒNG +1.000.000 Đ (Nhân ~4.3x Tài Khoản!)",
+            milestone_label_vi="ĐÍCH MỞ RỘNG: LÃI RÒNG +1.000.000 Đ (+333% · Nhân ~4.3x Vốn Nhỏ!)",
             target_nav_vnd=round(target_nav, 0),
             locked_floor_nav_vnd=round(base_principal + 900_000.0, 0),
             achieved=eff_nav >= target_nav,
@@ -388,7 +559,7 @@ def build_million_vnd_campaign_plan(
     ]
 
     locked_floor = round(base_principal * 0.925, 0)
-    curr_ms_vi = "Khởi động: Xây Đệm Lãi Đầu Tiên (+50.000 đ)"
+    curr_ms_vi = "Khởi động Thử thách +200% Tháng Đầu: Chinh phục Trạm 1 (+20%)"
     for ms in milestones:
         if ms.achieved:
             locked_floor = max(locked_floor, ms.locked_floor_nav_vnd)
@@ -406,7 +577,8 @@ def build_million_vnd_campaign_plan(
         excluded_symbols=held_syms,
     )
 
-    cw_budget_probe = max(available_cash_vnd, min(180_000.0, eff_nav * 0.45))
+    cw_cap_ratio = house_shield.max_cw_allocation_pct / 100.0
+    cw_budget_probe = max(available_cash_vnd, min(220_000.0, eff_nav * max(0.35, cw_cap_ratio)))
     cw_rep = GLOBAL_CW_SNIPER.scan_optimal_cws(
         cw_budget_vnd=cw_budget_probe,
         bars_by_symbol=bars_by_symbol,
@@ -415,25 +587,35 @@ def build_million_vnd_campaign_plan(
     )
 
     has_s_plus_cw = cw_rep.top_pick is not None and cw_rep.top_pick.snipe_grade == "S_PLUS_SNIPE"
-    if profit_cushion >= 40_000.0 and has_s_plus_cw:
+    if house_shield.circuit_breaker_triggered or cw_cap_ratio <= 0.0:
         prog_mode: Literal[
             "PHASE1_PROTECT_BASE_BUILD_CUSHION",
             "PHASE2_PROFIT_FINANCED_CW_BOOST",
             "PHASE3_FULL_VELOCITY_COMPOUNDING",
-        ] = "PHASE3_FULL_VELOCITY_COMPOUNDING"
-        prog_vi = "GIAI ĐOẠN 3 — TĂNG TỐC LẠI KÉP TOÀN LỰC (Đã có đệm lãi dày + Pháo CW đa mũi)"
+        ] = "PHASE1_PROTECT_BASE_BUILD_CUSHION"
+        prog_vi = (
+            "KHIÊN BẢO VỆ QUỸ MUA NHÀ / CẦU CHÌ AN TOÀN — Tạm khóa đòn bẩy CW, 100% đánh Cổ phiếu Cơ sở an toàn"
+        )
+        auto_cw_ok = False
+        cw_cap = 0.0
+        wave_ret_pct = 15.0
+    elif profit_cushion >= 40_000.0 and has_s_plus_cw:
+        prog_mode = "PHASE3_FULL_VELOCITY_COMPOUNDING"
+        prog_vi = f"GIAI ĐOẠN 3 — TURBO LÃI CHỒNG LÃI HƯỚNG ĐÍCH +200% (Mở tối đa {house_shield.max_cw_allocation_pct:.0f}% Pháo CW)"
         auto_cw_ok = True
-        cw_cap = min(eff_nav * 0.50, base_principal * 0.28 + profit_cushion * 0.85)
-        wave_ret_pct = 26.0
+        cw_cap = min(eff_nav * cw_cap_ratio, base_principal * cw_cap_ratio + profit_cushion * 0.90)
+        wave_ret_pct = 28.0
     elif has_s_plus_cw:
         prog_mode = "PHASE2_PROFIT_FINANCED_CW_BOOST"
-        prog_vi = "GIAI ĐOẠN 2 — BĂNG CHUYỀN ĐA THỜI TIẾT + MỞ KHÓA 1 LÔ CHẴN 100 CW S+ NGAY TUẦN ĐẦU"
+        prog_vi = (
+            f"GIAI ĐOẠN 2 — CHẾ ĐỘ XUNG KÍCH +200% THÁNG ĐẦU (Mở tối đa {house_shield.max_cw_allocation_pct:.0f}% vốn cho Lô 100 CW 5x–8x + UPCOM ±15%)"
+        )
         auto_cw_ok = True
-        cw_cap = min(eff_nav * 0.42, max(115_000.0, profit_cushion + base_principal * 0.36))
-        wave_ret_pct = 22.0
+        cw_cap = min(eff_nav * cw_cap_ratio, max(115_000.0, profit_cushion + base_principal * cw_cap_ratio))
+        wave_ret_pct = 24.0
     else:
         prog_mode = "PHASE1_PROTECT_BASE_BUILD_CUSHION"
-        prog_vi = "GIAI ĐOẠN 1 — BĂNG CHUYỀN 4 MÙA T+2.5 (Không ủ tiền, quay vòng Lò Xo RSI2 & Cổ Ngược Dòng)"
+        prog_vi = "GIAI ĐOẠN 1 — BĂNG CHUYỀN 4 MÙA T+2.5 (Săn Lò Xo RSI2 & UPCOM ±15% Quay Vòng Cấp Tốc)"
         auto_cw_ok = False
         cw_cap = 0.0
         wave_ret_pct = 18.0
@@ -442,7 +624,8 @@ def build_million_vnd_campaign_plan(
     est_waves = max(1, int(math.ceil(math.log(growth_mult_needed) / math.log(1.0 + wave_ret_pct / 100.0))))
     month1_days = 22
     t25_turns_in_month = 7
-    target_per_turn = round(rem_needed / float(t25_turns_in_month), 0)
+    rem_to_200pct = max(0.0, p200_nav - eff_nav)
+    target_per_turn = round((rem_to_200pct if eff_nav < p200_nav else rem_needed) / float(t25_turns_in_month), 0)
 
     settled_list = [f"{h.symbol} ({h.sellable_qty} cp sẵn bán)" for h in (current_holdings or []) if h.sellable_qty > 0]
     pending_list = [
@@ -456,55 +639,47 @@ def build_million_vnd_campaign_plan(
     if pending_list:
         slot_parts.append("Khay lệch pha chờ về: " + ", ".join(pending_list))
     slot_parts.append(f"Tiền mặt trực chiến: {available_cash_vnd:,.0f} đ")
-    conveyor_status_vi = " · ".join(slot_parts) + " — Hễ hàng về chạm +3.8%..+8% (sàn đỏ) là chốt đảo vòng trong 60 giây!"
+    conveyor_status_vi = " · ".join(slot_parts) + " — Thu hoạch nhanh đảo sang CW 5x–8x & UPCOM ±15% trong 60 giây!"
 
+    best_sc = house_shield.house_scenarios[-1]
     scale_up_roadmap_vi = [
         (
-            f"Chặng 1 — Vốn thử lửa hiện tại (~{eff_nav:,.0f} đ): Cấm ủ tiền chờ sóng! Quay băng chuyền lệch pha T+2.5 "
-            f"(Lò xo RSI2 + Cổ ngược dòng + 1 Lô 100 CW {cw_cap:,.0f} đ) chốt lãi thật đều đặn mỗi tuần để chứng minh hiệu suất thực chiến."
+            f"Bước 1 — Thử thách Xung Kích +200% trên Vốn Nhỏ (~{base_principal:,.0f} đ → {p200_nav:,.0f} đ): Cần tốc độ kép +{house_shield.required_compound_per_t25_turn_pct:.1f}%/vòng qua 7 vòng T+2.5 "
+            f"(hoặc bắt trúng 3 nhịp CW đòn bẩy 5x–6x / UPCOM ±15% ăn +44%/nhịp), có Cầu chì khóa đòn bẩy tại {house_shield.circuit_breaker_nav_vnd:,.0f} đ."
         ),
         (
-            "Chặng 2 — Khi thấy chuỗi lệnh thắng đều & Nạp nâng vốn lên 1.000.000 đ: Với 7 vòng quay T+2.5 trong 22 phiên/tháng, "
-            "mỗi vòng chỉ cần lãi trung bình +14,3% (~+143.000 đ/vòng kết hợp Cổ phiếu + 100 CW) là cán mốc KPI +1.000.000 đ ngay Tháng Đầu Tiên!"
+            "Bước 2 — Quy tắc Sống Còn Để Mua Được Nhà: KHÔNG BAO GIỜ áp mức liều +200%/tháng lên tiền tiết kiệm lớn! "
+            "Khi vốn vượt 50 Triệu → 300 Triệu+, Hộp Số Tự Động sẽ hạ CW về 12% → 0% để giữ chặt thành quả."
         ),
         (
-            "Chặng 3 — Khi nâng vốn lên 2.000.000 đ: Áp lực giảm một nửa — mỗi vòng T+2.5 chỉ cần ăn nhịp êm +7,2% (~+143.000 đ/vòng) "
-            "là hoàn thành nhẹ nhàng KPI +1.000.000 đ/tháng mà không cần mạo hiểm tất tay!"
+            f"Bước 3 — Lộ Trình Cầm Chìa Khóa Nhà Thực Tế (Cọc 30% = 750 Triệu đ cho căn nhà 2,5 Tỷ đ): "
+            f"Kết hợp nạp đều 10 Triệu/tháng + Hộp số Lãi kép AlphaVN → Chỉ mất ~{best_sc.months_to_downpayment_750m} tháng ({best_sc.years_to_downpayment_750m:.1f} năm) đủ cọc nhận nhà, "
+            f"và ~{best_sc.months_to_full_house_2500m} tháng ({best_sc.years_to_full_house_2500m:.1f} năm) mua đứt 2,5 Tỷ đ!"
         ),
     ]
 
     aw_pick_hint = (
-        f"Mũi nhọn Đa Thời Tiết hôm nay: {aw_rep.top_picks[0].symbol} ({aw_rep.top_picks[0].strategy_title_vi} · đích nhanh +{aw_rep.top_picks[0].expected_quick_gain_pct:.1f}%)"
+        f"Mũi nhọn Đa Thời Tiết: {aw_rep.top_picks[0].symbol} ({aw_rep.top_picks[0].exchange.value} · +{aw_rep.top_picks[0].expected_quick_gain_pct:.1f}%)"
         if aw_rep.top_picks
         else aw_rep.active_weapon_vi
     )
-    if cum_profit < 0:
-        coaching_vi = (
-            f"Lõi Tư Duy 4 Mùa (Jim Simons & Larry Connors): Tài khoản chỉ đang nhúng nhẹ ({cum_profit:+,.0f} đ) do hàng T+2.5 chưa kịp về. "
-            f"TUYỆT ĐỐI KHÔNG Ủ TIỀN ĐỨNG NGOÀI! Khi hàng về chiều Thứ Hai & Thứ Ba, hễ nảy xanh >= +3.8% trong sàn phân hóa là Robot thu hoạch tiền tươi ngay và đảo sang {aw_pick_hint} — "
-            f"chứng minh chuỗi lệnh thắng thực tế để bạn tự tin nạp nâng vốn cán KPI +1.000.000 đ Tháng Đầu!"
-        )
-    else:
-        coaching_vi = (
-            f"Lõi Tư Duy Băng Chuyền Lãi Kép: Đệm lãi hiện tại +{profit_cushion:,.0f} đ (Khóa sàn {locked_floor:,.0f} đ). "
-            f"Mục tiêu mỗi vòng T+2.5 (3 ngày) là mang về trung bình +{target_per_turn:,.0f} đ qua 7 vòng/tháng ({aw_pick_hint}) để hoàn thành KPI +1.000.000 đ!"
-        )
+    coaching_vi = (
+        f"{house_shield.active_gear_title_vi}: Để biến {base_principal:,.0f} đ thành {p200_nav:,.0f} đ (+200% tháng đầu), "
+        f"khi CTI/CAT/MSB về ví T+2.5 nảy xanh, Robot tự thu hoạch và dồn tối đa {cw_cap:,.0f} đ vào Lô chẵn 100 CW đòn bẩy 5x–6x + {aw_pick_hint}. "
+        f"Đồng thời Cầu chì bảo vệ gốc khóa ở {house_shield.circuit_breaker_nav_vnd:,.0f} đ để rèn kỷ luật tích sản mua nhà!"
+    )
 
     top_cw_txt = (
-        f"Top CW chờ bắn: {cw_rep.top_pick.cw_symbol} (100 CW = {cw_rep.top_pick.cw_price_vnd * 100:,.0f}đ · Đòn bẩy {cw_rep.top_pick.effective_gearing:.1f}x · Đích +{cw_rep.top_pick.expected_cw_gain_pct:.1f}%)"
+        f"Top CW Turbo: {cw_rep.top_pick.cw_symbol} (100 CW = {cw_rep.top_pick.cw_price_vnd * 100:,.0f}đ · {cw_rep.top_pick.effective_gearing:.1f}x · +{cw_rep.top_pick.expected_cw_gain_pct:.1f}%)"
         if cw_rep.top_pick is not None
         else "Chưa có CW đạt chuẩn an toàn hôm nay"
     )
     top_ep_txt = (
         f"Mũi nhọn 4 Mùa: {aw_rep.top_picks[0].symbol} ({aw_rep.top_picks[0].strategy_engine} +{aw_rep.top_picks[0].expected_quick_gain_pct:.1f}%)"
         if aw_rep.top_picks
-        else (
-            f"Điểm nổ EP số #1: {ep_setups[0].symbol} ({ep_setups[0].setup_title_vi} · {ep_setups[0].reward_risk_r:.1f}R)"
-            if ep_setups
-            else "Đang quét băng chuyền 4 mùa"
-        )
+        else "Đang quét băng chuyền 4 mùa"
     )
-    blueprint_vi = f"{aw_rep.weather_title_vi} | {prog_vi} | {top_cw_txt} | {top_ep_txt}."
+    blueprint_vi = f"{house_shield.active_gear_title_vi} | {top_cw_txt} | {top_ep_txt}."
 
     return MillionVndCampaignPlan(
         baseline_principal_vnd=round(base_principal, 0),
@@ -531,6 +706,7 @@ def build_million_vnd_campaign_plan(
         qullamaggie_setups=ep_setups,
         cw_sniper_report=cw_rep,
         all_weather_report=aw_rep,
+        house_shield=house_shield,
         month1_kpi_days_window=month1_days,
         target_profit_per_t25_turn_vnd=target_per_turn,
         staggered_conveyor_status_vi=conveyor_status_vi,
