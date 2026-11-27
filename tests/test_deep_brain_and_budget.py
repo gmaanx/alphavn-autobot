@@ -163,7 +163,7 @@ def test_500k_micro_budget_world_masters_autopilot_and_sell_advisor(tmp_path: Pa
         goal_set = client.post("/api/autobot/goal", json={"goal_mode": "AUTO_TURBO_200PCT_MONTH1"})
         assert goal_set.status_code == 200
         assert goal_set.json()["autobot"]["goal_mode"] == "AUTO_TURBO_200PCT_MONTH1"
-        assert goal_set.json()["autobot"]["interval_seconds"] == 45
+        assert goal_set.json()["autobot"]["interval_seconds"] == 30
 
         sell_unsettled = client.post(
             "/api/advisor/sell-check",

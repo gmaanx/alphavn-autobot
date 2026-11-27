@@ -106,7 +106,7 @@ class LiveAutoTradingBot:
         default_on = bool(settings.live_trading_enabled and dnse_adapter.has_credentials())
         self._enabled: bool = default_on
         self._goal_mode: AutonomousGoalMode = load_autonomous_goal_mode(state_store)
-        self._interval_seconds: int = 45
+        self._interval_seconds: int = 30
         self._market_wide_seeded: bool = False
         self._risk_profile: RiskProfileType = "SAN_SONG_MANH_BAO"
         self._scan_count: int = 0
@@ -181,7 +181,7 @@ class LiveAutoTradingBot:
 
     async def set_goal_mode(self, goal_mode: AutonomousGoalMode) -> LiveAutoBotStatus:
         self._goal_mode = save_autonomous_goal_mode(self.state_store, goal_mode)
-        self._interval_seconds = 45 if self._goal_mode in ("AUTO_MAX_COMPOUND_NEXUS", "AUTO_TURBO_200PCT_MONTH1") else 55
+        self._interval_seconds = 30 if self._goal_mode in ("AUTO_MAX_COMPOUND_NEXUS", "AUTO_TURBO_200PCT_MONTH1") else 45
         self._persist_config()
         self._last_action_vi = f"Đã chuyển Mục Tiêu Tự Trị sang: {GOAL_LABELS_VI[self._goal_mode]} — Robot tự động thực thi 100%!"
         st = self.status()
@@ -324,6 +324,24 @@ class LiveAutoTradingBot:
             if vni_df is None or len(vni_df) < 40:
                 vni_df = self.data_service.ensure_symbol_history("VNINDEX", timeframe="1D", min_bars=60)
 
+            if self.dnse_adapter.has_credentials() and bars_by_sym:
+                rt_snaps = await self.dnse_adapter.fetch_realtime_board_snapshots(list(bars_by_sym.keys()))
+                for sym_rt, snap_rt in rt_snaps.items():
+                    df_rt = bars_by_sym.get(sym_rt)
+                    px_rt = float(snap_rt.get("price_vnd") or 0.0)
+                    if df_rt is None or len(df_rt) == 0 or px_rt <= 0.0:
+                        continue
+                    df_patched = df_rt.copy()
+                    last_i = df_patched.index[-1]
+                    df_patched.at[last_i, "close"] = px_rt
+                    df_patched.at[last_i, "high"] = max(float(df_patched.at[last_i, "high"]), float(snap_rt.get("high_vnd") or px_rt), px_rt)
+                    df_patched.at[last_i, "low"] = min(float(df_patched.at[last_i, "low"]), float(snap_rt.get("low_vnd") or px_rt), px_rt)
+                    vol_rt = float(snap_rt.get("volume_today") or 0.0)
+                    if vol_rt > 0.0:
+                        df_patched.at[last_i, "volume"] = max(float(df_patched.at[last_i, "volume"]), vol_rt)
+                    bars_by_sym[sym_rt] = df_patched
+                    self.dnse_adapter.update_market_price(sym_rt, px_rt)
+
             if sess == MarketSession.POST_CLOSE and now_ict.hour >= 15 and GLOBAL_PANEL_STACKER.needs_daily_retrain():
                 ex_map = {k: meta_by_sym.get(k, (resolve_symbol_exchange(k), k, ""))[0] for k in bars_by_sym}
                 await asyncio.to_thread(GLOBAL_PANEL_STACKER.train_on_panel, bars_by_sym, ex_map, vni_df)
@@ -375,6 +393,8 @@ class LiveAutoTradingBot:
                 barbell=plan.barbell_plan,
                 best_pick=plan.best_pick,
                 held_symbols=held_now_set,
+                bars_by_symbol=bars_by_sym,
+                vnindex_df=vni_df,
             )
             self._last_queue_preview = [c.model_dump(mode="json") for c in auto_rep.execution_queue[:4]]
 
@@ -628,6 +648,8 @@ class LiveAutoTradingBot:
                     barbell=plan.barbell_plan,
                     best_pick=plan.best_pick,
                     held_symbols=held_now_set | pending_syms,
+                    bars_by_symbol=bars_by_sym,
+                    vnindex_df=vni_df,
                 )
                 self._last_queue_preview = [c.model_dump(mode="json") for c in auto_rep.execution_queue[:4]]
 
@@ -644,11 +666,26 @@ class LiveAutoTradingBot:
                         if not cand.affordable_now or cand.symbol in pending_syms or cand.symbol in held_now_set:
                             continue
 
+                        fresh_map = await self.dnse_adapter.fetch_realtime_board_snapshots([cand.symbol])
+                        fresh_q = fresh_map.get(cand.symbol) or {}
+                        rt_ask = float(fresh_q.get("best_ask_1_vnd") or 0.0)
+                        rt_bid = float(fresh_q.get("best_bid_1_vnd") or 0.0)
+                        rt_match = float(fresh_q.get("price_vnd") or 0.0)
+                        check_px = rt_ask if rt_ask > 0 else rt_match
+                        if check_px > 0:
+                            if check_px > cand.entry_price_vnd * 1.032:
+                                continue
+                            if check_px <= cand.stop_loss_vnd * 1.008:
+                                continue
+                        if rt_ask > 0 and rt_bid > 0 and ((rt_ask - rt_bid) / rt_ask) > 0.048:
+                            continue
+
                         if cand.asset_kind == "COVERED_WARRANT":
                             if not auto_rep.cw_allowed or held_cw_count >= max_cw_positions:
                                 continue
                             cw_pool = min(deployable_cash_today, auto_rep.cw_cap_vnd)
-                            if cw_pool < cand.entry_price_vnd * 100.0 * 1.002:
+                            base_cw_px = rt_ask if rt_ask > 0 else (rt_match if rt_match > 0 else cand.entry_price_vnd)
+                            if cw_pool < base_cw_px * 100.0 * 1.002:
                                 continue
                             cw_sec = await self.dnse_adapter.fetch_symbol_secdef_info(cand.symbol, odd_lot=False)
                             cw_admin = str((cw_sec or {}).get("symbolAdminStatusCode") or "NRM").upper()
@@ -656,8 +693,8 @@ class LiveAutoTradingBot:
                             if cw_admin in ("SUS", "DEL", "RES", "HALT") or cw_halt not in ("NO_HALT", "N", ""):
                                 continue
                             cw_lim = await self.dnse_adapter.fetch_symbol_price_limits_vnd(cand.symbol, odd_lot=False)
-                            cw_ref = cand.entry_price_vnd
-                            raw_cw_px = cand.entry_price_vnd
+                            cw_ref = base_cw_px
+                            raw_cw_px = base_cw_px
                             if cw_lim is not None:
                                 cw_ref, cw_flr, cw_ceil = cw_lim
                                 raw_cw_px = min(max(raw_cw_px, cw_flr), cw_ceil)
@@ -681,7 +718,7 @@ class LiveAutoTradingBot:
                                 bypass_session_filter=True,
                                 allow_odd_lot=False,
                                 timestamp=now_ict,
-                                reason=f"V19_AUTO_KELLY_{cand.source_engine} (g* +{cand.kelly_log_growth_g_star_pct:.2f}%)",
+                                reason=f"V20_RT_KELLY_{cand.source_engine} ({cand.bullish_legends_count}/{cand.total_legends}L · g* +{cand.kelly_log_growth_g_star_pct:.2f}%)",
                             )
                             cw_rec = await self.dnse_adapter.submit_order(cw_req)
                             if cw_rec.status in (OrderStatus.PENDING, OrderStatus.FILLED):
@@ -691,8 +728,8 @@ class LiveAutoTradingBot:
                                 deployable_cash_today = max(0.0, deployable_cash_today - cw_qty * cw_entry_px * 1.002)
                                 self._auto_orders_placed += 1
                                 self._last_action_vi = (
-                                    f"ĐÃ TỰ ĐỘNG BẮN TỈA [{cand.source_engine}] {cw_qty} CW {cand.symbol} @ {cw_entry_px:,.0f}đ | "
-                                    f"Kelly g* = +{cand.kelly_log_growth_g_star_pct:.2f}%/vòng | Đích {cand.take_profit_vnd:,.0f}đ | SL {cand.stop_loss_vnd:,.0f}đ"
+                                    f"ĐÃ TỰ ĐỘNG BẮN TỈA THỜI GIAN THỰC [{cand.source_engine}] {cw_qty} CW {cand.symbol} @ {cw_entry_px:,.0f}đ | "
+                                    f"{cand.bullish_legends_count}/{cand.total_legends} Huyền thoại · Kelly g* = +{cand.kelly_log_growth_g_star_pct:.2f}%/vòng!"
                                 )
                                 if deployable_cash_today < 12_000.0:
                                     break
@@ -729,10 +766,13 @@ class LiveAutoTradingBot:
                             ):
                                 continue
 
-                            cushion_mult = 1.012 if is_odd else 1.005
-                            raw_fast_px = cand.entry_price_vnd * cushion_mult
+                            if rt_ask > 0:
+                                raw_fast_px = rt_ask * (1.004 if is_odd else 1.0)
+                            else:
+                                cushion_mult = 1.012 if is_odd else 1.005
+                                raw_fast_px = (rt_match if rt_match > 0 else cand.entry_price_vnd) * cushion_mult
                             limits = await self.dnse_adapter.fetch_symbol_price_limits_vnd(cand.symbol, odd_lot=is_odd)
-                            ref_px = cand.entry_price_vnd
+                            ref_px = rt_match if rt_match > 0 else cand.entry_price_vnd
                             if limits is not None:
                                 ref_px, floor_px, ceil_px = limits
                                 raw_fast_px = min(max(raw_fast_px, floor_px), ceil_px)
@@ -768,7 +808,7 @@ class LiveAutoTradingBot:
                                 bypass_session_filter=True,
                                 allow_odd_lot=final_qty < 100,
                                 timestamp=now_ict,
-                                reason=f"V19_AUTO_{cand.source_engine} (g* +{cand.kelly_log_growth_g_star_pct:.2f}%)",
+                                reason=f"V20_RT_{cand.source_engine} ({cand.bullish_legends_count}/{cand.total_legends}L · g* +{cand.kelly_log_growth_g_star_pct:.2f}%)",
                             )
                             buy_rec = await self.dnse_adapter.submit_order(buy_req)
                             if buy_rec.status in (OrderStatus.PENDING, OrderStatus.FILLED):

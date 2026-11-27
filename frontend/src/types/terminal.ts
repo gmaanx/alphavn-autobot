@@ -40,6 +40,7 @@ export type AutonomousGoalMode =
 export interface AutonomousExecutionCandidate {
   rank: number;
   symbol: string;
+  underlying_symbol?: string;
   asset_kind: "COVERED_WARRANT" | "EQUITY";
   exchange: ExchangeCode;
   source_engine: string;
@@ -57,6 +58,13 @@ export interface AutonomousExecutionCandidate {
   payoff_b_ratio: number;
   kelly_fraction_pct: number;
   kelly_log_growth_g_star_pct: number;
+  bullish_legends_count?: number;
+  total_legends?: number;
+  bullish_math_count?: number;
+  total_math_formulas?: number;
+  alpha_500_score?: number;
+  smart_money_phase_vi?: string;
+  synced_at_hms?: string;
   rationale_vi: string;
 }
 

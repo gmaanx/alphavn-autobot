@@ -623,43 +623,76 @@ class DNSELightSpeedAdapter(BrokerAdapter):
             )
         return self.get_connection_status().model_dump(mode="json")
 
-    async def _fetch_realtime_board_prices(self, symbols: list[str]) -> dict[str, float]:
-        clean = [s.upper().strip() for s in dict.fromkeys(symbols) if s and s.strip()]
+    async def fetch_realtime_board_snapshots(self, symbols: list[str]) -> dict[str, dict[str, float]]:
+        clean = [s.upper().strip() for s in dict.fromkeys(symbols) if s and s.strip() and s.upper().strip() != "VNINDEX"]
         if not clean:
             return {}
-        out: dict[str, float] = {}
+        out: dict[str, dict[str, float]] = {}
         headers = {
             "User-Agent": "Mozilla/5.0",
             "Origin": "https://trading.vietcap.com.vn",
             "Referer": "https://trading.vietcap.com.vn/",
             "Accept": "application/json",
         }
+        chunks = [clean[i : i + 95] for i in range(0, min(len(clean), 285), 95)]
         try:
-            async with httpx.AsyncClient(timeout=3.5, headers=headers) as client:
-                resp = await client.post(
-                    "https://trading.vietcap.com.vn/api/price/symbols/getList",
-                    json={"symbols": clean[:100]},
+            async with httpx.AsyncClient(timeout=3.8, headers=headers) as client:
+                resps = await asyncio.gather(
+                    *(client.post("https://trading.vietcap.com.vn/api/price/symbols/getList", json={"symbols": ch}) for ch in chunks),
+                    return_exceptions=True,
                 )
-                if resp.status_code == 200:
+                for resp in resps:
+                    if isinstance(resp, Exception) or resp.status_code != 200:
+                        continue
                     rows = resp.json()
-                    if isinstance(rows, list):
-                        for item in rows:
-                            if not isinstance(item, dict):
-                                continue
-                            li = item.get("listingInfo") or {}
-                            mp = item.get("matchPrice") or {}
-                            sym_code = str(li.get("symbol") or mp.get("symbol") or "").upper().strip()
-                            if not sym_code:
-                                continue
-                            live_m = _normalize_stock_price_vnd(mp.get("matchPrice"))
-                            ref_p = _normalize_stock_price_vnd(li.get("refPrice") or mp.get("referencePrice"))
-                            chosen_p = live_m if live_m > 0 else ref_p
-                            if chosen_p > 0:
-                                out[sym_code] = chosen_p
-                                self._latest_prices[sym_code] = chosen_p
+                    if not isinstance(rows, list):
+                        continue
+                    for item in rows:
+                        if not isinstance(item, dict):
+                            continue
+                        li = item.get("listingInfo") or {}
+                        mp = item.get("matchPrice") or {}
+                        ba = item.get("bidAsk") or {}
+                        sym_code = str(li.get("symbol") or mp.get("symbol") or "").upper().strip()
+                        if not sym_code:
+                            continue
+                        m_px = float(mp.get("matchPrice") or 0.0)
+                        ref_px = float(li.get("refPrice") or mp.get("referencePrice") or 0.0)
+                        hi_px = float(mp.get("highest") or m_px or ref_px)
+                        lo_px = float(mp.get("lowest") or m_px or ref_px)
+                        ceil_px = float(li.get("ceiling") or mp.get("ceilingPrice") or 0.0)
+                        flr_px = float(li.get("floor") or mp.get("floorPrice") or 0.0)
+                        acc_vol = float(mp.get("accumulatedVolume") or 0.0)
+                        asks = ba.get("askPrices") or []
+                        bids = ba.get("bidPrices") or []
+                        ask1 = float(asks[0].get("price") or 0.0) if asks and isinstance(asks[0], dict) else 0.0
+                        ask1_v = float(asks[0].get("volume") or 0.0) if asks and isinstance(asks[0], dict) else 0.0
+                        bid1 = float(bids[0].get("price") or 0.0) if bids and isinstance(bids[0], dict) else 0.0
+                        bid1_v = float(bids[0].get("volume") or 0.0) if bids and isinstance(bids[0], dict) else 0.0
+                        chosen = m_px if m_px > 0 else (ask1 if ask1 > 0 else ref_px)
+                        if chosen > 0:
+                            out[sym_code] = {
+                                "price_vnd": round(chosen, 2),
+                                "match_vnd": round(m_px, 2),
+                                "ref_vnd": round(ref_px, 2),
+                                "high_vnd": round(max(hi_px, chosen), 2),
+                                "low_vnd": round(min(lo_px if lo_px > 0 else chosen, chosen), 2),
+                                "ceiling_vnd": round(ceil_px, 2),
+                                "floor_vnd": round(flr_px, 2),
+                                "volume_today": acc_vol,
+                                "best_ask_1_vnd": round(ask1, 2),
+                                "best_ask_1_vol": ask1_v,
+                                "best_bid_1_vnd": round(bid1, 2),
+                                "best_bid_1_vol": bid1_v,
+                            }
+                            self._latest_prices[sym_code] = round(chosen, 2)
         except Exception:
-            pass
+            return out
         return out
+
+    async def _fetch_realtime_board_prices(self, symbols: list[str]) -> dict[str, float]:
+        snaps = await self.fetch_realtime_board_snapshots(symbols)
+        return {k: v["price_vnd"] for k, v in snaps.items() if v.get("price_vnd", 0.0) > 0}
 
     async def sync_live_state(
         self,
