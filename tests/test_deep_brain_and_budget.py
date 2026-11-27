@@ -73,6 +73,12 @@ def test_500k_micro_budget_world_masters_autopilot_and_sell_advisor(tmp_path: Pa
         assert 3.0 <= bb_json["reserve_sleeve"]["expected_gain_pct"] <= 8.0
         assert bb_json["ai_residual_cash_plan"] is not None
         assert len(bb_json["ai_residual_cash_plan"]["optimal_legs"]) >= 1
+        v16_camp = client.get("/api/v16/campaign?budget_vnd=300000")
+        assert v16_camp.status_code == 200
+        camp_json = v16_camp.json()["campaign"]
+        assert camp_json["target_net_profit_vnd"] == 1_000_000.0
+        assert len(camp_json["milestones"]) == 4
+        assert camp_json["cw_sniper_report"]["passed_safety_cws"] >= 1
         assert 15.0 <= dec1["confluence_win_prob_pct"] <= 96.0
 
         aggr_res = client.post(

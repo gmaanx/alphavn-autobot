@@ -1043,6 +1043,133 @@ export function BeginnerGuidedWorkspace({
         ) : null}
       </section>
 
+      {plan?.campaign_1m ? (
+        <section className="border border-gain/60 bg-panel p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2.5">
+            <div className="flex items-center gap-2">
+              <Award className="h-4 w-4 text-gain" aria-hidden="true" />
+              <div>
+                <h2 className="text-sm font-bold uppercase tracking-wider text-ink">
+                  CHIẾN DỊCH CÁN MỐC LÃI +1.000.000 Đ (v16.0 — MỠ NÓ RÁN NÓ · LÔ CHẴN 100 CW BLACK-SCHOLES · QULLAMAGGIE EP)
+                </h2>
+                <p className="text-xs text-muted">{plan.campaign_1m.hmm_regime_vi}</p>
+              </div>
+            </div>
+            <span className="border border-gain bg-gain/15 px-2.5 py-1 font-mono text-[11px] font-bold text-gain tabular-nums">
+              Đích NAV: {formatVnd(plan.campaign_1m.target_nav_vnd)} đ (~{plan.campaign_1m.estimated_waves_to_1m_profit} nhịp sóng nữa)
+            </span>
+          </div>
+
+          <div className="mt-3 border border-hairline bg-canvas p-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums">
+              <span>
+                Vốn gốc tham chiếu: <strong>{formatVnd(plan.campaign_1m.baseline_principal_vnd)} đ</strong> → NAV hiện tại:{" "}
+                <strong className="text-ink">{formatVnd(plan.campaign_1m.current_nav_vnd)} đ</strong> (Lãi/Lỗ lũy kế:{" "}
+                <strong className={plan.campaign_1m.cumulative_net_profit_vnd >= 0 ? "text-gain" : "text-loss"}>
+                  {plan.campaign_1m.cumulative_net_profit_vnd >= 0 ? "+" : ""}
+                  {formatVnd(plan.campaign_1m.cumulative_net_profit_vnd)} đ
+                </strong>
+                )
+              </span>
+              <span className="text-warn">
+                Sàn bảo vệ High-Water Mark: <strong>{formatVnd(plan.campaign_1m.locked_floor_nav_vnd)} đ</strong>
+              </span>
+            </div>
+
+            <div className="mt-2 h-2.5 w-full overflow-hidden border border-hairline bg-panel">
+              <div
+                className="h-full bg-gain transition-all"
+                style={{ width: `${Math.max(3, Math.min(100, plan.campaign_1m.progress_to_1m_pct))}%` }}
+              />
+            </div>
+
+            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {plan.campaign_1m.milestones.map((ms) => (
+                <div
+                  key={ms.step_index}
+                  className={`border p-2 font-mono text-[11px] tabular-nums ${
+                    ms.achieved ? "border-gain bg-gain/15 text-gain" : "border-hairline bg-panel text-muted"
+                  }`}
+                >
+                  <div className="font-bold">{ms.milestone_label_vi}</div>
+                  <div className="mt-0.5">
+                    Mốc NAV: {formatVnd(ms.target_nav_vnd)} đ · Khóa sàn {formatVnd(ms.locked_floor_nav_vnd)} đ
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <p className="mt-2.5 border-l-2 border-gain pl-2.5 text-ink">{plan.campaign_1m.mindset_coaching_vi}</p>
+          </div>
+
+          {plan.campaign_1m.cw_sniper_report.watchlist.length > 0 ? (
+            <div className="mt-3">
+              <div className="text-xs font-bold uppercase tracking-wider text-ink">
+                VŨ KHÍ ĐÒN BẨY HỢP PHÁP LÔ CHẴN 100 CW BLACK-SCHOLES (KHỚP 1 GIÂY BẢNG CHÍNH HOSE · CHỐNG MÒN GIÁ THETA):
+              </div>
+              <div className="mt-2 grid grid-cols-1 gap-3 lg:grid-cols-3">
+                {plan.campaign_1m.cw_sniper_report.watchlist.slice(0, 3).map((cw) => (
+                  <article
+                    key={cw.cw_symbol}
+                    className={`[container-type:inline-size] grid grid-rows-[auto_1fr_auto] gap-2.5 border p-3 ${
+                      cw.snipe_grade === "S_PLUS_SNIPE" ? "border-gain/65 bg-gain/5" : "border-hairline bg-canvas"
+                    }`}
+                  >
+                    <header className="flex items-center justify-between gap-2 border-b border-hairline pb-2">
+                      <div>
+                        <span className="inline-block border border-gain/50 bg-gain/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-gain">
+                          ĐÒN BẨY {cw.effective_gearing.toFixed(1)}x · LÔ CHẴN 100 CW
+                        </span>
+                        <h3 className="mt-1 font-mono text-sm font-bold text-ink">
+                          {cw.cw_symbol} (Mẹ {cw.underlying_symbol} · {cw.issuer_name})
+                        </h3>
+                      </div>
+                      <div className="text-right font-mono text-xs tabular-nums">
+                        <div className="font-bold text-gain">+{cw.expected_cw_gain_pct.toFixed(1)}%</div>
+                        <div className="text-[10px] text-muted">100 CW = {formatVnd(cw.cw_price_vnd * 100)} đ</div>
+                      </div>
+                    </header>
+
+                    <div className="space-y-2 text-xs">
+                      <div className="grid grid-cols-1 gap-1.5 @[20rem]:grid-cols-3 font-mono tabular-nums">
+                        <div className="border border-hairline bg-panel p-1.5">
+                          <div className="text-[10px] text-subtle">Giá Mua / Đích</div>
+                          <div className="font-bold text-ink">
+                            {formatVnd(cw.cw_price_vnd)} → {formatVnd(cw.take_profit_target_vnd)} đ
+                          </div>
+                        </div>
+                        <div className="border border-hairline bg-panel p-1.5">
+                          <div className="text-[10px] text-subtle">Delta &amp; Theta</div>
+                          <div className="font-bold text-ink">
+                            Δ {cw.delta.toFixed(2)} · -{cw.daily_theta_decay_pct.toFixed(2)}%/ng
+                          </div>
+                        </div>
+                        <div className="border border-hairline bg-panel p-1.5">
+                          <div className="text-[10px] text-subtle">Còn Hạn</div>
+                          <div className="font-bold text-gain">{cw.days_to_last_trading} ngày</div>
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-muted">{cw.rationale_vi}</p>
+                    </div>
+
+                    <footer className="flex items-center justify-between gap-2 border-t border-hairline pt-2 font-mono text-[11px]">
+                      <span className="text-loss tabular-nums">Cắt lỗ: {formatVnd(cw.stop_loss_vnd)} đ</span>
+                      <button
+                        type="button"
+                        onClick={() => onOpenProChart(cw.underlying_symbol)}
+                        className="border border-hairline bg-panel px-2 py-0.5 font-semibold text-ink hover:border-gain hover:text-gain"
+                      >
+                        Soi Mẹ {cw.underlying_symbol}
+                      </button>
+                    </footer>
+                  </article>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
       {plan?.barbell_plan ? (
         <section className="border border-gain/45 bg-panel p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2.5">

@@ -33,6 +33,11 @@ def to_ict(ts: datetime) -> datetime:
     return ts.astimezone(ICT_TZ)
 
 
+def is_covered_warrant_symbol(symbol: str) -> bool:
+    s = symbol.upper().strip()
+    return len(s) == 8 and s.startswith("C") and s[4:].isdigit()
+
+
 def get_tick_size(price_vnd: float, exchange: Exchange) -> int:
     if exchange == Exchange.HOSE:
         if price_vnd < 10_000.0:
@@ -587,7 +592,16 @@ def validate_order_against_vn_rules(
     if not lot_check.allowed:
         return lot_check
 
-    if order.reference_price_vnd is not None and order.reference_price_vnd > 0:
+    if is_covered_warrant_symbol(order.symbol):
+        nearest_cw = round(order.price_vnd / 10.0) * 10.0
+        if order.price_vnd < 10.0 or abs(nearest_cw - order.price_vnd) > 1e-6:
+            return RuleCheckResult(
+                allowed=False,
+                code="INVALID_CW_TICK",
+                message=f"Covered Warrant {order.symbol} price {order.price_vnd:,.0f} VND must align to 10 VND tick",
+                details={"nearest_valid_price": max(10.0, nearest_cw)},
+            )
+    elif order.reference_price_vnd is not None and order.reference_price_vnd > 0:
         band_check = validate_price_within_bands(
             order.price_vnd,
             order.reference_price_vnd,

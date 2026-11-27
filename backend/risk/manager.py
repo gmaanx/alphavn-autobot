@@ -15,6 +15,7 @@ from backend.core.vn_rules import (
     BOARD_LOT_SIZE,
     ICT_TZ,
     SettlementBook,
+    is_covered_warrant_symbol,
     round_lot_quantity,
     to_ict,
     validate_order_against_vn_rules,
@@ -350,7 +351,7 @@ class HardRiskManager:
                 )
             if nav_vnd > 0:
                 is_micro_odd_lot = nav_vnd < 10_000_000.0 and (
-                    order.allow_odd_lot or self.config.allow_odd_lot
+                    order.allow_odd_lot or self.config.allow_odd_lot or is_covered_warrant_symbol(order.symbol)
                 )
                 effective_single_cap = (
                     max(self.config.max_single_position_weight_pct, 0.99)

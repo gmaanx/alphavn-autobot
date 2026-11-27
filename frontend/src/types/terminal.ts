@@ -973,6 +973,123 @@ export interface BarbellDualSleevePlan {
   strategy_summary_vi: string;
 }
 
+export interface CoveredWarrantCandidate {
+  cw_symbol: string;
+  underlying_symbol: string;
+  issuer_name: string;
+  cw_price_vnd: number;
+  ceiling_price_vnd: number;
+  floor_price_vnd: number;
+  best_bid_vnd: number;
+  best_ask_vnd: number;
+  spread_pct: number;
+  volume_today: number;
+  exercise_price_vnd: number;
+  conversion_ratio: number;
+  days_to_last_trading: number;
+  last_trading_date: string;
+  underlying_price_vnd: number;
+  break_even_underlying_vnd: number;
+  premium_pct: number;
+  bs_fair_value_vnd: number;
+  valuation_edge_pct: number;
+  delta: number;
+  effective_gearing: number;
+  daily_theta_decay_pct: number;
+  underlying_hv_pct: number;
+  mother_win_prob_pct: number;
+  mother_super10_prob_pct: number;
+  recommended_board_lots: number;
+  recommended_cw_qty: number;
+  estimated_cost_vnd: number;
+  stop_loss_vnd: number;
+  take_profit_target_vnd: number;
+  expected_cw_gain_pct: number;
+  snipe_grade: "S_PLUS_SNIPE" | "WATCH_READY" | "AVOID_THETA_TRAP";
+  composite_score: number;
+  rationale_vi: string;
+}
+
+export interface CoveredWarrantSniperReport {
+  scanned_total_cws: number;
+  passed_safety_cws: number;
+  snipe_ready_count: number;
+  budget_for_cw_vnd: number;
+  top_pick?: CoveredWarrantCandidate | null;
+  watchlist: CoveredWarrantCandidate[];
+  anti_trap_rules_vi: string[];
+  summary_vi: string;
+}
+
+export interface SectorLeadLagItem {
+  sector_name: string;
+  stock_count: number;
+  avg_ret_3d_pct: number;
+  avg_ret_20d_pct: number;
+  lead_lag_acceleration: number;
+  avg_rel_volume: number;
+  rotation_stage_vi: string;
+  leader_symbol: string;
+}
+
+export interface QullamaggieSetupItem {
+  symbol: string;
+  company_name: string;
+  exchange: ExchangeCode;
+  sector: string;
+  setup_type: "EPISODIC_PIVOT" | "HIGH_TIGHT_FLAG_VCP" | "POCKET_PIVOT_LAUNCH";
+  setup_title_vi: string;
+  entry_price_vnd: number;
+  stop_loss_vnd: number;
+  target_price_vnd: number;
+  reward_risk_r: number;
+  adr_pct: number;
+  volume_surge_ratio: number;
+  quant_f_score_9: number;
+  conviction_score: number;
+  rationale_vi: string;
+}
+
+export interface CompoundingMilestoneStep {
+  step_index: number;
+  milestone_label_vi: string;
+  target_nav_vnd: number;
+  locked_floor_nav_vnd: number;
+  achieved: boolean;
+}
+
+export interface MillionVndCampaignPlan {
+  baseline_principal_vnd: number;
+  current_nav_vnd: number;
+  available_cash_vnd: number;
+  cumulative_net_profit_vnd: number;
+  target_net_profit_vnd: number;
+  target_nav_vnd: number;
+  progress_to_1m_pct: number;
+  remaining_profit_needed_vnd: number;
+  profit_cushion_vnd: number;
+  peak_nav_vnd: number;
+  locked_floor_nav_vnd: number;
+  current_milestone_vi: string;
+  progressive_exposure_mode:
+    | "PHASE1_PROTECT_BASE_BUILD_CUSHION"
+    | "PHASE2_PROFIT_FINANCED_CW_BOOST"
+    | "PHASE3_FULL_VELOCITY_COMPOUNDING";
+  progressive_mode_vi: string;
+  auto_cw_booster_authorized: boolean;
+  cw_allocation_cap_vnd: number;
+  estimated_waves_to_1m_profit: number;
+  blended_wave_return_target_pct: number;
+  hmm_regime: "BULL_ACCELERATION" | "SELECTIVE_ROTATION" | "CHOPPY_COMPRESSION" | "DEFENSIVE_SHIELD";
+  hmm_regime_vi: string;
+  leading_sectors: SectorLeadLagItem[];
+  qullamaggie_setups: QullamaggieSetupItem[];
+  cw_sniper_report: CoveredWarrantSniperReport;
+  milestones: CompoundingMilestoneStep[];
+  mindset_coaching_vi: string;
+  action_blueprint_vi: string;
+}
+
 export interface BeginnerAutopilotPlan {
   budget_vnd: number;
   capital_pacing_mode_vi?: string;
@@ -983,5 +1100,6 @@ export interface BeginnerAutopilotPlan {
   watchlist_candidates: PeerComparisonItem[];
   holding_sell_advices: PositionExitAdvice[];
   barbell_plan?: BarbellDualSleevePlan | null;
+  campaign_1m?: MillionVndCampaignPlan | null;
   compute_latency_ms: number;
 }

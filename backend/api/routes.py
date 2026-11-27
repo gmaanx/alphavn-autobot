@@ -50,6 +50,7 @@ from backend.quant.deep_brain import DeepMarketBrain
 from backend.quant.derivatives_sniper import VN30FuturesSniperEngine
 from backend.quant.evolution_monte_carlo import GLOBAL_BANDIT_MEMORY
 from backend.quant.features import compute_causal_indicators
+from backend.quant.million_vnd_campaign import build_million_vnd_campaign_plan
 from backend.quant.panel_ml_engine import GLOBAL_PANEL_STACKER
 from backend.quant.signals import AlphaSignal, EnsembleSignalEngine
 from backend.quant.world_knowledge import evaluate_when_to_sell_position
@@ -1375,6 +1376,49 @@ def build_api_router(container: TerminalContainer) -> APIRouter:
             container.market_intel if container.is_live_broker_active() else None,
         )
         return {"barbell": barbell.model_dump(mode="json")}
+
+    @router.get("/api/v16/campaign")
+    async def get_v16_million_vnd_campaign(
+        budget_vnd: float = Query(default=300_000.0, ge=10_000.0),
+    ) -> dict[str, Any]:
+        portfolio = await container.get_active_portfolio()
+        bulk_loaded = container.duckdb_store.load_all_bars_by_symbol(
+            timeframe="1D",
+            limit_per_symbol=260,
+            min_bars=40,
+        )
+        bars_by_sym: dict[str, pd.DataFrame] = {}
+        meta_by_sym = dict(KNOWN_SYMBOL_METADATA)
+        for sym_k, df_k in bulk_loaded.items():
+            if sym_k == "VNINDEX":
+                continue
+            bars_by_sym[sym_k] = df_k
+            meta_by_sym[sym_k] = get_symbol_metadata(sym_k)
+        for u_sym in container.settings.default_universe:
+            if u_sym == "VNINDEX" or u_sym in bars_by_sym:
+                continue
+            df_u = container.data_service.ensure_symbol_history(u_sym, timeframe="1D", min_bars=60)
+            if len(df_u) >= 40:
+                bars_by_sym[u_sym] = df_u
+                meta_by_sym[u_sym] = get_symbol_metadata(u_sym)
+        vni_df = bulk_loaded.get("VNINDEX")
+        if vni_df is None or len(vni_df) < 40:
+            vni_df = container.data_service.ensure_symbol_history("VNINDEX", timeframe="1D", min_bars=60)
+        is_live = container.is_live_broker_active()
+        eff_nav = portfolio.nav_vnd if is_live and portfolio.nav_vnd >= 10_000.0 else budget_vnd
+        eff_cash = portfolio.cash_vnd if is_live else budget_vnd
+        campaign = await asyncio.to_thread(
+            build_million_vnd_campaign_plan,
+            eff_nav,
+            eff_cash,
+            bars_by_sym,
+            meta_by_sym,
+            vni_df,
+            portfolio.holdings,
+            container.state_store,
+            is_live,
+        )
+        return {"campaign": campaign.model_dump(mode="json")}
 
     @router.websocket("/ws/stream")
     async def websocket_stream(websocket: WebSocket) -> None:

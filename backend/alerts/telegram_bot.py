@@ -26,6 +26,7 @@ from backend.quant.barbell_65_35_engine import build_barbell_dual_sleeve_plan
 from backend.quant.deep_brain import DeepMarketBrain
 from backend.quant.derivatives_sniper import VN30FuturesSniperEngine
 from backend.quant.evolution_monte_carlo import GLOBAL_BANDIT_MEMORY
+from backend.quant.million_vnd_campaign import build_million_vnd_campaign_plan
 from backend.quant.panel_ml_engine import GLOBAL_PANEL_STACKER
 from backend.risk.manager import HardRiskManager
 
@@ -112,7 +113,8 @@ class TelegramControllerBot:
                     {"text": "🧠 Siêu Não 500 Alpha & ML", "callback_data": "cb:ml_status"},
                 ],
                 [
-                    {"text": "🚀 Tháp 3 Tầng >50% & AI Chia Tiền Lẻ", "callback_data": "cb:barbell"},
+                    {"text": "🎯 Chiến Dịch +1 Triệu & CW", "callback_data": "cb:campaign1m"},
+                    {"text": "🚀 Tháp 3 Tầng >50% & Tiền Lẻ", "callback_data": "cb:barbell"},
                 ],
                 [
                     {"text": "🏆 Đấu Trường Phái Sinh", "callback_data": "cb:futures"},
@@ -775,6 +777,81 @@ class TelegramControllerBot:
         ]
         return "\n".join(lines)
 
+    async def _build_v16_campaign_text_and_markup(self) -> tuple[str, dict[str, Any]]:
+        portfolio = await self.dnse_adapter.sync_live_state(force=True)
+
+        def _calc_camp() -> Any:
+            bars_map: dict[str, pd.DataFrame] = {}
+            meta_map = dict(KNOWN_SYMBOL_METADATA)
+            vni: pd.DataFrame | None = None
+            if self.duckdb_store is not None:
+                loaded = self.duckdb_store.load_all_bars_by_symbol(timeframe="1D", limit_per_symbol=260, min_bars=40)
+                vni = loaded.get("VNINDEX")
+                for k, df_k in loaded.items():
+                    if k != "VNINDEX":
+                        bars_map[k] = df_k
+                        meta_map[k] = get_symbol_metadata(k)
+            eff_nav = max(portfolio.nav_vnd, 250_000.0)
+            return build_million_vnd_campaign_plan(
+                current_nav_vnd=eff_nav,
+                available_cash_vnd=portfolio.cash_vnd,
+                bars_by_symbol=bars_map,
+                meta_by_symbol=meta_map,
+                vnindex_df=vni,
+                current_holdings=portfolio.holdings,
+                state_store=self.state_store,
+                allow_network_cw=True,
+            )
+
+        camp = await asyncio.to_thread(_calc_camp)
+        lines = [
+            "🎯 CHIẾN DỊCH CÁN MỐC LÃI +1.000.000 Đ (v16.0 — MỠ NÓ RÁN NÓ · CHỨNG QUYỀN CW · QULLAMAGGIE EP)",
+            f"• Vốn gốc tham chiếu: {camp.baseline_principal_vnd:,.0f} đ → NAV thực tế: {camp.current_nav_vnd:,.0f} đ ({camp.cumulative_net_profit_vnd:+,.0f} đ)",
+            f"• Đích Chiến dịch: {camp.target_nav_vnd:,.0f} đ (Còn cách đích +{camp.remaining_profit_needed_vnd:,.0f} đ ~ {camp.estimated_waves_to_1m_profit} nhịp sóng chuẩn)",
+            f"• Sàn bảo vệ tài sản (High-Water Mark): {camp.locked_floor_nav_vnd:,.0f} đ | Đệm lãi mồi: +{camp.profit_cushion_vnd:,.0f} đ",
+            f"• Chế độ hỏa lực hiện tại: {camp.progressive_mode_vi}",
+            f"• Chuyển pha HMM: {camp.hmm_regime_vi}",
+        ]
+
+        if camp.leading_sectors:
+            sec_txt = " | ".join(
+                f"{s.sector_name} ({s.avg_ret_3d_pct:+.1f}% 3D · Dẫn đầu {s.leader_symbol})"
+                for s in camp.leading_sectors[:2]
+            )
+            lines.append(f"• Radar Sóng Ngành Dẫn Dắt: {sec_txt}")
+
+        cw_rep = camp.cw_sniper_report
+        lines.append(f"\n⚡ TOP CHỨNG QUYỀN LÔ CHẴN 100 CW BLACK-SCHOLES (Quét {cw_rep.scanned_total_cws} mã HOSE → {cw_rep.passed_safety_cws} mã chuẩn an toàn):")
+        for cw in cw_rep.watchlist[:3]:
+            lines.append(
+                f"  • {cw.cw_symbol} (Mẹ {cw.underlying_symbol} · {cw.issuer_name}): Giá {cw.cw_price_vnd:,.0f}đ (100 CW = {cw.cw_price_vnd * 100:,.0f}đ) | "
+                f"Đòn bẩy {cw.effective_gearing:.1f}x · Δ {cw.delta:.2f} · Còn {cw.days_to_last_trading} ngày | "
+                f"Đích {cw.take_profit_target_vnd:,.0f}đ (+{cw.expected_cw_gain_pct:.1f}%) · SL {cw.stop_loss_vnd:,.0f}đ"
+            )
+
+        if camp.qullamaggie_setups:
+            lines.append("\n🔥 RADAR ĐIỂM NỔ ĐỘT BIẾN QULLAMAGGIE EP & VCP:")
+            for ep in camp.qullamaggie_setups[:3]:
+                lines.append(
+                    f"  • {ep.symbol} ({ep.exchange.value}): {ep.setup_title_vi} | Vào ~{ep.entry_price_vnd:,.0f}đ → Đích {ep.target_price_vnd:,.0f}đ ({ep.reward_risk_r:.1f}R · F-Score {ep.quant_f_score_9}/9)"
+                )
+
+        lines.append(f"\n🧠 Mindset Thực Chiến: {camp.mindset_coaching_vi}")
+
+        kb_rows: list[list[dict[str, str]]] = []
+        top_cw = cw_rep.top_pick
+        if top_cw is not None and portfolio.cash_vnd >= top_cw.cw_price_vnd * 100.2:
+            kb_rows.append(
+                [
+                    {
+                        "text": f"⚡ Đặt MUA Lô Chẵn 100 CW {top_cw.cw_symbol} @ {top_cw.cw_price_vnd:,.0f}đ ({top_cw.effective_gearing:.1f}x)",
+                        "callback_data": f"cb:ask_buy:{top_cw.cw_symbol}:100:{int(top_cw.cw_price_vnd)}",
+                    }
+                ]
+            )
+        kb_rows.extend(self._main_keyboard()["inline_keyboard"])
+        return "\n".join(lines), {"inline_keyboard": kb_rows}
+
     async def _build_ml_panel_text(self) -> str:
         sm = GLOBAL_PANEL_STACKER.get_summary()
         lines = [
@@ -945,6 +1022,9 @@ class TelegramControllerBot:
             elif cb_data == "cb:barbell":
                 txt = await self._build_v14_barbell_text()
                 await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
+            elif cb_data == "cb:campaign1m":
+                txt_c, mk_c = await self._build_v16_campaign_text_and_markup()
+                await self.send_message(txt_c, chat_id=chat_id, reply_markup=mk_c)
             elif cb_data == "cb:futures":
                 await self._handle_futures_tournament(chat_id)
             elif cb_data.startswith("cb:ask_fut:"):
@@ -1101,6 +1181,9 @@ class TelegramControllerBot:
         elif cmd in ("/tadoi", "/barbell", "/duphong"):
             txt = await self._build_v14_barbell_text()
             await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
+        elif cmd in ("/1trieu", "/cw", "/1m", "/chiendich"):
+            txt_c, mk_c = await self._build_v16_campaign_text_and_markup()
+            await self.send_message(txt_c, chat_id=chat_id, reply_markup=mk_c)
         elif cmd in ("/phaisinh", "/ps", "/futures"):
             await self._handle_futures_tournament(chat_id)
         elif cmd == "/stops":

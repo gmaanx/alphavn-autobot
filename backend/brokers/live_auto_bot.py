@@ -13,6 +13,7 @@ from backend.brokers.dnse_adapter import DNSELightSpeedAdapter
 from backend.config import Settings
 from backend.core.database import DuckDBStore, SQLiteStateStore
 from backend.core.models import (
+    Exchange,
     MarketSession,
     OrderRecord,
     OrderRequest,
@@ -20,7 +21,7 @@ from backend.core.models import (
     OrderStatus,
     OrderType,
 )
-from backend.core.vn_rules import ICT_TZ, detect_hose_session, round_price_to_tick, to_ict
+from backend.core.vn_rules import ICT_TZ, detect_hose_session, is_covered_warrant_symbol, round_price_to_tick, to_ict
 from backend.data.market_intel_service import MarketIntelligenceService
 from backend.data.vnstock_service import (
     KNOWN_SYMBOL_METADATA,
@@ -421,8 +422,12 @@ class LiveAutoTradingBot:
                         sell_reason_vi = f"Robot tự động CHỐT LỜI 1/2 khóa lãi ({adv.gross_pnl_pct:+.2f}%)"
 
                     if target_sell_qty >= 1:
-                        exch = resolve_symbol_exchange(sym)
-                        sell_px = round_price_to_tick(adv.current_price_vnd * 0.998, exch, direction="down")
+                        if is_covered_warrant_symbol(sym):
+                            exch = Exchange.HOSE
+                            sell_px = max(10.0, round((adv.current_price_vnd * 0.992) / 10.0) * 10.0)
+                        else:
+                            exch = resolve_symbol_exchange(sym)
+                            sell_px = round_price_to_tick(adv.current_price_vnd * 0.998, exch, direction="down")
                         sell_req = OrderRequest(
                             symbol=sym,
                             exchange=exch,
@@ -540,6 +545,63 @@ class LiveAutoTradingBot:
                 has_pending_buy = any(
                     o.status == OrderStatus.PENDING and o.side == OrderSide.BUY for o in live_orders
                 )
+                camp = plan.campaign_1m
+                held_any_cw = any(is_covered_warrant_symbol(h.symbol) and h.total_qty > 0 for h in portfolio.holdings)
+                if (
+                    not has_pending_buy
+                    and not held_any_cw
+                    and camp is not None
+                    and camp.auto_cw_booster_authorized
+                    and camp.cw_sniper_report.top_pick is not None
+                    and camp.cw_sniper_report.top_pick.snipe_grade == "S_PLUS_SNIPE"
+                    and camp.cw_sniper_report.top_pick.days_to_last_trading >= 40
+                    and camp.cw_sniper_report.top_pick.cw_symbol not in pending_syms
+                ):
+                    top_cw = camp.cw_sniper_report.top_pick
+                    cw_pool = min(deployable_cash_today, camp.cw_allocation_cap_vnd)
+                    if cw_pool >= top_cw.cw_price_vnd * 100.0 * 1.003:
+                        cw_sec = await self.dnse_adapter.fetch_symbol_secdef_info(top_cw.cw_symbol, odd_lot=False)
+                        cw_admin = str((cw_sec or {}).get("symbolAdminStatusCode") or "NRM").upper()
+                        cw_halt = str((cw_sec or {}).get("securityStatus") or "NO_HALT").upper()
+                        if cw_admin not in ("SUS", "DEL", "RES", "HALT") and cw_halt in ("NO_HALT", "N", ""):
+                            cw_lim = await self.dnse_adapter.fetch_symbol_price_limits_vnd(top_cw.cw_symbol, odd_lot=False)
+                            cw_ref = top_cw.cw_price_vnd
+                            raw_cw_px = top_cw.best_ask_vnd if top_cw.best_ask_vnd > 0 else top_cw.cw_price_vnd
+                            if cw_lim is not None:
+                                cw_ref, cw_flr, cw_ceil = cw_lim
+                                raw_cw_px = min(max(raw_cw_px, cw_flr), cw_ceil)
+                            cw_entry_px = max(10.0, round(raw_cw_px / 10.0) * 10.0)
+                            cw_lots = min(top_cw.recommended_board_lots, int(cw_pool // (cw_entry_px * 100.0 * 1.002)))
+                            cw_qty = cw_lots * 100
+                            if cw_qty >= 100:
+                                cw_req = OrderRequest(
+                                    symbol=top_cw.cw_symbol,
+                                    exchange=Exchange.HOSE,
+                                    side=OrderSide.BUY,
+                                    order_type=OrderType.LO,
+                                    quantity=cw_qty,
+                                    price_vnd=cw_entry_px,
+                                    reference_price_vnd=cw_ref,
+                                    stop_loss_vnd=top_cw.stop_loss_vnd,
+                                    take_profit_vnd=top_cw.take_profit_target_vnd,
+                                    conviction_score=top_cw.composite_score,
+                                    ai_decision="APPROVE",
+                                    bypass_session_filter=True,
+                                    allow_odd_lot=False,
+                                    timestamp=now_ict,
+                                    reason=f"V16_MO_NO_RAN_NO_CW ({top_cw.effective_gearing:.1f}x · Mẹ {top_cw.underlying_symbol})",
+                                )
+                                cw_rec = await self.dnse_adapter.submit_order(cw_req)
+                                if cw_rec.status in (OrderStatus.PENDING, OrderStatus.FILLED):
+                                    executed_orders.append(cw_rec)
+                                    has_pending_buy = True
+                                    deployable_cash_today = max(0.0, deployable_cash_today - cw_qty * cw_entry_px * 1.002)
+                                    self._auto_orders_placed += 1
+                                    self._last_action_vi = (
+                                        f"ĐÃ TỰ ĐỘNG BẮN TỈA LÔ CHẴN {cw_qty} CW {top_cw.cw_symbol} (Đòn bẩy {top_cw.effective_gearing:.1f}x · Mẹ {top_cw.underlying_symbol}) "
+                                        f"@ {cw_entry_px:,.0f}đ | Mục tiêu: {top_cw.take_profit_target_vnd:,.0f}đ (+{top_cw.expected_cw_gain_pct:.1f}%) | Cắt lỗ: {top_cw.stop_loss_vnd:,.0f}đ"
+                                    )
+
                 bb = plan.barbell_plan
                 opt_legs = bb.ai_residual_cash_plan.optimal_legs if bb is not None else []
                 chosen_leg = opt_legs[0] if opt_legs else None

@@ -16,7 +16,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import RobustScaler
 
 from backend.core.models import Exchange, TickerHoldingBreakdown
-from backend.core.vn_rules import BOARD_LOT_SIZE, ICT_TZ, round_lot_quantity, round_price_to_tick
+from backend.core.vn_rules import BOARD_LOT_SIZE, ICT_TZ, is_covered_warrant_symbol, round_lot_quantity, round_price_to_tick
 from backend.data.market_intel_service import MarketIntelligenceService, SymbolOmniIntel
 from backend.quant.alpha_500_engine import Alpha500Synthesis, evaluate_alpha_500_ecosystem
 from backend.quant.barbell_65_35_engine import (
@@ -24,6 +24,10 @@ from backend.quant.barbell_65_35_engine import (
     build_barbell_dual_sleeve_plan,
     estimate_business_days_held,
     load_holding_sleeve_map,
+)
+from backend.quant.million_vnd_campaign import (
+    MillionVndCampaignPlan,
+    build_million_vnd_campaign_plan,
 )
 from backend.quant.evolution_monte_carlo import (
     BlockBootstrapMonteCarloReport,
@@ -172,6 +176,7 @@ class BeginnerAutopilotPlan(BaseModel):
     watchlist_candidates: list[PeerComparisonItem] = Field(default_factory=list)
     holding_sell_advices: list[PositionExitAdvice] = Field(default_factory=list)
     barbell_plan: BarbellDualSleevePlan | None = None
+    campaign_1m: MillionVndCampaignPlan | None = None
     compute_latency_ms: float
 
 
@@ -1435,14 +1440,78 @@ class DeepMarketBrain:
             market_intel=market_intel if enable_live_intel else None,
         )
 
+        campaign_obj = build_million_vnd_campaign_plan(
+            current_nav_vnd=budget_vnd + held_mkt_val,
+            available_cash_vnd=budget_vnd,
+            bars_by_symbol=bars_by_symbol,
+            meta_by_symbol=meta_by_symbol,
+            vnindex_df=vnindex_df,
+            current_holdings=current_holdings,
+            state_store=state_ref,
+            allow_network_cw=enable_live_intel,
+        )
+
         sell_advices: list[PositionExitAdvice] = []
         for h in current_holdings:
-            if h.total_qty <= 0 or h.symbol not in bars_by_symbol:
+            if h.total_qty <= 0:
                 continue
             settled_flag = h.sellable_qty > 0
             approx_days = estimate_business_days_held(
                 state_ref, h.symbol, settled_flag, h.pending_t2, h.pending_t1
             )
+            if is_covered_warrant_symbol(h.symbol):
+                cw_cur = h.market_price_vnd if h.market_price_vnd > 0 else h.avg_cost_vnd
+                cw_gross = ((cw_cur - h.avg_cost_vnd) / max(1.0, h.avg_cost_vnd)) * 100.0
+                cw_net = (cw_cur * 0.9985 - h.avg_cost_vnd) * h.total_qty
+                cw_hard = max(10.0, round((h.avg_cost_vnd * 0.885) / 10.0) * 10.0)
+                cw_trail = (
+                    max(cw_hard, round((h.avg_cost_vnd * 1.14) / 10.0) * 10.0)
+                    if cw_gross >= 20.0
+                    else (
+                        max(cw_hard, round((h.avg_cost_vnd * 1.03) / 10.0) * 10.0)
+                        if cw_gross >= 9.0
+                        else cw_hard
+                    )
+                )
+                cw_tp = round((h.avg_cost_vnd * 1.30) / 10.0) * 10.0
+                if not settled_flag:
+                    cw_act = "CHO_HANG_VE_T25"
+                    cw_head = f"CHỜ CHỨNG QUYỀN T+2.5 VỀ — Đang {cw_gross:+.2f}% ({cw_net:+,.0f}đ)"
+                    cw_inst = "Chứng quyền HOSE tuân thủ T+2.5 như cổ phiếu; Robot sẽ tự canh bán khi hàng về."
+                elif cw_cur <= cw_hard:
+                    cw_act = "CAT_LO_NGAY"
+                    cw_head = f"CẮT LỖ KỶ LUẬT CHỨNG QUYỀN ({cw_gross:+.2f}%) — Giữ Vốn Cho Nhịp Mới"
+                    cw_inst = f"BÁN toàn bộ {h.total_qty} CW {h.symbol} @ {cw_cur:,.0f}đ bảo vệ vốn."
+                elif cw_gross >= 26.0 or (cw_gross >= 15.0 and cw_cur <= cw_trail) or (approx_days >= 6 and cw_gross < 6.0):
+                    cw_act = "CHOT_LOI_TOAN_BO"
+                    cw_head = f"CHỐT LỜI ĐÒN BẨY CHỨNG QUYỀN ({cw_gross:+.2f}% / {cw_net:+,.0f}đ)"
+                    cw_inst = f"BÁN LO toàn bộ {h.total_qty} CW {h.symbol} @ {cw_cur:,.0f}đ khóa lãi kép & tránh mòn giá Theta."
+                else:
+                    cw_act = "GONG_LAI_THEO_SONG"
+                    cw_head = f"GỒNG SÓNG CHỨNG QUYỀN ĐÒN BẨY ({cw_gross:+.2f}%) — Hướng Tới {cw_tp:,.0f}đ"
+                    cw_inst = f"Giữ tiếp chờ bứt phá, nâng sàn bảo vệ lên {cw_trail:,.0f}đ."
+                sell_advices.append(
+                    PositionExitAdvice(
+                        symbol=h.symbol.upper(),
+                        buy_price_vnd=h.avg_cost_vnd,
+                        current_price_vnd=cw_cur,
+                        quantity=h.total_qty,
+                        days_held=approx_days,
+                        settled_t25=settled_flag,
+                        gross_pnl_pct=round(cw_gross, 2),
+                        net_pnl_vnd=round(cw_net, 0),
+                        action_code=cw_act,
+                        headline_vi=cw_head,
+                        instruction_vi=cw_inst,
+                        trailing_stop_vnd=cw_trail,
+                        hard_stop_vnd=cw_hard,
+                        next_profit_target_vnd=cw_tp,
+                        reasons_vi=[cw_inst],
+                    )
+                )
+                continue
+            if h.symbol not in bars_by_symbol:
+                continue
             peer_match = next((p for p in best_decision.top_alternatives if p.symbol == h.symbol), None)
             rs_val = peer_match.rs_rating if peer_match else 55
             h_sleeve = sleeve_map.get(h.symbol.upper(), "ROCKET_10_25")
@@ -1474,5 +1543,6 @@ class DeepMarketBrain:
             watchlist_candidates=best_decision.top_alternatives[:4],
             holding_sell_advices=sell_advices,
             barbell_plan=barbell_obj,
+            campaign_1m=campaign_obj,
             compute_latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
         )
