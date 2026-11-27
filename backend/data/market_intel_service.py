@@ -8,6 +8,12 @@ from pydantic import BaseModel
 
 from backend.core.database import SQLiteStateStore
 from backend.core.models import Exchange
+from backend.data.macro_event_tape_service import (
+    ActiveTapeAudit,
+    GLOBAL_MACRO_EVENT_TAPE,
+    InterMarketMacroCompass,
+    TickerEventCatalystShield,
+)
 from backend.data.vnstock_service import get_symbol_metadata
 
 
@@ -104,6 +110,9 @@ class SymbolOmniIntel(BaseModel):
     pulse_15m: Intraday15mPulse
     fundamental: FundamentalShieldAudit
     sector_wave: SectorWaveSnapshot
+    active_tape: ActiveTapeAudit | None = None
+    event_shield: TickerEventCatalystShield | None = None
+    macro_compass: InterMarketMacroCompass | None = None
     total_score_adjustment: float = 0.0
     hard_blocked: bool = False
     hard_block_reason_vi: str = ""
@@ -525,12 +534,22 @@ class MarketIntelligenceService:
         fund = self.fetch_fundamental_shield_sync(sym)
 
         meta = (meta_by_symbol or {}).get(sym) or get_symbol_metadata(sym)
+        comp_name = meta[1] if meta and len(meta) >= 2 else sym
         sec_name = meta[2] if meta and meta[2] else "Cổ phiếu Việt Nam"
         sec_wave = sector_map.get(sec_name, SectorWaveSnapshot(sector_name=sec_name))
 
+        tape_audit = GLOBAL_MACRO_EVENT_TAPE.inspect_active_tape_sync(
+            symbol=sym,
+            resting_whale_asymmetry=board.whale_lot_asymmetry_ratio,
+            resting_obi_3lvl=board.order_book_imbalance_3lvl,
+        )
+        ev_shield, _ = GLOBAL_MACRO_EVENT_TAPE.fetch_ticker_news_and_event_shield_sync(sym, company_name=comp_name)
+        macro_cmp = GLOBAL_MACRO_EVENT_TAPE.fetch_intermarket_macro_compass_sync()
+        macro_sec_adj = GLOBAL_MACRO_EVENT_TAPE.sector_macro_adjustment(sym, sec_name, macro_cmp)
+
         f_bonus = 1.5 if board.foreign_net_value_vnd >= 500_000_000.0 else (-1.0 if board.foreign_net_value_vnd <= -2_000_000_000.0 else 0.0)
         whale_adj = 0.0
-        if board.whale_lot_asymmetry_ratio >= 1.45 and board.order_book_imbalance_3lvl >= 0.15:
+        if board.whale_lot_asymmetry_ratio >= 1.45 and board.order_book_imbalance_3lvl >= 0.15 and not tape_audit.spoofing_trap_detected:
             whale_adj += 2.4
         elif board.whale_lot_asymmetry_ratio <= 0.56 and board.order_book_imbalance_3lvl <= -0.18:
             whale_adj -= 3.5
@@ -538,24 +557,52 @@ class MarketIntelligenceService:
             whale_adj += 1.1
         if board.ceiling_proximity_pct >= 84.0 and board.best_ask_1_vol > 0 and board.match_price_vnd >= board.avg_match_price_vnd:
             whale_adj += 1.6
-        hard_blk = board.is_restricted_or_halted or fund.hard_blocked
-        blk_reason = (
-            board.status_note_vi
-            if board.is_restricted_or_halted
-            else (fund.block_reason_vi if fund.hard_blocked else "")
+        hard_blk = (
+            board.is_restricted_or_halted
+            or fund.hard_blocked
+            or ev_shield.hard_blocked
+            or tape_audit.spoofing_trap_detected
         )
+        if board.is_restricted_or_halted:
+            blk_reason = board.status_note_vi
+        elif fund.hard_blocked:
+            blk_reason = fund.block_reason_vi
+        elif ev_shield.hard_blocked:
+            blk_reason = ev_shield.block_reason_vi
+        elif tape_audit.spoofing_trap_detected:
+            blk_reason = tape_audit.summary_vi
+        else:
+            blk_reason = ""
+
         if fund.tier_code == "DAU_CO_HOI_SINH" and not pulse.intraday_breakout and not sec_wave.is_leading_sector:
             speculative_pen = -3.0
         else:
             speculative_pen = 0.0
 
-        total_adj = -40.0 if hard_blk else (pulse.score_adjustment + fund.score_adjustment + sec_wave.score_adjustment + f_bonus + whale_adj + speculative_pen)
+        total_adj = (
+            -40.0
+            if hard_blk
+            else (
+                pulse.score_adjustment
+                + fund.score_adjustment
+                + sec_wave.score_adjustment
+                + f_bonus
+                + whale_adj
+                + tape_audit.score_adjustment
+                + ev_shield.score_adjustment
+                + macro_sec_adj
+                + speculative_pen
+            )
+        )
         return SymbolOmniIntel(
             symbol=sym,
             board=board,
             pulse_15m=pulse,
             fundamental=fund,
             sector_wave=sec_wave,
+            active_tape=tape_audit,
+            event_shield=ev_shield,
+            macro_compass=macro_cmp,
             total_score_adjustment=round(total_adj, 2),
             hard_blocked=hard_blk,
             hard_block_reason_vi=blk_reason,

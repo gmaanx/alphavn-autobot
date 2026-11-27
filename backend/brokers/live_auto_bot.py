@@ -489,6 +489,26 @@ class LiveAutoTradingBot:
                             except Exception:
                                 pass
 
+                sold_this_cycle = any(o.side == OrderSide.SELL for o in executed_orders)
+                if sold_this_cycle:
+                    await asyncio.sleep(1.2)
+                    portfolio = await self.dnse_adapter.sync_live_state(force=True)
+                    live_orders = self.dnse_adapter.get_orders(limit=50)
+                    deployable_cash_today = max(deployable_cash_today, portfolio.cash_vnd)
+                    if deployable_cash_today >= 12_000.0:
+                        plan = self.deep_brain.build_beginner_autopilot_plan(
+                            budget_vnd=deployable_cash_today,
+                            bars_by_symbol=bars_by_sym,
+                            meta_by_symbol=meta_by_sym,
+                            vnindex_df=vni_df,
+                            current_holdings=portfolio.holdings,
+                            risk_profile=self._risk_profile,
+                            allow_odd_lot=True,
+                            market_intel=self.market_intel,
+                            enable_live_intel=True,
+                            capital_pacing_mode_vi="Đảo hàng liên hoàn 60s vừa chốt lời sang siêu cổ mới",
+                        )
+
                 has_pending_buy = any(
                     o.status == OrderStatus.PENDING and o.side == OrderSide.BUY for o in live_orders
                 )
@@ -496,8 +516,7 @@ class LiveAutoTradingBot:
                 already_held = any(h.symbol == bp.symbol and h.total_qty > 0 for h in portfolio.holdings)
 
                 if (
-                    not executed_orders
-                    and not has_pending_buy
+                    not has_pending_buy
                     and not already_held
                     and bp.symbol not in pending_syms
                     and plan.has_actionable_buy
@@ -545,8 +564,11 @@ class LiveAutoTradingBot:
                             fast_entry_px = bp.recommended_entry_vnd
                             ref_px = bp.recommended_entry_vnd
                         else:
+                            is_anti_fomo_vwap = bp.execution_tactic_vi.startswith("CHỐNG FOMO")
                             live_ask = bp.omni_intel.board.best_ask_1_vnd if bp.omni_intel is not None else 0.0
-                            if live_ask > 0:
+                            if is_anti_fomo_vwap:
+                                raw_fast_px = bp.recommended_entry_vnd
+                            elif live_ask > 0:
                                 raw_fast_px = live_ask * (1.004 if is_odd else 1.0)
                             else:
                                 cushion_mult = 1.012 if is_odd else 1.005

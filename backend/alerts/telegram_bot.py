@@ -14,6 +14,7 @@ from backend.config import Settings
 from backend.core.database import DuckDBStore, SQLiteStateStore
 from backend.core.models import OrderRequest, OrderSide, OrderStatus, OrderType
 from backend.core.vn_rules import ICT_TZ, format_t25_unlock_eta_vi, round_price_to_tick, to_ict
+from backend.data.macro_event_tape_service import GLOBAL_MACRO_EVENT_TAPE
 from backend.data.market_intel_service import MarketIntelligenceService
 from backend.data.vnstock_service import (
     KNOWN_SYMBOL_METADATA,
@@ -23,6 +24,7 @@ from backend.data.vnstock_service import (
 )
 from backend.quant.deep_brain import DeepMarketBrain
 from backend.quant.derivatives_sniper import VN30FuturesSniperEngine
+from backend.quant.evolution_monte_carlo import GLOBAL_BANDIT_MEMORY
 from backend.quant.panel_ml_engine import GLOBAL_PANEL_STACKER
 from backend.risk.manager import HardRiskManager
 
@@ -110,9 +112,10 @@ class TelegramControllerBot:
                 ],
                 [
                     {"text": "🏆 Đấu Trường Phái Sinh", "callback_data": "cb:futures"},
-                    {"text": "📑 Báo Cáo Cuối Phiên", "callback_data": "cb:eod_report"},
+                    {"text": "🧭 La Bàn Vĩ Mô & Thompson", "callback_data": "cb:vimo"},
                 ],
                 [
+                    {"text": "📑 Báo Cáo Cuối Phiên", "callback_data": "cb:eod_report"},
                     {"text": "🛡️ Lệnh STOP DNSE", "callback_data": "cb:stops"},
                 ],
                 [
@@ -320,7 +323,7 @@ class TelegramControllerBot:
             f"• Tiền mặt thật sẵn mua: {portfolio.cash_vnd:,.0f} đ",
             f"• Tổng tài sản ròng (NAV): {portfolio.nav_vnd:,.0f} đ",
             f"• Phiên OTP 8 tiếng: {otp_txt}",
-            f"• Robot (136 Huyền thoại + 128 Toán + 15m): {bot_txt}",
+            f"• Robot v13.0 (500 Alpha RankIC + Chống Spoofing + Thompson): {bot_txt}",
             f"• Khóa khẩn cấp: {ks_txt}",
             f"• Phiên sàn: {bot_st.session_label_vi}",
         ]
@@ -688,6 +691,30 @@ class TelegramControllerBot:
                 reply_markup=self._main_keyboard(),
             )
 
+    async def _build_v13_compass_text(self) -> str:
+        macro = await asyncio.to_thread(GLOBAL_MACRO_EVENT_TAPE.fetch_intermarket_macro_compass_sync, 0.0, 0.0, True)
+        bulk = self.duckdb_store.load_all_bars_by_symbol(timeframe="1D", limit_per_symbol=80, min_bars=35)
+        vni = bulk.get("VNINDEX")
+        bandit = await asyncio.to_thread(GLOBAL_BANDIT_MEMORY.evaluate_weekly_bandit, bulk, vni)
+        lines = [
+            "🧭 LA BÀN LIÊN THỊ TRƯỜNG 08:45 & TRÍ NHỚ TIẾN HÓA THOMPSON (v13.0)",
+            f"• Mỹ S&P 500: {macro.sp500.last_value:,.2f} ({macro.sp500.change_1d_pct:+.2f}% 1D · {macro.sp500.change_5d_pct:+.2f}% 5D)",
+            f"• Chỉ số USD (DXY): {macro.dxy.last_value:,.2f} ({macro.dxy.change_1d_pct:+.2f}% 1D · {macro.dxy.change_5d_pct:+.2f}% 5D)",
+            f"• Dầu Thô Brent: {macro.brent_oil.last_value:,.2f} USD ({macro.brent_oil.change_1d_pct:+.2f}% 1D · {macro.brent_oil.change_5d_pct:+.2f}% 5D)",
+            f"• Tỷ giá USD/VND: {macro.usdvnd.last_value:,.0f} đ ({macro.usdvnd.change_5d_pct:+.2f}% 5D)",
+            f"• Nhịp dẫn đường VN30F1M: {macro.vn30f_price:,.1f} điểm ({macro.vn30f_change_pct:+.2f}%)",
+            f"• Chế độ rủi ro sáng nay: {'⚠️ CẢNH GIÁC BULL-TRAP ĐẦU SÁNG' if macro.morning_bull_trap_warning else '🟢 THUẬN LỢI SĂN CỔ MẠNH'}",
+        ]
+        if macro.favored_sectors_vi:
+            lines.append("• Ngành hưởng lợi vĩ mô: " + " | ".join(macro.favored_sectors_vi))
+        lines.append(f"\n🧬 Trí nhớ Thompson Sampling ({bandit.evaluated_samples:,} mẫu 10 phiên gần nhất):")
+        for arm in bandit.arms[:5]:
+            lines.append(
+                f"  • {arm.arm_label_vi}: Thắng {arm.posterior_win_rate_pct:.1f}% → Hệ số quyền lực {arm.thompson_multiplier:.2f}x"
+            )
+        lines.append("\n🛡️ Chế độ thực thi: Chống Spoofing bằng Băng khớp lệnh thật [BU/SD] + Chặn bẫy chia cổ tức giấy 60–90 ngày + Chống FOMO 09:15–09:30 đón lõng VWAP + Đảo hàng 60 giây.")
+        return "\n".join(lines)
+
     async def _build_ml_panel_text(self) -> str:
         sm = GLOBAL_PANEL_STACKER.get_summary()
         lines = [
@@ -852,6 +879,9 @@ class TelegramControllerBot:
             elif cb_data == "cb:ml_status":
                 txt = await self._build_ml_panel_text()
                 await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
+            elif cb_data == "cb:vimo":
+                txt = await self._build_v13_compass_text()
+                await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
             elif cb_data == "cb:futures":
                 await self._handle_futures_tournament(chat_id)
             elif cb_data.startswith("cb:ask_fut:"):
@@ -1001,6 +1031,9 @@ class TelegramControllerBot:
             await self._handle_scan_now(chat_id)
         elif cmd in ("/ml", "/alpha500", "/ai"):
             txt = await self._build_ml_panel_text()
+            await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
+        elif cmd in ("/vimo", "/compass", "/thompson", "/monte"):
+            txt = await self._build_v13_compass_text()
             await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
         elif cmd in ("/phaisinh", "/ps", "/futures"):
             await self._handle_futures_tournament(chat_id)

@@ -36,6 +36,7 @@ from backend.core.models import (
     PortfolioSummary,
 )
 from backend.core.vn_rules import ICT_TZ, to_ict
+from backend.data.macro_event_tape_service import GLOBAL_MACRO_EVENT_TAPE
 from backend.data.market_intel_service import MarketIntelligenceService
 from backend.data.vnstock_service import (
     KNOWN_SYMBOL_METADATA,
@@ -46,6 +47,7 @@ from backend.data.vnstock_service import (
 from backend.quant.backtester import BacktestConfig, WalkForwardBacktester
 from backend.quant.deep_brain import DeepMarketBrain
 from backend.quant.derivatives_sniper import VN30FuturesSniperEngine
+from backend.quant.evolution_monte_carlo import GLOBAL_BANDIT_MEMORY
 from backend.quant.features import compute_causal_indicators
 from backend.quant.panel_ml_engine import GLOBAL_PANEL_STACKER
 from backend.quant.signals import AlphaSignal, EnsembleSignalEngine
@@ -613,6 +615,17 @@ def build_api_router(container: TerminalContainer) -> APIRouter:
         res = await container.data_service.discover_and_seed_all_market_liquid_funnel(target_count=target_count)
         container.deep_brain._eval_cache.clear()
         return res
+
+    @router.get("/api/v13/compass")
+    async def get_v13_macro_and_bandit_compass(force: bool = Query(default=False)) -> dict[str, Any]:
+        macro = await asyncio.to_thread(GLOBAL_MACRO_EVENT_TAPE.fetch_intermarket_macro_compass_sync, 0.0, 0.0, force)
+        bulk = container.duckdb_store.load_all_bars_by_symbol(timeframe="1D", limit_per_symbol=80, min_bars=35)
+        vni = bulk.get("VNINDEX")
+        bandit = await asyncio.to_thread(GLOBAL_BANDIT_MEMORY.evaluate_weekly_bandit, bulk, vni)
+        return {
+            "macro_compass": macro.model_dump(mode="json"),
+            "bandit_memory": bandit.model_dump(mode="json"),
+        }
 
     @router.get("/api/ml/panel-status")
     async def get_panel_ml_status() -> dict[str, Any]:

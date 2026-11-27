@@ -585,9 +585,99 @@ export interface SymbolOmniIntel {
     score_adjustment: number;
     summary_vi: string;
   };
+  active_tape?: {
+    symbol: string;
+    tape_available: boolean;
+    matched_trades_count: number;
+    total_matched_vol: number;
+    active_buy_vol: number;
+    active_sell_vol: number;
+    active_buy_pct: number;
+    shark_buy_prints: number;
+    shark_sell_prints: number;
+    poc_price_vnd: number;
+    spoofing_trap_detected: boolean;
+    ceiling_ignition_tape: boolean;
+    score_adjustment: number;
+    summary_vi: string;
+  } | null;
+  event_shield?: {
+    symbol: string;
+    headlines_checked: number;
+    latest_headline_vi: string;
+    ex_rights_paper_trap: boolean;
+    toxic_news_veto: boolean;
+    positive_catalyst_detected: boolean;
+    hard_blocked: boolean;
+    block_reason_vi: string;
+    score_adjustment: number;
+    summary_vi: string;
+  } | null;
+  macro_compass?: InterMarketMacroCompass | null;
   total_score_adjustment: number;
   hard_blocked: boolean;
   hard_block_reason_vi: string;
+}
+
+export interface MacroAssetTick {
+  code: string;
+  label_vi: string;
+  last_value: number;
+  change_1d_pct: number;
+  change_5d_pct: number;
+}
+
+export interface InterMarketMacroCompass {
+  as_of: string;
+  sp500: MacroAssetTick;
+  dxy: MacroAssetTick;
+  brent_oil: MacroAssetTick;
+  usdvnd: MacroAssetTick;
+  vn30f_price: number;
+  vn30f_basis_pts: number;
+  vn30f_change_pct: number;
+  morning_bull_trap_warning: boolean;
+  global_regime_code: "RISK_ON" | "NEUTRAL" | "RISK_OFF_DEFENSIVE";
+  favored_sectors_vi: string[];
+  cautioned_sectors_vi: string[];
+  summary_vi: string;
+}
+
+export interface BanditArmStatus {
+  arm_code: string;
+  arm_label_vi: string;
+  alpha_wins: number;
+  beta_losses: number;
+  posterior_win_rate_pct: number;
+  thompson_multiplier: number;
+}
+
+export interface ThompsonBanditSnapshot {
+  evaluated_samples: number;
+  leading_arm_code: string;
+  leading_arm_vi: string;
+  leading_win_rate_pct: number;
+  coldest_arm_code: string;
+  coldest_arm_vi: string;
+  arm_multipliers: Record<string, number>;
+  arms: BanditArmStatus[];
+  summary_vi: string;
+}
+
+export interface BlockBootstrapMonteCarloReport {
+  symbol: string;
+  paths_simulated: number;
+  horizon_days: number;
+  prob_profit_post_t25_pct: number;
+  prob_hit_big_wave_pct: number;
+  prob_hit_stop_pct: number;
+  expected_return_pct: number;
+  p90_bull_case_pct: number;
+  p10_bear_case_pct: number;
+  payoff_asymmetry_ratio: number;
+  stress_passed: boolean;
+  score_adjustment: number;
+  summary_vi: string;
 }
 
 export interface WinRateCalibrationReport {
@@ -794,6 +884,9 @@ export interface FinalOrderDecision {
   winrate_calibration?: WinRateCalibrationReport | null;
   alpha_500?: Alpha500Synthesis | null;
   panel_ml?: PanelMLStockPrediction | null;
+  monte_carlo?: BlockBootstrapMonteCarloReport | null;
+  bandit_memory?: ThompsonBanditSnapshot | null;
+  execution_tactic_vi?: string;
   kelly_conviction_tier_vi?: string;
   symbol_rank: number;
   universe_size: number;

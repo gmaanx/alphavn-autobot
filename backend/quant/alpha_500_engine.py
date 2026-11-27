@@ -421,6 +421,7 @@ def evaluate_alpha_500_ecosystem(
     math_k: QuantitativeMathReport,
     vnindex_df: pd.DataFrame | None = None,
     cross_sectional_ranks: dict[str, float] | None = None,
+    bandit_multipliers: dict[str, float] | None = None,
 ) -> Alpha500Synthesis:
     if len(df) < 40:
         return Alpha500Synthesis(symbol=symbol)
@@ -487,8 +488,9 @@ def evaluate_alpha_500_ecosystem(
     for fam_code, f_items in fam_groups.items():
         act_items = [x for x in f_items if x.active_after_prune]
         cluster_damp = 1.0 / np.sqrt(max(1, len(act_items)))
+        bandit_m = float((bandit_multipliers or {}).get(fam_code, 1.0))
         for x in act_items:
-            w = max(0.01, abs(x.rank_ic)) * cluster_damp
+            w = max(0.01, abs(x.rank_ic)) * cluster_damp * bandit_m
             weighted_inst_num += x.score * w
             weighted_inst_den += w
             ic_list.append(abs(x.rank_ic))

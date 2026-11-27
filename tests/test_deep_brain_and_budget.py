@@ -57,8 +57,13 @@ def test_500k_micro_budget_world_masters_autopilot_and_sell_advisor(tmp_path: Pa
         assert dec1["alpha_500"]["institutional_alphas_count"] == 192
         assert dec1["alpha_500"]["active_ic_verified_count"] > 0
         assert dec1["panel_ml"] is not None
+        assert dec1["monte_carlo"] is not None
+        assert dec1["monte_carlo"]["paths_simulated"] == 1000
+        assert dec1["bandit_memory"] is not None
         ml_st = client.get("/api/ml/panel-status")
         assert ml_st.status_code == 200
+        v13_cmp = client.get("/api/v13/compass")
+        assert v13_cmp.status_code == 200
         assert 15.0 <= dec1["confluence_win_prob_pct"] <= 96.0
 
         aggr_res = client.post(

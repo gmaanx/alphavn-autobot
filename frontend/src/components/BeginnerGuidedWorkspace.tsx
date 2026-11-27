@@ -28,6 +28,7 @@ import type {
   DerivativeTournamentSignal,
   DNSEConnectionStatus,
   DNSEOtpType,
+  InterMarketMacroCompass,
   LiveAutoBotStatus,
   PanelMLTrainingSummary,
   PortfolioSummary,
@@ -35,6 +36,7 @@ import type {
   ReplayStatus,
   RiskProfileCode,
   SymbolMeta,
+  ThompsonBanditSnapshot,
 } from "../types/terminal";
 import { formatCompactVnd, formatInt, formatPct, formatVnd } from "../utils/format";
 
@@ -132,6 +134,8 @@ export function BeginnerGuidedWorkspace({
   const [futuresSignal, setFuturesSignal] = useState<DerivativeTournamentSignal | null>(null);
   const [futuresLoading, setFuturesLoading] = useState(false);
   const [panelMlSummary, setPanelMlSummary] = useState<PanelMLTrainingSummary | null>(null);
+  const [macroCompass, setMacroCompass] = useState<InterMarketMacroCompass | null>(null);
+  const [banditSnap, setBanditSnap] = useState<ThompsonBanditSnapshot | null>(null);
 
   const loadFuturesSignal = async (forceRefresh = false) => {
     setFuturesLoading(true);
@@ -163,6 +167,23 @@ export function BeginnerGuidedWorkspace({
         }
       } catch {
         setPanelMlSummary((prev) => prev);
+      }
+      try {
+        const rc = await fetch("/api/v13/compass", { credentials: "include" });
+        if (rc.ok) {
+          const dc = (await rc.json()) as {
+            macro_compass?: InterMarketMacroCompass;
+            bandit_memory?: ThompsonBanditSnapshot;
+          };
+          if (dc.macro_compass) {
+            setMacroCompass(dc.macro_compass);
+          }
+          if (dc.bandit_memory) {
+            setBanditSnap(dc.bandit_memory);
+          }
+        }
+      } catch {
+        setMacroCompass((prev) => prev);
       }
     })();
   }, []);
@@ -805,6 +826,40 @@ export function BeginnerGuidedWorkspace({
                   </header>
                   <p className="mt-1 text-[11px] text-ink">
                     {best.panel_ml ? best.panel_ml.summary_vi : best.alpha_500.summary_vi} · Độ hút trần {best.alpha_500.ceiling_magnet_score.toFixed(0)}/100 · {best.kelly_conviction_tier_vi ?? "Phân bổ Kelly Thích nghi"}
+                  </p>
+                </article>
+              ) : null}
+
+              {best.monte_carlo ? (
+                <article className="mt-2.5 [container-type:inline-size] border border-gain/40 bg-panel p-3 text-xs">
+                  <header className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-[11px] font-bold uppercase tracking-wider text-gain">
+                      Giả Lập 1.000 Kịch Bản Monte Carlo Đuôi Dày &amp; Chống Spoofing Băng Khớp Lệnh (v13.0)
+                    </h4>
+                    <span className="font-mono text-[11px] font-bold text-ink tabular-nums">
+                      Xác suất Lãi T+2.5: {best.monte_carlo.prob_profit_post_t25_pct.toFixed(1)}% · Nổ Sóng Lớn {best.monte_carlo.prob_hit_big_wave_pct.toFixed(1)}% · Đỉnh P90 +{best.monte_carlo.p90_bull_case_pct.toFixed(1)}% / Đáy P10 {best.monte_carlo.p10_bear_case_pct.toFixed(1)}%
+                    </span>
+                  </header>
+                  <p className="mt-1 text-[11px] text-ink">
+                    Chiến thuật bóp cò: {best.execution_tactic_vi ?? "Khớp LO chuẩn"} · {best.omni_intel?.active_tape?.summary_vi ?? "Chờ băng khớp lệnh liên tục"} · {best.omni_intel?.event_shield?.summary_vi ?? "Không có bẫy cổ tức giấy"}
+                  </p>
+                </article>
+              ) : null}
+
+              {(macroCompass || best.bandit_memory || banditSnap) ? (
+                <article className="mt-2.5 [container-type:inline-size] border border-hairline bg-panel p-3 text-xs">
+                  <header className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-[11px] font-bold uppercase tracking-wider text-ink">
+                      La Bàn Liên Thị Trường 08:45 &amp; Trí Nhớ Tự Tiến Hóa Thompson Sampling Tuần Này
+                    </h4>
+                    {macroCompass ? (
+                      <span className={`font-mono text-[11px] font-bold tabular-nums ${macroCompass.morning_bull_trap_warning ? "text-warn" : "text-gain"}`}>
+                        S&amp;P500 {macroCompass.sp500.change_1d_pct >= 0 ? "+" : ""}{macroCompass.sp500.change_1d_pct.toFixed(2)}% · DXY {macroCompass.dxy.last_value.toFixed(2)} · Brent {macroCompass.brent_oil.last_value.toFixed(1)} USD · USD/VND {formatVnd(macroCompass.usdvnd.last_value)}
+                      </span>
+                    ) : null}
+                  </header>
+                  <p className="mt-1 text-[11px] text-muted">
+                    {(best.bandit_memory ?? banditSnap)?.summary_vi ?? macroCompass?.summary_vi ?? ""}
                   </p>
                 </article>
               ) : null}

@@ -499,6 +499,17 @@ class VNStockDataService:
         matched_items: list[dict[str, str]] = []
         general_items: list[dict[str, str]] = []
 
+        try:
+            from backend.data.macro_event_tape_service import GLOBAL_MACRO_EVENT_TAPE
+            _, targeted_news = await asyncio.to_thread(
+                GLOBAL_MACRO_EVENT_TAPE.fetch_ticker_news_and_event_shield_sync,
+                sym,
+                company_info,
+            )
+            matched_items.extend(targeted_news[:4])
+        except Exception:
+            pass
+
         async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
             for source_name, rss_url in VN_FINANCIAL_RSS_FEEDS:
                 try:

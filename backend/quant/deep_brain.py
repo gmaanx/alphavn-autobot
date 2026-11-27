@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 import gc
 import os
 import threading
@@ -15,9 +16,15 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import RobustScaler
 
 from backend.core.models import Exchange, TickerHoldingBreakdown
-from backend.core.vn_rules import BOARD_LOT_SIZE, round_lot_quantity, round_price_to_tick
+from backend.core.vn_rules import BOARD_LOT_SIZE, ICT_TZ, round_lot_quantity, round_price_to_tick
 from backend.data.market_intel_service import MarketIntelligenceService, SymbolOmniIntel
 from backend.quant.alpha_500_engine import Alpha500Synthesis, evaluate_alpha_500_ecosystem
+from backend.quant.evolution_monte_carlo import (
+    BlockBootstrapMonteCarloReport,
+    GLOBAL_BANDIT_MEMORY,
+    ThompsonBanditSnapshot,
+    run_1000_monte_carlo_stress_test,
+)
 from backend.quant.features import (
     FEATURE_COLUMNS,
     build_forward_labels,
@@ -139,6 +146,9 @@ class FinalOrderDecision(BaseModel):
     winrate_calibration: WinRateCalibrationReport | None = None
     alpha_500: Alpha500Synthesis | None = None
     panel_ml: PanelMLStockPrediction | None = None
+    monte_carlo: BlockBootstrapMonteCarloReport | None = None
+    bandit_memory: ThompsonBanditSnapshot | None = None
+    execution_tactic_vi: str = "Khớp nhanh chuẩn LO theo Sổ lệnh"
     kelly_conviction_tier_vi: str = "Chuẩn phân bổ tiêu chuẩn"
     symbol_rank: int
     universe_size: int
@@ -704,6 +714,7 @@ class DeepMarketBrain:
             vnindex_df=vnindex_df,
         )
 
+        bandit_snap = GLOBAL_BANDIT_MEMORY.evaluate_weekly_bandit(df_by_sym, vnindex_df=vnindex_df)
         winrate_by_sym: dict[str, WinRateCalibrationReport] = {}
         alpha500_by_sym: dict[str, Alpha500Synthesis] = {}
         for k, ev in evaluated_universe.items():
@@ -741,13 +752,15 @@ class DeepMarketBrain:
                 math_k=math_k,
                 vnindex_df=vnindex_df,
                 cross_sectional_ranks=p_ml.cross_sectional_ranks if p_ml is not None else None,
+                bandit_multipliers=bandit_snap.arm_multipliers,
             )
             world_by_sym[k] = world_k
             math_by_sym[k] = math_k
             winrate_by_sym[k] = wr_k
             alpha500_by_sym[k] = a500_k
 
-            panel_adj = p_ml.score_adjustment if (p_ml is not None and p_ml.panel_trained) else 0.0
+            head_mult = float(bandit_snap.arm_multipliers.get(p_ml.active_head, 1.0)) if p_ml is not None else 1.0
+            panel_adj = (p_ml.score_adjustment * head_mult) if (p_ml is not None and p_ml.panel_trained) else 0.0
             raw_master = (
                 0.16 * sig_k.conviction_score
                 + 0.20 * world_k.composite_world_score
@@ -1019,6 +1032,37 @@ class DeepMarketBrain:
         entry_px = target_sig.entry_price_vnd
         stop_px = target_sig.stop_loss_vnd
         tp_px = target_sig.take_profit_vnd
+
+        exec_tactic_vi = "Khớp nhanh chuẩn LO theo Sổ lệnh liên tục"
+        now_ict_local = datetime.now(tz=ICT_TZ)
+        in_morning_fomo_window = now_ict_local.hour == 9 and 15 <= now_ict_local.minute <= 30
+        if omni_obj is not None and omni_obj.pulse_15m.vwap_15m_vnd > 0 and omni_obj.board.match_price_vnd > 0:
+            vwap_px = omni_obj.pulse_15m.vwap_15m_vnd
+            live_mtc = omni_obj.board.match_price_vnd
+            tape_ceil_ign = bool(omni_obj.active_tape is not None and omni_obj.active_tape.ceiling_ignition_tape)
+            if tape_ceil_ign or omni_obj.board.ceiling_proximity_pct >= 85.0:
+                exec_tactic_vi = "CƯỚP TÀU KÉO TRẦN (Mua chủ động [BU >= 68%] áp đảo — Khớp LO thẳng ngay lập tức!)"
+            elif in_morning_fomo_window and live_mtc > vwap_px * 1.022:
+                pullback_anchor = max(vwap_px * 1.004, (omni_obj.board.ref_price_vnd or vwap_px) * 1.005)
+                if omni_obj.board.floor_price_vnd > 0:
+                    pullback_anchor = max(pullback_anchor, omni_obj.board.floor_price_vnd)
+                entry_px = round_price_to_tick(min(entry_px, pullback_anchor), target_sig.exchange, direction="down")
+                exec_tactic_vi = f"CHỐNG FOMO 09:15–09:30 — Kê Lệnh Đón Nhịp Test VWAP ({entry_px:,.0f}đ, tiết kiệm ~1.5% giá vốn)"
+            elif omni_obj.active_tape is not None and omni_obj.active_tape.poc_price_vnd > 0 and live_mtc > omni_obj.active_tape.poc_price_vnd * 1.035:
+                exec_tactic_vi = f"Canh sát vùng hỗ trợ VWAP {vwap_px:,.0f}đ / POC {omni_obj.active_tape.poc_price_vnd:,.0f}đ"
+
+        mc_report = run_1000_monte_carlo_stress_test(
+            symbol=sym,
+            exchange=target_sig.exchange,
+            df=df_by_sym[sym],
+            stop_loss_pct=max(0.035, (entry_px - stop_px) / max(1.0, entry_px)),
+            big_wave_target_pct=0.095 if target_sig.exchange != Exchange.HOSE else 0.075,
+        )
+        target_master = round(float(np.clip(target_master + mc_report.score_adjustment * 0.5, 5.0, 98.5)), 1)
+        if not mc_report.stress_passed and risk_profile != "SAN_SONG_MANH_BAO":
+            should_place = False
+            verdict_code = "CHO_THEM"
+            verdict_title = f"MONTE CARLO 1.000 KỊCH BẢN CẢNH BÁO RỦI RO {sym} — Tạm Chờ Cân Bằng"
         if risk_profile == "SAN_SONG_MANH_BAO":
             recent_swing_low = float(df_by_sym[sym]["low"].tail(3).min()) * 0.994
             tight_floor = round_price_to_tick(entry_px * 0.938, target_sig.exchange, direction="down")
@@ -1136,9 +1180,15 @@ class DeepMarketBrain:
         ]
 
         if omni_obj is not None:
+            tape_str = f" | {omni_obj.active_tape.summary_vi}" if omni_obj.active_tape is not None else ""
+            ev_str = f" | {omni_obj.event_shield.summary_vi}" if omni_obj.event_shield is not None else ""
+            macro_str = f" | {omni_obj.macro_compass.summary_vi}" if omni_obj.macro_compass is not None else ""
             reasons.append(
-                f"Trụ cột 5 — Vi Cấu Trúc Sổ Lệnh Cá Mập 3 Tầng: {omni_obj.board.whale_signal_vi} | {omni_obj.pulse_15m.summary_vi} | {omni_obj.sector_wave.summary_vi} | {omni_obj.fundamental.summary_vi}."
+                f"Trụ cột 5 — Chống Spoofing & La Bàn Liên Thị Trường: {omni_obj.board.whale_signal_vi}{tape_str}{ev_str}{macro_str}."
             )
+        reasons.append(
+            f"Trụ cột 6 — Trí Nhớ Tiến Hóa Thompson & 1.000 Kịch Bản Monte Carlo: {mc_report.summary_vi} | Chiến thuật vào lệnh: {exec_tactic_vi}."
+        )
 
         warnings: list[str] = [
             f"Nguyên tắc trung thực định lượng: Không có hệ thống nào thắng tuyệt đối 100% trước thiên nga đen; bộ lọc {total_m} Huyền thoại + {total_f} Công thức Toán + Mắt Thần Đa Tầng loại bỏ >90% nhiễu và tự gài lệnh STOP 3 bậc trên máy chủ DNSE để khóa rủi ro."
@@ -1258,6 +1308,9 @@ class DeepMarketBrain:
             winrate_calibration=target_wr,
             alpha_500=target_a500,
             panel_ml=target_panel,
+            monte_carlo=mc_report,
+            bandit_memory=bandit_snap,
+            execution_tactic_vi=exec_tactic_vi,
             kelly_conviction_tier_vi=kelly_tier_vi,
             symbol_rank=symbol_rank,
             universe_size=total_u,
