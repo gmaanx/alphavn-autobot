@@ -45,6 +45,7 @@ from backend.data.vnstock_service import (
     resolve_symbol_exchange,
 )
 from backend.quant.backtester import BacktestConfig, WalkForwardBacktester
+from backend.quant.barbell_65_35_engine import build_barbell_dual_sleeve_plan
 from backend.quant.deep_brain import DeepMarketBrain
 from backend.quant.derivatives_sniper import VN30FuturesSniperEngine
 from backend.quant.evolution_monte_carlo import GLOBAL_BANDIT_MEMORY
@@ -1332,6 +1333,48 @@ def build_api_router(container: TerminalContainer) -> APIRouter:
     @router.get("/api/audit-logs")
     async def get_audit_logs(limit: int = Query(default=60, ge=1, le=300)) -> dict[str, Any]:
         return {"logs": container.state_store.list_audit_logs(limit=limit)}
+
+    @router.get("/api/v14/barbell")
+    async def get_v14_barbell_dual_sleeve(
+        budget_vnd: float = Query(default=200_000.0, ge=10_000.0),
+    ) -> dict[str, Any]:
+        portfolio = await container.get_active_portfolio()
+        bulk_loaded = container.duckdb_store.load_all_bars_by_symbol(
+            timeframe="1D",
+            limit_per_symbol=260,
+            min_bars=40,
+        )
+        bars_by_sym: dict[str, pd.DataFrame] = {}
+        meta_by_sym = dict(KNOWN_SYMBOL_METADATA)
+        for sym_k, df_k in bulk_loaded.items():
+            if sym_k == "VNINDEX":
+                continue
+            bars_by_sym[sym_k] = df_k
+            meta_by_sym[sym_k] = get_symbol_metadata(sym_k)
+        for u_sym in container.settings.default_universe:
+            if u_sym == "VNINDEX" or u_sym in bars_by_sym:
+                continue
+            df_u = container.data_service.ensure_symbol_history(u_sym, timeframe="1D", min_bars=60)
+            if len(df_u) >= 40:
+                bars_by_sym[u_sym] = df_u
+                meta_by_sym[u_sym] = get_symbol_metadata(u_sym)
+        vni_df = bulk_loaded.get("VNINDEX")
+        if vni_df is None or len(vni_df) < 40:
+            vni_df = container.data_service.ensure_symbol_history("VNINDEX", timeframe="1D", min_bars=60)
+        eff_nav = portfolio.nav_vnd if container.is_live_broker_active() and portfolio.nav_vnd >= 10_000.0 else budget_vnd
+        eff_cash = portfolio.cash_vnd if container.is_live_broker_active() else budget_vnd
+        barbell = await asyncio.to_thread(
+            build_barbell_dual_sleeve_plan,
+            eff_nav,
+            eff_cash,
+            bars_by_sym,
+            meta_by_sym,
+            vni_df,
+            portfolio.holdings,
+            container.state_store,
+            container.market_intel if container.is_live_broker_active() else None,
+        )
+        return {"barbell": barbell.model_dump(mode="json")}
 
     @router.websocket("/ws/stream")
     async def websocket_stream(websocket: WebSocket) -> None:

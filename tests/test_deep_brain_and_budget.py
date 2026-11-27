@@ -64,6 +64,13 @@ def test_500k_micro_budget_world_masters_autopilot_and_sell_advisor(tmp_path: Pa
         assert ml_st.status_code == 200
         v13_cmp = client.get("/api/v13/compass")
         assert v13_cmp.status_code == 200
+        v14_bb = client.get("/api/v14/barbell?budget_vnd=200000")
+        assert v14_bb.status_code == 200
+        bb_json = v14_bb.json()["barbell"]
+        assert bb_json["rocket_target_pct"] == 68.0
+        assert bb_json["reserve_target_pct"] == 32.0
+        assert bb_json["rocket_sleeve"]["expected_gain_pct"] >= 10.0
+        assert 3.0 <= bb_json["reserve_sleeve"]["expected_gain_pct"] <= 8.0
         assert 15.0 <= dec1["confluence_win_prob_pct"] <= 96.0
 
         aggr_res = client.post(
@@ -112,6 +119,9 @@ def test_500k_micro_budget_world_masters_autopilot_and_sell_advisor(tmp_path: Pa
         auto_plan = auto_res.json()["plan"]
         assert auto_plan["best_pick"]["symbol"] in ("HPG", "SSI", "SHB", "FPT")
         assert len(auto_plan["watchlist_candidates"]) >= 1
+        assert auto_plan["barbell_plan"] is not None
+        assert auto_plan["barbell_plan"]["rocket_target_pct"] == 68.0
+        assert auto_plan["barbell_plan"]["reserve_target_pct"] == 32.0
 
         sell_unsettled = client.post(
             "/api/advisor/sell-check",

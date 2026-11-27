@@ -78,7 +78,10 @@ def score_deterministic_factors(row: pd.Series) -> tuple[float, list[SignalFacto
     osc_score = _clamp((osc_raw + 1.0) * 50.0)
 
     atr_z = _safe_float(row.get("atr_regime_zscore"), 0.0)
-    vol_regime_score = _clamp(75.0 - abs(atr_z - 0.15) * 22.0)
+    if momentum_score >= 60.0 and rel_vol >= 1.15 and -0.4 <= atr_z <= 1.8:
+        vol_regime_score = _clamp(80.0 - max(0.0, atr_z - 1.2) * 14.0)
+    else:
+        vol_regime_score = _clamp(75.0 - abs(atr_z - 0.25) * 18.0)
 
     body_ratio = _safe_float(row.get("candle_body_to_range"), 0.0)
     wick_skew = _safe_float(row.get("candle_wick_skew"), 0.0)

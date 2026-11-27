@@ -88,6 +88,7 @@ class PanelMLTrainingSummary(BaseModel):
     oos_brier_score: float = 0.22
     oos_top_decile_t25_win_rate_pct: float = 55.0
     oos_top_decile_explosive_hit_pct: float = 35.0
+    oos_top_decile_super10_hit_pct: float = 22.0
     oos_ci95_win_low_pct: float = 50.0
     oos_ci95_win_high_pct: float = 60.0
     conformal_alpha_level: float = 0.10
@@ -110,6 +111,8 @@ class PanelMLStockPrediction(BaseModel):
     spring_head_prob_pct: float = 50.0
     calibrated_win_prob_pct: float = 55.0
     explosive_hit_prob_pct: float = 35.0
+    super_surge_10pct_prob_pct: float = 25.0
+    daily_atr_pct: float = 2.5
     conformal_lower_90_pct: float = 45.0
     conformal_upper_90_pct: float = 65.0
     conformal_interval_width_pct: float = 20.0
@@ -286,12 +289,14 @@ def _extract_single_symbol_frame(
         h_arr = h.to_numpy(dtype=float)
         l_arr = l.to_numpy(dtype=float)
         n_bars = len(c_arr)
-        horizon = 8
+        horizon = 10
         y_explosive = np.full(n_bars, np.nan, dtype=float)
         y_t25_win = np.full(n_bars, np.nan, dtype=float)
         y_spring = np.full(n_bars, np.nan, dtype=float)
+        y_super_10pct = np.full(n_bars, np.nan, dtype=float)
 
         tp_thr = 0.075 if band_lim >= 0.10 else 0.060
+        super_10_thr = 0.10
         lock_win_thr = 0.030
         sl_post_t25 = -0.052
 
@@ -302,16 +307,21 @@ def _extract_single_symbol_frame(
             hit_sl_post_t25 = False
             hit_lock_win = False
             hit_explosive = False
+            hit_super_10 = False
             best_post_t25_ret = -1.0
             for step in range(3, horizon + 1):
                 lo_ret = (l_arr[idx + step] - entry) / entry - 0.0016
                 hi_ret = (h_arr[idx + step] - entry) / entry - 0.0016
                 best_post_t25_ret = max(best_post_t25_ret, hi_ret)
-                if hi_ret >= tp_thr and not hit_sl_post_t25:
+                if hi_ret >= super_10_thr and not hit_sl_post_t25:
+                    hit_super_10 = True
                     hit_explosive = True
                     hit_lock_win = True
                     break
-                if hi_ret >= lock_win_thr and not hit_sl_post_t25:
+                if step <= 8 and hi_ret >= tp_thr and not hit_sl_post_t25:
+                    hit_explosive = True
+                    hit_lock_win = True
+                if step <= 8 and hi_ret >= lock_win_thr and not hit_sl_post_t25:
                     hit_lock_win = True
                 if lo_ret <= sl_post_t25 and not hit_lock_win:
                     hit_sl_post_t25 = True
@@ -322,14 +332,17 @@ def _extract_single_symbol_frame(
             win_t25 = hit_lock_win or ((not hit_sl_post_t25) and (close_t3_ret >= 0.012 or close_t5_ret >= 0.012))
             explosive_win = hit_explosive or ((not hit_sl_post_t25) and best_post_t25_ret >= tp_thr)
             spring_win = win_t25 and best_post_t25_ret >= 0.045
+            super_10_win = hit_super_10 or ((not hit_sl_post_t25) and best_post_t25_ret >= super_10_thr)
 
             y_t25_win[idx] = 1.0 if win_t25 else 0.0
             y_explosive[idx] = 1.0 if explosive_win else 0.0
             y_spring[idx] = 1.0 if spring_win else 0.0
+            y_super_10pct[idx] = 1.0 if super_10_win else 0.0
 
         feat_df["y_t25_win"] = y_t25_win
         feat_df["y_explosive"] = y_explosive
         feat_df["y_spring"] = y_spring
+        feat_df["y_super_10pct"] = y_super_10pct
 
     return feat_df.iloc[22:].copy()
 
@@ -481,6 +494,9 @@ class CrossSectionalPanelStacker:
         y_tr_spr = tr_df["y_spring"].astype(int).to_numpy()
         y_cal_spr = cal_df["y_spring"].astype(int).to_numpy()
 
+        y_tr_sup10 = tr_df["y_super_10pct"].fillna(0.0).astype(int).to_numpy()
+        y_te_sup10 = te_df["y_super_10pct"].fillna(0.0).astype(int).to_numpy()
+
         log_clf = LogisticRegression(C=0.4, class_weight="balanced", max_iter=300, random_state=42)
         lgbm_clf = LGBMClassifier(
             n_estimators=160,
@@ -552,6 +568,26 @@ class CrossSectionalPanelStacker:
         )
         exp_lgbm.fit(x_tr, y_tr_exp)
         spr_lgbm.fit(x_tr, y_tr_spr)
+
+        super10_lgbm = LGBMClassifier(
+            n_estimators=150,
+            learning_rate=0.045,
+            num_leaves=21,
+            max_depth=5,
+            min_child_samples=35,
+            subsample=0.80,
+            colsample_bytree=0.75,
+            reg_alpha=1.2,
+            reg_lambda=2.2,
+            class_weight="balanced",
+            random_state=303,
+            n_jobs=2,
+            verbosity=-1,
+        )
+        if len(np.unique(y_tr_sup10)) >= 2:
+            super10_lgbm.fit(x_tr, y_tr_sup10)
+        else:
+            super10_lgbm.fit(x_tr, y_tr_exp)
 
         p_cal_log = log_clf.predict_proba(x_cal)[:, 1]
         p_cal_lgb = lgbm_clf.predict_proba(x_cal)[:, 1]
@@ -661,6 +697,10 @@ class CrossSectionalPanelStacker:
             reverse=True,
         )[:12]
 
+        p_te_sup10 = super10_lgbm.predict_proba(x_te)[:, 1]
+        top_sup_idx = np.argsort(p_te_sup10)[-top_k_te:]
+        oos_sup10_hit = float(np.mean(y_te_sup10[top_sup_idx]) * 100.0) if len(top_sup_idx) > 0 else 20.0
+
         summary = PanelMLTrainingSummary(
             trained_at=datetime.now(tz=ICT_TZ).isoformat(),
             total_panel_rows=total_raw_rows,
@@ -676,6 +716,7 @@ class CrossSectionalPanelStacker:
             oos_brier_score=best_cmp.brier_score,
             oos_top_decile_t25_win_rate_pct=best_cmp.top_decile_win_rate_pct,
             oos_top_decile_explosive_hit_pct=best_cmp.top_decile_explosive_rate_pct,
+            oos_top_decile_super10_hit_pct=round(oos_sup10_hit, 2),
             oos_ci95_win_low_pct=round(ci_low, 2),
             oos_ci95_win_high_pct=round(ci_high, 2),
             conformal_alpha_level=alpha_lvl,
@@ -694,6 +735,7 @@ class CrossSectionalPanelStacker:
             "et_clf": et_clf,
             "exp_lgbm": exp_lgbm,
             "spr_lgbm": spr_lgbm,
+            "super10_lgbm": super10_lgbm,
             "stack_weights": stack_weights,
             "exp_weights": exp_weights,
             "platt_cal": platt_cal,
@@ -774,6 +816,8 @@ class CrossSectionalPanelStacker:
         p_et = bundle["et_clf"].predict_proba(x_live)[:, 1]
         p_exp_b = bundle["exp_lgbm"].predict_proba(x_live)[:, 1]
         p_spr_b = bundle["spr_lgbm"].predict_proba(x_live)[:, 1]
+        sup10_m = bundle.get("super10_lgbm")
+        p_sup10_b = sup10_m.predict_proba(x_live)[:, 1] if sup10_m is not None else p_exp_b * 0.75
 
         stack_x = np.column_stack([p_log, p_lgb, p_hgb, p_et, p_exp_b, p_spr_b])
         st_w = np.asarray(bundle.get("stack_weights", [0.06, 0.34, 0.32, 0.12, 0.10, 0.06]), dtype=float)
@@ -791,6 +835,8 @@ class CrossSectionalPanelStacker:
             sym = str(row["symbol"])
             brk_p = float(p_exp_b[i] * 100.0)
             spr_p = float(p_spr_b[i] * 100.0)
+            sup10_p = float(np.clip(p_sup10_b[i] * 100.0, 2.0, 94.0))
+            atr_d_pct = float(row["atr_pct_14"] * 100.0)
             cal_p = float(np.clip(p_win_cal[i] * 100.0, 5.0, 95.0))
             exp_p = float(np.clip(0.55 * p_exp_meta[i] * 100.0 + 0.45 * brk_p, 4.0, 92.0))
 
@@ -852,6 +898,8 @@ class CrossSectionalPanelStacker:
                 spring_head_prob_pct=round(spr_p, 1),
                 calibrated_win_prob_pct=round(cal_p, 1),
                 explosive_hit_prob_pct=round(exp_p, 1),
+                super_surge_10pct_prob_pct=round(sup10_p, 1),
+                daily_atr_pct=round(atr_d_pct, 2),
                 conformal_lower_90_pct=round(low_90, 1),
                 conformal_upper_90_pct=round(up_90, 1),
                 conformal_interval_width_pct=round(up_90 - low_90, 1),

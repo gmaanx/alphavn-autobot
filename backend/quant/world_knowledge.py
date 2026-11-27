@@ -1139,6 +1139,7 @@ def evaluate_when_to_sell_position(
     quantity: int = 10,
     days_held: int = 3,
     rs_rating: int = 60,
+    sleeve_mode: Literal["ROCKET_10_25", "INCOME_RESERVE"] = "ROCKET_10_25",
 ) -> PositionExitAdvice:
     world = evaluate_world_masters(df, rs_rating=rs_rating)
     c = df["close"].to_numpy(dtype=float)
@@ -1149,16 +1150,32 @@ def evaluate_when_to_sell_position(
     gross_pct = ((last_px - buy_price_vnd) / buy_price_vnd) * 100.0 if buy_price_vnd > 0 else 0.0
     net_pnl = (last_px * 0.9987 - buy_price_vnd * 1.0003) * quantity
 
-    hard_stop = round(buy_price_vnd * 0.940 / 50.0) * 50.0
-    smart_trailing = round(
-        max(
-            hard_stop,
-            min(world.chandelier_trailing_stop_vnd, last_px * 0.985),
-            buy_price_vnd * 1.006 if gross_pct >= 4.5 else hard_stop,
-        )
-        / 50.0
-    ) * 50.0
-    next_target = round(max(buy_price_vnd * 1.12, world.asymmetric_upside_target_vnd) / 50.0) * 50.0
+    if sleeve_mode == "INCOME_RESERVE":
+        hard_stop = round(buy_price_vnd * 0.960 / 50.0) * 50.0
+        smart_trailing = round(
+            max(
+                hard_stop,
+                min(world.chandelier_trailing_stop_vnd, last_px * 0.988),
+                buy_price_vnd * 1.005 if gross_pct >= 2.2 else hard_stop,
+            )
+            / 50.0
+        ) * 50.0
+        next_target = round(max(buy_price_vnd * 1.045, min(buy_price_vnd * 1.065, world.asymmetric_upside_target_vnd)) / 50.0) * 50.0
+    else:
+        hard_stop = round(buy_price_vnd * 0.940 / 50.0) * 50.0
+        if gross_pct >= 10.5:
+            smart_trailing = round(
+                max(
+                    buy_price_vnd * 1.065,
+                    min(world.chandelier_trailing_stop_vnd, last_px * 0.985),
+                )
+                / 50.0
+            ) * 50.0
+        elif gross_pct >= 4.5:
+            smart_trailing = round((buy_price_vnd * 1.008) / 50.0) * 50.0
+        else:
+            smart_trailing = hard_stop
+        next_target = round(max(buy_price_vnd * 1.135, world.asymmetric_upside_target_vnd) / 50.0) * 50.0
 
     reasons: list[str] = []
 
@@ -1191,7 +1208,7 @@ def evaluate_when_to_sell_position(
         reasons.append(
             f"Giá hiện tại ({last_px:,.0f}đ) đã xuyên thủng ngưỡng bảo vệ vốn Minervini ({hard_stop:,.0f}đ) hoặc rơi vào Giai đoạn 4 suy thoái."
         )
-        reasons.append("Bài học sống còn của Hội đồng 104 Huyền thoại: Cắt lỗ khi còn nhỏ để giữ tiền cho cơ hội thắng lớn kế tiếp.")
+        reasons.append("Bài học sống còn của Hội đồng Huyền thoại: Cắt lỗ khi còn nhỏ để giữ tiền cho cơ hội thắng lớn kế tiếp.")
         return PositionExitAdvice(
             symbol=symbol.upper(),
             buy_price_vnd=buy_price_vnd,
@@ -1210,11 +1227,57 @@ def evaluate_when_to_sell_position(
             reasons_vi=reasons,
         )
 
-    if gross_pct >= 4.0 and (last_px <= world.chandelier_trailing_stop_vnd or world.weinstein_stage in (3, 4)):
+    if sleeve_mode == "INCOME_RESERVE":
+        if gross_pct >= 3.6:
+            reasons.append(
+                f"Ngăn Dự Phòng Lắt Nhắt (32% vốn) đã đạt mục tiêu thu hoạch nhanh ({gross_pct:+.2f}% >= +3.6%)."
+            )
+            reasons.append("Kỷ luật Tạ Đôi v14.0: Đút túi tiền mặt ngay lập tức và xoay vòng sang kèo mới trong 60 giây để lãi kép liên hoàn.")
+            return PositionExitAdvice(
+                symbol=symbol.upper(),
+                buy_price_vnd=buy_price_vnd,
+                current_price_vnd=last_px,
+                quantity=quantity,
+                days_held=days_held,
+                settled_t25=True,
+                gross_pnl_pct=round(gross_pct, 2),
+                net_pnl_vnd=round(net_pnl, 0),
+                action_code="CHOT_LOI_TOAN_BO",
+                headline_vi=f"CHỐT LỜI NGĂN DỰ PHÒNG — Đút Túi Lắt Nhắt & Đảo Hàng 60s ({gross_pct:+.2f}% / {net_pnl:+,.0f}đ)",
+                instruction_vi=f"BÁN LO toàn bộ {quantity} cp {symbol.upper()} quanh {last_px:,.0f}đ để thu hoạch lãi nhanh và xoay vòng.",
+                trailing_stop_vnd=smart_trailing,
+                hard_stop_vnd=hard_stop,
+                next_profit_target_vnd=next_target,
+                reasons_vi=reasons,
+            )
+        if days_held >= 4 and gross_pct < 1.5 and world.elder_impulse_color != "GREEN":
+            reasons.append(
+                f"Ngăn Dự Phòng đã giữ {days_held} phiên nhưng chỉ nhích {gross_pct:+.2f}% (< +1.5%) — vi phạm tốc độ quay vòng vốn."
+            )
+            reasons.append("Thu hồi tiền mặt ngay để đảo sang cổ phiếu có xung lực dòng tiền mạnh hơn.")
+            return PositionExitAdvice(
+                symbol=symbol.upper(),
+                buy_price_vnd=buy_price_vnd,
+                current_price_vnd=last_px,
+                quantity=quantity,
+                days_held=days_held,
+                settled_t25=True,
+                gross_pnl_pct=round(gross_pct, 2),
+                net_pnl_vnd=round(net_pnl, 0),
+                action_code="CHOT_LOI_TOAN_BO",
+                headline_vi=f"ĐẢO VỐN NGĂN DỰ PHÒNG (TIME-STOP 4 PHIÊN) — Xoay Sang Kèo Nhanh Hơn ({gross_pct:+.2f}%)",
+                instruction_vi=f"BÁN toàn bộ {quantity} cp {symbol.upper()} quanh {last_px:,.0f}đ để giải phóng vốn dự phòng.",
+                trailing_stop_vnd=smart_trailing,
+                hard_stop_vnd=hard_stop,
+                next_profit_target_vnd=next_target,
+                reasons_vi=reasons,
+            )
+
+    if gross_pct >= 10.5 and (last_px <= world.chandelier_trailing_stop_vnd or world.weinstein_stage in (3, 4)):
         reasons.append(
-            f"Cổ phiếu đã tăng nhưng vừa quay đầu gãy mốc khóa lãi Đèn chùm Chandelier ({world.chandelier_trailing_stop_vnd:,.0f}đ) hoặc chuyển sang Giai đoạn 3 phân phối."
+            f"Ngăn Tên Lửa đã vượt ngưỡng đại sóng >+10% ({gross_pct:+.2f}%) và vừa chạm mốc khóa lãi Chandelier ({world.chandelier_trailing_stop_vnd:,.0f}đ) hoặc sang Giai đoạn 3."
         )
-        reasons.append("Chốt lời ngay lúc này giúp bạn giữ trọn thành quả trước khi cổ phiếu trả lại hết lãi.")
+        reasons.append("Khóa trọn thành quả đại sóng >10% vào túi trước khi thị trường điều chỉnh.")
         return PositionExitAdvice(
             symbol=symbol.upper(),
             buy_price_vnd=buy_price_vnd,
@@ -1225,21 +1288,21 @@ def evaluate_when_to_sell_position(
             gross_pnl_pct=round(gross_pct, 2),
             net_pnl_vnd=round(net_pnl, 0),
             action_code="CHOT_LOI_TOAN_BO",
-            headline_vi=f"BÁN CHỐT LỜI TOÀN BỘ — Khóa Tiền Thắng Vào Túi ({gross_pct:+.2f}% / {net_pnl:+,.0f}đ)",
-            instruction_vi=f"Đặt lệnh BÁN LO toàn bộ {quantity} cp {symbol.upper()} quanh {last_px:,.0f}đ để thu tiền lãi về.",
+            headline_vi=f"BÁN KHÓA ĐẠI SÓNG >10% — Thu Trọn Lãi Lớn Vào Túi ({gross_pct:+.2f}% / {net_pnl:+,.0f}đ)",
+            instruction_vi=f"Đặt lệnh BÁN LO toàn bộ {quantity} cp {symbol.upper()} quanh {last_px:,.0f}đ để khóa đại sóng.",
             trailing_stop_vnd=smart_trailing,
             hard_stop_vnd=hard_stop,
             next_profit_target_vnd=next_target,
             reasons_vi=reasons,
         )
 
-    if gross_pct >= 12.0 and rsi_now >= 76.0:
+    if gross_pct >= 14.0 and rsi_now >= 78.0:
         half_qty = max(1, quantity // 2)
         reasons.append(
-            f"Bạn đang lãi đậm ({gross_pct:+.2f}%) và chỉ báo RSI đạt {rsi_now:.1f} (quá nóng ngắn hạn)."
+            f"Ngăn Tên Lửa đang lãi cực đậm ({gross_pct:+.2f}%) và chỉ báo RSI đạt {rsi_now:.1f} (hưng phấn cao độ)."
         )
         reasons.append(
-            f"Chiến thuật của Mark Minervini: Bán chốt lời 1/2 ({half_qty} cp) đút túi chắc thắng, giữ 1/2 còn lại gồng tiếp với chặn lãi {smart_trailing:,.0f}đ!"
+            f"Chiến thuật Mark Minervini & Dan Zanger: Chốt lời 1/2 ({half_qty} cp) đút túi đại sóng, giữ 1/2 còn lại gồng tiếp hướng tới +20%..+25% với chặn lãi {smart_trailing:,.0f}đ!"
         )
         return PositionExitAdvice(
             symbol=symbol.upper(),
@@ -1251,8 +1314,33 @@ def evaluate_when_to_sell_position(
             gross_pnl_pct=round(gross_pct, 2),
             net_pnl_vnd=round(net_pnl, 0),
             action_code="CHOT_LOI_MOT_NUA",
-            headline_vi=f"CHỐT LỜI 1/2 ({half_qty} CP) — Nửa Còn Lại Gồng Tiếp Ăn Trọn Sóng!",
-            instruction_vi=f"Bán {half_qty} cp {symbol.upper()} quanh {last_px:,.0f}đ khóa lãi; phần còn lại chỉ bán nếu thủng {smart_trailing:,.0f}đ.",
+            headline_vi=f"CHỐT LỜI 1/2 ĐẠI SÓNG ({half_qty} CP) — Nửa Còn Lại Gồng Tới +20%..+25%!",
+            instruction_vi=f"Bán {half_qty} cp {symbol.upper()} quanh {last_px:,.0f}đ khóa lãi; phần còn lại gồng tiếp với chặn lãi {smart_trailing:,.0f}đ.",
+            trailing_stop_vnd=smart_trailing,
+            hard_stop_vnd=hard_stop,
+            next_profit_target_vnd=next_target,
+            reasons_vi=reasons,
+        )
+
+    if days_held >= 5 and -2.8 <= gross_pct < 3.0 and world.elder_impulse_color != "GREEN":
+        reasons.append(
+            f"Luật Time-Stop 5 Phiên của Dan Zanger: Đã giữ {days_held} ngày làm việc nhưng cổ phiếu chỉ bò ngang ({gross_pct:+.2f}% < +3.0%) và thiếu xung lực xanh."
+        )
+        reasons.append(
+            "Siêu cổ phiếu thật sự phải nổ ngay sau điểm mua — kiên quyết trảm mã rùa bò để lấy tiền múc siêu cổ Tên Lửa mới!"
+        )
+        return PositionExitAdvice(
+            symbol=symbol.upper(),
+            buy_price_vnd=buy_price_vnd,
+            current_price_vnd=last_px,
+            quantity=quantity,
+            days_held=days_held,
+            settled_t25=True,
+            gross_pnl_pct=round(gross_pct, 2),
+            net_pnl_vnd=round(net_pnl, 0),
+            action_code="CHOT_LOI_TOAN_BO",
+            headline_vi=f"TIME-STOP 5 PHIÊN TRẢM RÙA BÒ — Đảo Vốn Sang Tên Lửa Mới ({gross_pct:+.2f}%)",
+            instruction_vi=f"BÁN toàn bộ {quantity} cp {symbol.upper()} quanh {last_px:,.0f}đ để thu hồi vốn xoay sang siêu cổ bùng nổ.",
             trailing_stop_vnd=smart_trailing,
             hard_stop_vnd=hard_stop,
             next_profit_target_vnd=next_target,

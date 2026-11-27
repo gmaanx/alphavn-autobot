@@ -22,6 +22,7 @@ from backend.data.vnstock_service import (
     get_symbol_metadata,
     resolve_symbol_exchange,
 )
+from backend.quant.barbell_65_35_engine import build_barbell_dual_sleeve_plan
 from backend.quant.deep_brain import DeepMarketBrain
 from backend.quant.derivatives_sniper import VN30FuturesSniperEngine
 from backend.quant.evolution_monte_carlo import GLOBAL_BANDIT_MEMORY
@@ -109,6 +110,9 @@ class TelegramControllerBot:
                 [
                     {"text": "🔎 Quét Toàn Sàn 3 Sàn", "callback_data": "cb:scan"},
                     {"text": "🧠 Siêu Não 500 Alpha & ML", "callback_data": "cb:ml_status"},
+                ],
+                [
+                    {"text": "🚀 Tạ Đôi: Tên Lửa >10% + Dự Phòng", "callback_data": "cb:barbell"},
                 ],
                 [
                     {"text": "🏆 Đấu Trường Phái Sinh", "callback_data": "cb:futures"},
@@ -715,6 +719,57 @@ class TelegramControllerBot:
         lines.append("\n🛡️ Chế độ thực thi: Chống Spoofing bằng Băng khớp lệnh thật [BU/SD] + Chặn bẫy chia cổ tức giấy 60–90 ngày + Chống FOMO 09:15–09:30 đón lõng VWAP + Đảo hàng 60 giây.")
         return "\n".join(lines)
 
+    async def _build_v14_barbell_text(self) -> str:
+        portfolio = await self.dnse_adapter.sync_live_state(force=True)
+        def _calc_bb() -> Any:
+            bars_map: dict[str, pd.DataFrame] = {}
+            meta_map = dict(KNOWN_SYMBOL_METADATA)
+            vni: pd.DataFrame | None = None
+            if self.duckdb_store is not None:
+                loaded = self.duckdb_store.load_all_bars_by_symbol(timeframe="1D", limit_per_symbol=260, min_bars=40)
+                vni = loaded.get("VNINDEX")
+                for k, df_k in loaded.items():
+                    if k != "VNINDEX":
+                        bars_map[k] = df_k
+                        meta_map[k] = get_symbol_metadata(k)
+            eff_nav = max(portfolio.nav_vnd, 200_000.0)
+            return build_barbell_dual_sleeve_plan(
+                total_budget_vnd=eff_nav,
+                available_cash_vnd=portfolio.cash_vnd,
+                bars_by_symbol=bars_map,
+                meta_by_symbol=meta_map,
+                vnindex_df=vni,
+                current_holdings=portfolio.holdings,
+                state_store=self.state_store,
+                market_intel=self.market_intel,
+            )
+
+        bb = await asyncio.to_thread(_calc_bb)
+        rk = bb.rocket_sleeve
+        rv = bb.reserve_sleeve
+        prio_vi = "NGĂN 1 — MŨI GIÁO TÊN LỬA (>10%)" if bb.next_priority_sleeve == "ROCKET_10_25" else "NGĂN 2 — DỰ PHÒNG LẮT NHẮT (+3.6%..+5%)"
+        lines = [
+            "🚀 CHIẾN LƯỢC TẠ ĐÔI v14.0 — TÊN LỬA ĐẠI SÓNG >10% + KHOẢN DỰ PHÒNG LẮT NHẮT",
+            f"• Tổng NAV tham chiếu: {bb.total_nav_or_budget_vnd:,.0f} đ | Tiền mặt rảnh: {bb.available_cash_vnd:,.0f} đ",
+            f"• Đã giải ngân Ngăn Tên Lửa: {bb.rocket_current_deployed_vnd:,.0f} đ | Ngăn Dự Phòng: {bb.reserve_current_deployed_vnd:,.0f} đ",
+            f"• Ưu tiên đạn cho lệnh MUA kế tiếp: {prio_vi}",
+            "",
+            f"🔥 1. NGĂN TÊN LỬA (68% VỐN ~ {rk.allocated_budget_vnd:,.0f} đ) — SĂN ĐẠI SÓNG >10%..25%:",
+            f"  • Ứng viên số #1: {rk.symbol} ({rk.exchange.value} — {rk.company_name})",
+            f"  • Dự kiến mua: {rk.recommended_shares} cp @ ~{rk.entry_price_vnd:,.0f} đ",
+            f"  • Đích chốt đại sóng: {rk.take_profit_target_vnd:,.0f} đ (+{rk.expected_gain_pct:.1f}%) | Cắt lỗ: {rk.stop_loss_vnd:,.0f} đ",
+            f"  • Độ nhạy ATR: {rk.daily_atr_pct:.2f}%/ngày | AI dự báo nổ >=+10%: {rk.super_surge_10pct_prob_pct:.1f}% (Thắng T+2.5: {rk.calibrated_win_prob_pct:.1f}%)",
+            f"  • Luật thép: {rk.exit_rule_vi}",
+            "",
+            f"💰 2. NGĂN DỰ PHÒNG NUÔI QUÂN (32% VỐN ~ {rv.allocated_budget_vnd:,.0f} đ) — ĂN NHANH LẮT NHẮT +3.6%..+5%:",
+            f"  • Ứng viên số #1: {rv.symbol} ({rv.exchange.value} — {rv.company_name})",
+            f"  • Dự kiến mua: {rv.recommended_shares} cp @ ~{rv.entry_price_vnd:,.0f} đ",
+            f"  • Đích thu hoạch nhanh: {rv.take_profit_target_vnd:,.0f} đ (+{rv.expected_gain_pct:.1f}%) | Cắt lỗ chặt: {rv.stop_loss_vnd:,.0f} đ",
+            f"  • Xác suất thắng T+2.5: {rv.calibrated_win_prob_pct:.1f}% | Biên ATR êm: {rv.daily_atr_pct:.2f}%/ngày",
+            f"  • Luật thép: {rv.exit_rule_vi}",
+        ]
+        return "\n".join(lines)
+
     async def _build_ml_panel_text(self) -> str:
         sm = GLOBAL_PANEL_STACKER.get_summary()
         lines = [
@@ -882,6 +937,9 @@ class TelegramControllerBot:
             elif cb_data == "cb:vimo":
                 txt = await self._build_v13_compass_text()
                 await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
+            elif cb_data == "cb:barbell":
+                txt = await self._build_v14_barbell_text()
+                await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
             elif cb_data == "cb:futures":
                 await self._handle_futures_tournament(chat_id)
             elif cb_data.startswith("cb:ask_fut:"):
@@ -1034,6 +1092,9 @@ class TelegramControllerBot:
             await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
         elif cmd in ("/vimo", "/compass", "/thompson", "/monte"):
             txt = await self._build_v13_compass_text()
+            await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
+        elif cmd in ("/tadoi", "/barbell", "/duphong"):
+            txt = await self._build_v14_barbell_text()
             await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
         elif cmd in ("/phaisinh", "/ps", "/futures"):
             await self._handle_futures_tournament(chat_id)

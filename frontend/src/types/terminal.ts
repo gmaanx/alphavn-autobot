@@ -796,6 +796,8 @@ export interface PanelMLStockPrediction {
   spring_head_prob_pct: number;
   calibrated_win_prob_pct: number;
   explosive_hit_prob_pct: number;
+  super_surge_10pct_prob_pct?: number;
+  daily_atr_pct?: number;
   conformal_lower_90_pct: number;
   conformal_upper_90_pct: number;
   conformal_interval_width_pct: number;
@@ -894,6 +896,43 @@ export interface FinalOrderDecision {
   compute_latency_ms: number;
 }
 
+export interface BarbellSleeveRecommendation {
+  sleeve_code: "ROCKET_10_25" | "INCOME_RESERVE";
+  sleeve_title_vi: string;
+  allocation_pct: number;
+  allocated_budget_vnd: number;
+  symbol: string;
+  company_name: string;
+  exchange: ExchangeCode;
+  sector: string;
+  actionable: boolean;
+  recommended_shares: number;
+  entry_price_vnd: number;
+  stop_loss_vnd: number;
+  take_profit_target_vnd: number;
+  expected_gain_pct: number;
+  daily_atr_pct: number;
+  super_surge_10pct_prob_pct: number;
+  calibrated_win_prob_pct: number;
+  exit_rule_vi: string;
+  rationale_vi: string;
+}
+
+export interface BarbellDualSleevePlan {
+  total_nav_or_budget_vnd: number;
+  available_cash_vnd: number;
+  rocket_target_pct: number;
+  reserve_target_pct: number;
+  rocket_current_deployed_vnd: number;
+  reserve_current_deployed_vnd: number;
+  rocket_remaining_budget_vnd: number;
+  reserve_remaining_budget_vnd: number;
+  next_priority_sleeve: "ROCKET_10_25" | "INCOME_RESERVE";
+  rocket_sleeve: BarbellSleeveRecommendation;
+  reserve_sleeve: BarbellSleeveRecommendation;
+  strategy_summary_vi: string;
+}
+
 export interface BeginnerAutopilotPlan {
   budget_vnd: number;
   capital_pacing_mode_vi?: string;
@@ -903,5 +942,6 @@ export interface BeginnerAutopilotPlan {
   best_pick: FinalOrderDecision;
   watchlist_candidates: PeerComparisonItem[];
   holding_sell_advices: PositionExitAdvice[];
+  barbell_plan?: BarbellDualSleevePlan | null;
   compute_latency_ms: number;
 }

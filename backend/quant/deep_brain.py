@@ -19,6 +19,12 @@ from backend.core.models import Exchange, TickerHoldingBreakdown
 from backend.core.vn_rules import BOARD_LOT_SIZE, ICT_TZ, round_lot_quantity, round_price_to_tick
 from backend.data.market_intel_service import MarketIntelligenceService, SymbolOmniIntel
 from backend.quant.alpha_500_engine import Alpha500Synthesis, evaluate_alpha_500_ecosystem
+from backend.quant.barbell_65_35_engine import (
+    BarbellDualSleevePlan,
+    build_barbell_dual_sleeve_plan,
+    estimate_business_days_held,
+    load_holding_sleeve_map,
+)
 from backend.quant.evolution_monte_carlo import (
     BlockBootstrapMonteCarloReport,
     GLOBAL_BANDIT_MEMORY,
@@ -165,6 +171,7 @@ class BeginnerAutopilotPlan(BaseModel):
     best_pick: FinalOrderDecision
     watchlist_candidates: list[PeerComparisonItem] = Field(default_factory=list)
     holding_sell_advices: list[PositionExitAdvice] = Field(default_factory=list)
+    barbell_plan: BarbellDualSleevePlan | None = None
     compute_latency_ms: float
 
 
@@ -780,6 +787,11 @@ class DeepMarketBrain:
                 raw_master += 3.2
             elif a500_k.smart_money_phase == "PHA_RU_BO_CAN_CUNG":
                 raw_master += 2.0
+            if risk_profile == "SAN_SONG_MANH_BAO" and p_ml is not None:
+                if p_ml.daily_atr_pct >= 2.35 and not a500_k.distribution_veto:
+                    raw_master += min(5.5, (p_ml.super_surge_10pct_prob_pct - 35.0) * 0.08 + (3.2 if sig_k.exchange == Exchange.UPCOM else (2.0 if sig_k.exchange == Exchange.HNX else 0.8)))
+                elif p_ml.daily_atr_pct < 1.55 and sig_k.exchange == Exchange.HOSE:
+                    raw_master -= 4.2
             if world_k.weinstein_stage == 4 or world_k.elder_impulse_color == "RED":
                 raw_master -= 10.0
             if math_k.vpin_order_toxicity > 0.68:
@@ -1409,14 +1421,31 @@ class DeepMarketBrain:
                 f"Theo kỷ luật của {tot_m} Huyền thoại thế giới: Khi thị trường chung suy yếu, đứng ngoài 100% giúp bảo toàn nguyên vẹn {budget_vnd:,.0f}đ để đón con sóng lớn kế tiếp!"
             )
 
+        state_ref = market_intel.state_store if market_intel is not None else None
+        sleeve_map = load_holding_sleeve_map(state_ref)
+        held_mkt_val = sum(h.market_value_vnd for h in current_holdings if h.total_qty > 0)
+        barbell_obj = build_barbell_dual_sleeve_plan(
+            total_budget_vnd=budget_vnd + held_mkt_val,
+            available_cash_vnd=budget_vnd,
+            bars_by_symbol=bars_by_symbol,
+            meta_by_symbol=meta_by_symbol,
+            vnindex_df=vnindex_df,
+            current_holdings=current_holdings,
+            state_store=state_ref,
+            market_intel=market_intel if enable_live_intel else None,
+        )
+
         sell_advices: list[PositionExitAdvice] = []
         for h in current_holdings:
             if h.total_qty <= 0 or h.symbol not in bars_by_symbol:
                 continue
             settled_flag = h.sellable_qty > 0
-            approx_days = 3 if settled_flag else (2 if h.pending_t2 > 0 else (1 if h.pending_t1 > 0 else 0))
+            approx_days = estimate_business_days_held(
+                state_ref, h.symbol, settled_flag, h.pending_t2, h.pending_t1
+            )
             peer_match = next((p for p in best_decision.top_alternatives if p.symbol == h.symbol), None)
             rs_val = peer_match.rs_rating if peer_match else 55
+            h_sleeve = sleeve_map.get(h.symbol.upper(), "ROCKET_10_25")
             adv = evaluate_when_to_sell_position(
                 symbol=h.symbol,
                 df=bars_by_symbol[h.symbol],
@@ -1424,6 +1453,7 @@ class DeepMarketBrain:
                 quantity=h.total_qty,
                 days_held=approx_days,
                 rs_rating=rs_val,
+                sleeve_mode=h_sleeve,
             )
             sell_advices.append(adv)
 
@@ -1436,5 +1466,6 @@ class DeepMarketBrain:
             best_pick=best_decision,
             watchlist_candidates=best_decision.top_alternatives[:4],
             holding_sell_advices=sell_advices,
+            barbell_plan=barbell_obj,
             compute_latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
         )

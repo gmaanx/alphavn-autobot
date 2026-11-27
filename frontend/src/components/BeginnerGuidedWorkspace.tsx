@@ -1043,6 +1043,107 @@ export function BeginnerGuidedWorkspace({
         ) : null}
       </section>
 
+      {plan?.barbell_plan ? (
+        <section className="border border-gain/45 bg-panel p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2.5">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-gain" aria-hidden="true" />
+              <div>
+                <h2 className="text-sm font-bold uppercase tracking-wider text-ink">
+                  CHIẾN LƯỢC TẠ ĐÔI v14.0 — 68% TÊN LỬA SĂN ĐẠI SÓNG &gt;10%–25% + 32% DỰ PHÒNG LẮT NHẮT +3.6%–5%
+                </h2>
+                <p className="text-xs text-muted">{plan.barbell_plan.strategy_summary_vi}</p>
+              </div>
+            </div>
+            <span className="border border-gain/50 bg-gain/15 px-2.5 py-1 font-mono text-[11px] font-bold text-gain tabular-nums">
+              Ưu tiên giải ngân kế tiếp:{" "}
+              {plan.barbell_plan.next_priority_sleeve === "ROCKET_10_25"
+                ? "NGĂN 1 TÊN LỬA (>10%)"
+                : "NGĂN 2 DỰ PHÒNG (+3.6%..+5%)"}
+            </span>
+          </div>
+
+          <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
+            {[plan.barbell_plan.rocket_sleeve, plan.barbell_plan.reserve_sleeve].map((slv) => {
+              const isRocket = slv.sleeve_code === "ROCKET_10_25";
+              return (
+                <article
+                  key={slv.sleeve_code}
+                  className={`[container-type:inline-size] grid grid-rows-[auto_1fr_auto] gap-3 border p-3.5 ${
+                    isRocket
+                      ? "border-gain/55 bg-gain/5"
+                      : "border-warn/50 bg-canvas"
+                  }`}
+                >
+                  <header className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2">
+                    <div>
+                      <span
+                        className={`inline-block border px-2 py-0.5 font-mono text-[10px] font-bold ${
+                          isRocket
+                            ? "border-gain bg-gain/20 text-gain"
+                            : "border-warn bg-warn/15 text-warn"
+                        }`}
+                      >
+                        {isRocket ? "68% VỐN CHỦ LỰC · ĐẠI SÓNG >10%–25%" : "32% VỐN DỰ PHÒNG · THU HOẠCH NHANH +3.6%–5%"}
+                      </span>
+                      <h3 className="mt-1.5 font-mono text-sm font-bold text-ink">
+                        {slv.symbol} ({slv.exchange}) — {slv.company_name}
+                      </h3>
+                    </div>
+                    <div className="text-right font-mono text-xs tabular-nums">
+                      <div className="font-bold text-gain">+{slv.expected_gain_pct.toFixed(1)}% mục tiêu</div>
+                      <div className="text-[11px] text-muted">Ngân sách ngăn: {formatVnd(slv.allocated_budget_vnd)} đ</div>
+                    </div>
+                  </header>
+
+                  <div className="space-y-2.5 text-xs">
+                    <div className="grid grid-cols-1 gap-2 @[26rem]:grid-cols-3">
+                      <div className="border border-hairline bg-panel p-2">
+                        <div className="text-[10px] text-subtle">Giá Vào &amp; Khối Lượng</div>
+                        <div className="mt-0.5 font-mono font-bold text-ink tabular-nums">
+                          {slv.recommended_shares} cp @ {formatVnd(slv.entry_price_vnd)} đ
+                        </div>
+                      </div>
+                      <div className="border border-hairline bg-panel p-2">
+                        <div className="text-[10px] text-subtle">Đích Chốt Lời</div>
+                        <div className="mt-0.5 font-mono font-bold text-gain tabular-nums">
+                          {formatVnd(slv.take_profit_target_vnd)} đ (+{slv.expected_gain_pct.toFixed(1)}%)
+                        </div>
+                      </div>
+                      <div className="border border-hairline bg-panel p-2">
+                        <div className="text-[10px] text-subtle">Cắt Lỗ Bảo Vệ</div>
+                        <div className="mt-0.5 font-mono font-bold text-loss tabular-nums">
+                          {formatVnd(slv.stop_loss_vnd)} đ (ATR {slv.daily_atr_pct.toFixed(2)}%)
+                        </div>
+                      </div>
+                    </div>
+
+                    <p className="text-ink">{slv.rationale_vi}</p>
+                    <p className="border-l-2 border-gain/60 pl-2.5 text-[11px] text-muted">
+                      Kỷ luật thoát lệnh: {slv.exit_rule_vi}
+                    </p>
+                  </div>
+
+                  <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-2.5">
+                    <span className="font-mono text-[11px] text-muted tabular-nums">
+                      AI Nổ &gt;=+10%: <strong className="text-gain">{slv.super_surge_10pct_prob_pct.toFixed(1)}%</strong> · Thắng T+2.5:{" "}
+                      <strong className="text-ink">{slv.calibrated_win_prob_pct.toFixed(1)}%</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onOpenProChart(slv.symbol)}
+                      className="border border-hairline bg-panel px-2.5 py-1 font-mono text-[11px] font-semibold text-ink hover:border-gain hover:text-gain"
+                    >
+                      Soi Sâu {slv.symbol}
+                    </button>
+                  </footer>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
+
       <section className="border border-hairline bg-panel p-4">
         <div className="flex items-center gap-2 border-b border-hairline pb-2.5">
           <TrendingUp className="h-4 w-4 text-gain" aria-hidden="true" />

@@ -28,6 +28,7 @@ from backend.data.vnstock_service import (
     get_symbol_metadata,
     resolve_symbol_exchange,
 )
+from backend.quant.barbell_65_35_engine import SleeveCode, load_holding_sleeve_map, save_holding_sleeve
 from backend.quant.deep_brain import DeepMarketBrain, RiskProfileType
 from backend.quant.panel_ml_engine import GLOBAL_PANEL_STACKER
 from backend.quant.signals import EnsembleSignalEngine
@@ -442,21 +443,30 @@ class LiveAutoTradingBot:
                                 f"ĐÃ TỰ ĐỘNG ĐẶT BÁN {target_sell_qty} cp {sym} @ {sell_px:,.0f}đ ({sell_reason_vi})!"
                             )
                     else:
+                        sleeve_map_now = load_holding_sleeve_map(self.state_store)
+                        h_sleeve: SleeveCode = sleeve_map_now.get(sym, "ROCKET_10_25")
                         exch = resolve_symbol_exchange(sym)
                         pnl_pct = ((adv.current_price_vnd - hold_obj.avg_cost_vnd) / max(1.0, hold_obj.avg_cost_vnd)) * 100.0
-                        if pnl_pct >= 9.0:
+                        if h_sleeve == "INCOME_RESERVE":
+                            if pnl_pct >= 2.2:
+                                desired_stop = round_price_to_tick(hold_obj.avg_cost_vnd * 1.005, exch, direction="up")
+                                stop_reason = "STOP_DUPHONG_HOA_VON"
+                            else:
+                                desired_stop = max(
+                                    adv.hard_stop_vnd,
+                                    round_price_to_tick(hold_obj.avg_cost_vnd * 0.960, exch, direction="down"),
+                                )
+                                stop_reason = "STOP_DUPHONG_BAO_VE"
+                        elif pnl_pct >= 10.5:
                             desired_stop = max(
-                                round_price_to_tick(hold_obj.avg_cost_vnd * 1.045, exch, direction="up"),
+                                round_price_to_tick(hold_obj.avg_cost_vnd * 1.065, exch, direction="up"),
                                 adv.trailing_stop_vnd,
-                                round_price_to_tick(adv.current_price_vnd * 0.965, exch, direction="down"),
+                                round_price_to_tick(adv.current_price_vnd * 0.968, exch, direction="down"),
                             )
-                            stop_reason = "STOP_BAC3_BAM_DINH"
+                            stop_reason = "STOP_BAC3_KHOA_DAI_SONG_10PCT"
                         elif pnl_pct >= 4.5:
-                            desired_stop = max(
-                                adv.trailing_stop_vnd,
-                                round_price_to_tick(hold_obj.avg_cost_vnd * 1.008, exch, direction="up"),
-                            )
-                            stop_reason = "STOP_BAC2_HOA_VON_CO_LAI"
+                            desired_stop = round_price_to_tick(hold_obj.avg_cost_vnd * 1.008, exch, direction="up")
+                            stop_reason = "STOP_BAC2_HOA_VON_GONG_TEN_LUA"
                         else:
                             desired_stop = max(
                                 adv.hard_stop_vnd,
@@ -512,17 +522,39 @@ class LiveAutoTradingBot:
                 has_pending_buy = any(
                     o.status == OrderStatus.PENDING and o.side == OrderSide.BUY for o in live_orders
                 )
+                bb = plan.barbell_plan
+                target_sleeve: SleeveCode = bb.next_priority_sleeve if bb is not None else "ROCKET_10_25"
                 bp = plan.best_pick
+                if (
+                    bb is not None
+                    and target_sleeve == "INCOME_RESERVE"
+                    and bb.reserve_sleeve.actionable
+                    and deployable_cash_today >= 12_000.0
+                    and bp.symbol != bb.reserve_sleeve.symbol
+                ):
+                    res_dec = self.deep_brain.analyze_symbol_and_budget(
+                        target_symbol=bb.reserve_sleeve.symbol,
+                        budget_vnd=max(12_000.0, bb.reserve_remaining_budget_vnd),
+                        bars_by_symbol=bars_by_sym,
+                        meta_by_symbol=meta_by_sym,
+                        vnindex_df=vni_df,
+                        risk_profile="CAN_BANG",
+                        allow_odd_lot=True,
+                        market_intel=self.market_intel,
+                        enable_live_intel=True,
+                    )
+                    if res_dec.should_place_order and res_dec.recommended_shares >= 1:
+                        bp = res_dec
+
                 already_held = any(h.symbol == bp.symbol and h.total_qty > 0 for h in portfolio.holdings)
+                actionable_now = bool(bp.should_place_order and bp.recommended_shares >= 1)
 
                 if (
                     not has_pending_buy
                     and not already_held
                     and bp.symbol not in pending_syms
-                    and plan.has_actionable_buy
-                    and bp.should_place_order
-                    and bp.recommended_shares >= 1
-                    and deployable_cash_today >= bp.estimated_total_cost_vnd * 0.96
+                    and actionable_now
+                    and deployable_cash_today >= bp.recommended_entry_vnd * 1.005
                 ):
                     sym_df = bars_by_sym.get(bp.symbol)
                     sig = (
@@ -543,7 +575,7 @@ class LiveAutoTradingBot:
 
                     if ai_dec == "VETO":
                         self._last_action_vi = (
-                            f"104 Huyền thoại & 108 Toán chọn {bp.symbol} nhưng AI Đọc Tin Tức phát hiện cờ đỏ (VETO) — "
+                            f"Hội đồng Huyền thoại & Toán học chọn {bp.symbol} nhưng AI Đọc Tin Tức phát hiện cờ đỏ (VETO) — "
                             f"Robot đã chặn mua để giữ an toàn tiền thật của bạn!"
                         )
                     else:
@@ -588,13 +620,25 @@ class LiveAutoTradingBot:
                                 + self.dnse_adapter.friction.slippage_bps / 10_000.0
                                 + 0.001
                             )
-                            max_afford_qty = int(deployable_cash_today // max(1.0, unit_cost_est))
+                            effective_sleeve_cash = deployable_cash_today
+                            if bb is not None and deployable_cash_today >= 38_000.0:
+                                if target_sleeve == "ROCKET_10_25" and bb.reserve_remaining_budget_vnd >= 14_000.0:
+                                    effective_sleeve_cash = max(
+                                        unit_cost_est * 1.02,
+                                        min(deployable_cash_today, bb.rocket_remaining_budget_vnd),
+                                    )
+                            max_afford_qty = int(effective_sleeve_cash // max(1.0, unit_cost_est))
                             final_qty = min(bp.recommended_shares, max_afford_qty)
                             if not is_odd and final_qty >= 100:
                                 final_qty = (final_qty // 100) * 100
-                        target_tp = max(target_tp, round_price_to_tick(fast_entry_px * 1.06, bp.exchange, direction="up"))
+
+                        if target_sleeve == "INCOME_RESERVE":
+                            target_tp = round_price_to_tick(fast_entry_px * 1.045, bp.exchange, direction="up")
+                        else:
+                            target_tp = max(target_tp, round_price_to_tick(fast_entry_px * 1.135, bp.exchange, direction="up"))
 
                         if final_qty >= 1:
+                            sleeve_tag = "TADOI_DUPHONG_32" if target_sleeve == "INCOME_RESERVE" else "TADOI_TENLUA_68"
                             buy_req = OrderRequest(
                                 symbol=bp.symbol,
                                 exchange=bp.exchange,
@@ -610,15 +654,17 @@ class LiveAutoTradingBot:
                                 bypass_session_filter=True,
                                 allow_odd_lot=final_qty < 100,
                                 timestamp=now_ict,
-                                reason=f"SAN_SONG_TOAN_SAN ({bp.master_score:.1f}/100 · {len(bars_by_sym)} mã)",
+                                reason=f"{sleeve_tag} ({bp.master_score:.1f}/100 · {len(bars_by_sym)} mã)",
                             )
                             buy_rec = await self.dnse_adapter.submit_order(buy_req)
                             if buy_rec.status in (OrderStatus.PENDING, OrderStatus.FILLED):
+                                save_holding_sleeve(self.state_store, bp.symbol, target_sleeve)
                                 executed_orders.append(buy_rec)
                                 self._auto_orders_placed += 1
+                                sleeve_label_vi = "Ngăn Dự Phòng 32% (+4.5%)" if target_sleeve == "INCOME_RESERVE" else "Ngăn Tên Lửa 68% (>10%)"
                                 self._last_action_vi = (
-                                    f"ĐÃ TỰ ĐỘNG MUA KHỚP NHANH {final_qty} cp {bp.symbol} ({bp.exchange.value}) @ {fast_entry_px:,.0f}đ | "
-                                    f"Mục tiêu chốt lời: {target_tp:,.0f}đ | Cắt lỗ bảo vệ: {bp.stop_loss_vnd:,.0f}đ"
+                                    f"ĐÃ TỰ ĐỘNG MUA [{sleeve_label_vi}] {final_qty} cp {bp.symbol} ({bp.exchange.value}) @ {fast_entry_px:,.0f}đ | "
+                                    f"Mục tiêu: {target_tp:,.0f}đ | Cắt lỗ bảo vệ: {bp.stop_loss_vnd:,.0f}đ"
                                 )
                             else:
                                 self._last_action_vi = f"Thử đặt lệnh tự động {bp.symbol} chưa thành công: {buy_rec.reason}"
