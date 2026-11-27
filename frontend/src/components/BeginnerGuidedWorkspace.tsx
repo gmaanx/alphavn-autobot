@@ -496,7 +496,7 @@ export function BeginnerGuidedWorkspace({
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-ink">
-                      ROBOT AI BẮN TỈA TỰ ĐỘNG (104 HUYỀN THOẠI + 108 CÔNG THỨC TOÁN + 3 AI ĐA LUỒNG)
+                      SIÊU LÕI TỰ TRỊ v19.0 — TỰ ĐỘNG PHÂN TÍCH, MUA BÁN &amp; GỒNG LÃI KÉP KELLY g* (482 CW + 3 SÀN)
                     </h3>
                     <span
                       className={`border px-2 py-0.5 font-mono text-[10px] font-bold ${
@@ -505,17 +505,18 @@ export function BeginnerGuidedWorkspace({
                           : "border-hairline bg-panel text-muted"
                       }`}
                     >
-                      {autoBotStatus?.enabled ? "ĐANG BẬT TỰ ĐỘNG" : "ĐANG TẠM DỪNG"}
+                      {autoBotStatus?.enabled ? "ĐANG TỰ ĐỘNG ĐẶT LỆNH 100%" : "ĐANG TẠM DỪNG"}
                     </span>
                   </div>
                   <p className="mt-1 text-xs text-ink">
                     {autoBotStatus?.last_action_vi ??
-                      "Robot tự động kéo giá trực tiếp từ DNSE mỗi 60 giây, tự mua khi bật Đèn Xanh và tự bán chốt lời / cắt lỗ khi hàng T+2.5 về."}
+                      "Robot tự động chấm điểm tốc độ nhân vốn Kelly g* mỗi 45 giây, tự mua Chứng quyền CW / UPCOM / HNX / HOSE và tự gài lệnh STOP khóa lãi trên máy chủ DNSE."}
                   </p>
                   <div className="mt-1.5 flex flex-wrap gap-3 font-mono text-[11px] text-muted tabular-nums">
                     <span>Phiên hiện tại: {autoBotStatus?.session_label_vi ?? "—"}</span>
+                    <span>Chu kỳ tự động: {autoBotStatus?.interval_seconds ?? 45}s</span>
                     <span>Số vòng đã quét: {autoBotStatus?.scan_count ?? 0}</span>
-                    <span>Lệnh tự động đã đặt: {autoBotStatus?.auto_orders_placed ?? 0}</span>
+                    <span>Lệnh thật đã tự đặt: {autoBotStatus?.auto_orders_placed ?? 0}</span>
                   </div>
                 </div>
               </div>
@@ -540,7 +541,7 @@ export function BeginnerGuidedWorkspace({
                   className="flex items-center gap-1.5 border border-gain/50 bg-gain/15 px-3 py-1.5 font-mono text-xs font-semibold text-gain hover:bg-gain/25 disabled:opacity-50"
                 >
                   <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{autoBotScanning ? "Đang quét..." : "Quét Sàn Ngay"}</span>
+                  <span>{autoBotScanning ? "Đang thực thi..." : "Chạy Lõi Tự Trị Ngay"}</span>
                 </button>
 
                 <button
@@ -552,6 +553,92 @@ export function BeginnerGuidedWorkspace({
                   <span>Gửi Mẫu Báo Mua/Bán Về ntfy</span>
                 </button>
               </div>
+            </div>
+
+            <div className="mt-3 border-t border-hairline pt-3">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-gain">
+                CHỌN MỤC TIÊU ĐỂ ROBOT TỰ ĐỘNG MUA BÁN 100% (KHÔNG CHỈ ĐỂ ĐỌC — BẤM LÀ ĐỔI THUẬT TOÁN ĐẶT LỆNH THẬT NGAY):
+              </div>
+              <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                {(
+                  [
+                    {
+                      code: "AUTO_MAX_COMPOUND_NEXUS",
+                      title: "Tự Trị Lãi Kép Khổng Lồ (Khuyên dùng)",
+                      desc: "Tự động leo thang +200% → +1 Triệu → Mua Nhà, chọn vũ khí có Kelly g* cao nhất",
+                    },
+                    {
+                      code: "AUTO_TURBO_200PCT_MONTH1",
+                      title: "Tự Trị Xung Kích +200% Tháng 1",
+                      desc: "Dồn tối đa 58% vốn cho Lô 100 CW 5x–8x & UPCOM ±15% (có cầu chì -18%)",
+                    },
+                    {
+                      code: "AUTO_CAMPAIGN_1M_VND",
+                      title: "Tự Trị Băng Chuyền +1 Triệu",
+                      desc: "Quay vòng lệch pha T+2.5 liên tục & lấy lãi mồi bắn CW Mỡ Nó Rán Nó",
+                    },
+                    {
+                      code: "AUTO_HOUSE_VAULT_COMPOUNDER",
+                      title: "Tự Trị Tích Sản Mua Nhà",
+                      desc: "Siết chặt rủi ro, ưu tiên Siêu cổ Bền Vững & tự khóa CW bảo vệ tiền cọc nhà",
+                    },
+                  ] as const
+                ).map((gm) => {
+                  const activeMode = autoBotStatus?.goal_mode ?? "AUTO_MAX_COMPOUND_NEXUS";
+                  return (
+                    <label
+                      key={gm.code}
+                      className="cursor-pointer border-2 border-transparent bg-panel p-2.5 text-xs outline outline-1 outline-hairline has-[:checked]:border-gain has-[:checked]:bg-gain/10"
+                    >
+                      <input
+                        type="radio"
+                        name="autobot-goal-mode"
+                        value={gm.code}
+                        checked={activeMode === gm.code}
+                        onChange={() => {
+                          void fetch("/api/autobot/goal", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            credentials: "include",
+                            body: JSON.stringify({ goal_mode: gm.code }),
+                          }).then(() => onRefreshLiveAccount());
+                        }}
+                        className="mr-1.5 accent-emerald-400"
+                      />
+                      <span className="font-bold text-ink">{gm.title}</span>
+                      <p className="mt-1 text-[11px] text-muted">{gm.desc}</p>
+                    </label>
+                  );
+                })}
+              </div>
+
+              {autoBotStatus?.autonomous_queue_preview && autoBotStatus.autonomous_queue_preview.length > 0 ? (
+                <div className="mt-2.5 border border-gain/40 bg-panel p-2.5 text-xs">
+                  <div className="font-mono text-[11px] font-bold text-gain">
+                    HÀNG ĐỢI LỆNH ROBOT ĐANG TỰ ĐỘNG THỰC THI (XẾP HẠNG THEO TỐC ĐỘ NHÂN VỐN KELLY g*):
+                  </div>
+                  <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                    {autoBotStatus.autonomous_queue_preview.map((qc) => (
+                      <div key={qc.symbol} className="border border-hairline bg-canvas p-2 font-mono text-[11px] tabular-nums">
+                        <div className="flex items-center justify-between gap-1">
+                          <strong className="text-ink">
+                            #{qc.rank} {qc.symbol} ({qc.asset_kind === "COVERED_WARRANT" ? "100 CW" : qc.exchange})
+                          </strong>
+                          <span className="font-bold text-gain">g* +{qc.kelly_log_growth_g_star_pct.toFixed(2)}%</span>
+                        </div>
+                        <div className="mt-0.5 text-[10px] text-muted">
+                          {qc.affordable_now
+                            ? `Đủ tiền múc ngay ${qc.recommended_qty} đv @ ${formatVnd(qc.entry_price_vnd)}đ`
+                            : `Chờ tiền T+ về (~${formatVnd(qc.estimated_cost_vnd)}đ) tự múc ${qc.preview_qty} đv`}
+                        </div>
+                        <div className="mt-0.5 text-[10px] text-subtle">
+                          Đích +{qc.net_upside_pct.toFixed(1)}% · Tỷ lệ B {qc.payoff_b_ratio.toFixed(1)}x
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
             </div>
           </div>
         ) : null}

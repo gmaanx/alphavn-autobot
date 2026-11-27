@@ -156,6 +156,15 @@ def test_500k_micro_budget_world_masters_autopilot_and_sell_advisor(tmp_path: Pa
         assert vault_json["house_shield"]["max_cw_allocation_pct"] == 0.0
         assert vault_json["auto_cw_booster_authorized"] is False
 
+        goal_get = client.get("/api/autobot/goal")
+        assert goal_get.status_code == 200
+        assert goal_get.json()["goal_mode"] == "AUTO_MAX_COMPOUND_NEXUS"
+
+        goal_set = client.post("/api/autobot/goal", json={"goal_mode": "AUTO_TURBO_200PCT_MONTH1"})
+        assert goal_set.status_code == 200
+        assert goal_set.json()["autobot"]["goal_mode"] == "AUTO_TURBO_200PCT_MONTH1"
+        assert goal_set.json()["autobot"]["interval_seconds"] == 45
+
         sell_unsettled = client.post(
             "/api/advisor/sell-check",
             json={"symbol": "HPG", "buy_price_vnd": 20_000.0, "quantity": 20, "days_held": 1},

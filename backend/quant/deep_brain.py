@@ -1490,32 +1490,37 @@ class DeepMarketBrain:
                 cw_gross = ((cw_cur - h.avg_cost_vnd) / max(1.0, h.avg_cost_vnd)) * 100.0
                 cw_net = (cw_cur * 0.9985 - h.avg_cost_vnd) * h.total_qty
                 cw_hard = max(10.0, round((h.avg_cost_vnd * 0.885) / 10.0) * 10.0)
-                cw_trail = (
-                    max(cw_hard, round((h.avg_cost_vnd * 1.14) / 10.0) * 10.0)
-                    if cw_gross >= 20.0
-                    else (
-                        max(cw_hard, round((h.avg_cost_vnd * 1.03) / 10.0) * 10.0)
-                        if cw_gross >= 9.0
-                        else cw_hard
+                if cw_gross >= 40.0:
+                    cw_trail = max(
+                        round((h.avg_cost_vnd * 1.30) / 10.0) * 10.0,
+                        round((cw_cur * 0.91) / 10.0) * 10.0,
                     )
-                )
-                cw_tp = round((h.avg_cost_vnd * 1.30) / 10.0) * 10.0
+                elif cw_gross >= 22.0:
+                    cw_trail = max(
+                        round((h.avg_cost_vnd * 1.15) / 10.0) * 10.0,
+                        round((cw_cur * 0.90) / 10.0) * 10.0,
+                    )
+                elif cw_gross >= 9.0:
+                    cw_trail = max(cw_hard, round((h.avg_cost_vnd * 1.03) / 10.0) * 10.0)
+                else:
+                    cw_trail = cw_hard
+                cw_tp = round((max(h.avg_cost_vnd * 1.65, cw_cur * 1.18)) / 10.0) * 10.0
                 if not settled_flag:
                     cw_act = "CHO_HANG_VE_T25"
                     cw_head = f"CHỜ CHỨNG QUYỀN T+2.5 VỀ — Đang {cw_gross:+.2f}% ({cw_net:+,.0f}đ)"
-                    cw_inst = "Chứng quyền HOSE tuân thủ T+2.5 như cổ phiếu; Robot sẽ tự canh bán khi hàng về."
+                    cw_inst = "Chứng quyền HOSE tuân thủ T+2.5 như cổ phiếu; Robot sẽ tự canh bán hoặc gồng siêu sóng khi hàng về."
                 elif cw_cur <= cw_hard:
                     cw_act = "CAT_LO_NGAY"
                     cw_head = f"CẮT LỖ KỶ LUẬT CHỨNG QUYỀN ({cw_gross:+.2f}%) — Giữ Vốn Cho Nhịp Mới"
                     cw_inst = f"BÁN toàn bộ {h.total_qty} CW {h.symbol} @ {cw_cur:,.0f}đ bảo vệ vốn."
-                elif cw_gross >= 26.0 or (cw_gross >= 15.0 and cw_cur <= cw_trail) or (approx_days >= 6 and cw_gross < 6.0):
+                elif cw_gross >= 95.0 or (cw_gross >= 16.0 and cw_cur <= cw_trail) or (approx_days >= 6 and cw_gross < 6.0):
                     cw_act = "CHOT_LOI_TOAN_BO"
                     cw_head = f"CHỐT LỜI ĐÒN BẨY CHỨNG QUYỀN ({cw_gross:+.2f}% / {cw_net:+,.0f}đ)"
-                    cw_inst = f"BÁN LO toàn bộ {h.total_qty} CW {h.symbol} @ {cw_cur:,.0f}đ khóa lãi kép & tránh mòn giá Theta."
+                    cw_inst = f"BÁN LO toàn bộ {h.total_qty} CW {h.symbol} @ {cw_cur:,.0f}đ khóa trọn lãi kép & đảo vòng."
                 else:
                     cw_act = "GONG_LAI_THEO_SONG"
-                    cw_head = f"GỒNG SÓNG CHỨNG QUYỀN ĐÒN BẨY ({cw_gross:+.2f}%) — Hướng Tới {cw_tp:,.0f}đ"
-                    cw_inst = f"Giữ tiếp chờ bứt phá, nâng sàn bảo vệ lên {cw_trail:,.0f}đ."
+                    cw_head = f"GỒNG SIÊU SÓNG CHỨNG QUYỀN ({cw_gross:+.2f}%) — Khóa Sàn {cw_trail:,.0f}đ · Hướng Tới {cw_tp:,.0f}đ!"
+                    cw_inst = f"Đang nâng tự động sàn khóa lãi lên {cw_trail:,.0f}đ để nuôi siêu sóng +50%..+100%!"
                 sell_advices.append(
                     PositionExitAdvice(
                         symbol=h.symbol.upper(),

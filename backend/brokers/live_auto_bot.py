@@ -29,6 +29,13 @@ from backend.data.vnstock_service import (
     get_symbol_metadata,
     resolve_symbol_exchange,
 )
+from backend.quant.autonomous_wealth_maximizer import (
+    AutonomousGoalMode,
+    GOAL_LABELS_VI,
+    build_autonomous_execution_queue,
+    load_autonomous_goal_mode,
+    save_autonomous_goal_mode,
+)
 from backend.quant.barbell_65_35_engine import SleeveCode, load_holding_sleeve_map, save_holding_sleeve
 from backend.quant.deep_brain import DeepMarketBrain, RiskProfileType
 from backend.quant.panel_ml_engine import GLOBAL_PANEL_STACKER
@@ -51,6 +58,8 @@ class LiveAutoBotStatus(BaseModel):
     enabled: bool
     loop_running: bool
     interval_seconds: int
+    goal_mode: AutonomousGoalMode = "AUTO_MAX_COMPOUND_NEXUS"
+    goal_title_vi: str = GOAL_LABELS_VI["AUTO_MAX_COMPOUND_NEXUS"]
     in_trading_session: bool
     session_code: str
     session_label_vi: str
@@ -62,6 +71,7 @@ class LiveAutoBotStatus(BaseModel):
     last_best_score: float = 0.0
     last_market_badge_vi: str = ""
     last_action_vi: str = "Robot AI đã sẵn sàng trực chiến 24/7."
+    autonomous_queue_preview: list[dict[str, Any]] = []
 
 
 class LiveAutoTradingBot:
@@ -95,7 +105,8 @@ class LiveAutoTradingBot:
 
         default_on = bool(settings.live_trading_enabled and dnse_adapter.has_credentials())
         self._enabled: bool = default_on
-        self._interval_seconds: int = 60
+        self._goal_mode: AutonomousGoalMode = load_autonomous_goal_mode(state_store)
+        self._interval_seconds: int = 45
         self._market_wide_seeded: bool = False
         self._risk_profile: RiskProfileType = "SAN_SONG_MANH_BAO"
         self._scan_count: int = 0
@@ -107,8 +118,9 @@ class LiveAutoTradingBot:
         self._last_best_symbol: str = ""
         self._last_best_score: float = 0.0
         self._last_market_badge_vi: str = ""
+        self._last_queue_preview: list[dict[str, Any]] = []
         self._last_action_vi: str = (
-            "Đang bật Săn Sóng Xung Kích v12.0 (HOSE + HNX + UPCOM) — Quét 500 Tinh hoa Alpha RankIC + Stacking AI Conformal 90% mỗi 60 giây."
+            f"Đang bật Siêu Lõi Tự Trị v19.0 [{GOAL_LABELS_VI[self._goal_mode]}] — Tự động xếp hạng Kelly g* trên 482 CW + 3 Sàn mỗi 45 giây."
             if default_on
             else "Robot tự động đang tắt."
         )
@@ -151,6 +163,8 @@ class LiveAutoTradingBot:
             enabled=self._enabled,
             loop_running=bool(self._task is not None and not self._task.done()),
             interval_seconds=self._interval_seconds,
+            goal_mode=self._goal_mode,
+            goal_title_vi=GOAL_LABELS_VI.get(self._goal_mode, GOAL_LABELS_VI["AUTO_MAX_COMPOUND_NEXUS"]),
             in_trading_session=in_sess,
             session_code=sess.value,
             session_label_vi=SESSION_LABELS_VI.get(sess, sess.value),
@@ -162,7 +176,17 @@ class LiveAutoTradingBot:
             last_best_score=self._last_best_score,
             last_market_badge_vi=self._last_market_badge_vi,
             last_action_vi=self._last_action_vi,
+            autonomous_queue_preview=self._last_queue_preview,
         )
+
+    async def set_goal_mode(self, goal_mode: AutonomousGoalMode) -> LiveAutoBotStatus:
+        self._goal_mode = save_autonomous_goal_mode(self.state_store, goal_mode)
+        self._interval_seconds = 45 if self._goal_mode in ("AUTO_MAX_COMPOUND_NEXUS", "AUTO_TURBO_200PCT_MONTH1") else 55
+        self._persist_config()
+        self._last_action_vi = f"Đã chuyển Mục Tiêu Tự Trị sang: {GOAL_LABELS_VI[self._goal_mode]} — Robot tự động thực thi 100%!"
+        st = self.status()
+        await self.ws_hub.broadcast("autobot_status", st.model_dump(mode="json"))
+        return st
 
     async def configure(self, enabled: bool | None = None, interval_seconds: int | None = None) -> LiveAutoBotStatus:
         if enabled is not None:
@@ -342,21 +366,39 @@ class LiveAutoTradingBot:
                 capital_pacing_mode_vi=pacing_mode_vi,
             )
 
+            held_now_set = {h.symbol.upper() for h in portfolio.holdings if h.total_qty > 0}
+            auto_rep = build_autonomous_execution_queue(
+                deployable_cash_vnd=deployable_cash_today,
+                current_nav_vnd=portfolio.nav_vnd,
+                goal_mode=self._goal_mode,
+                campaign=plan.campaign_1m,
+                barbell=plan.barbell_plan,
+                best_pick=plan.best_pick,
+                held_symbols=held_now_set,
+            )
+            self._last_queue_preview = [c.model_dump(mode="json") for c in auto_rep.execution_queue[:4]]
+
             self._scan_count += 1
             self._last_scan_at = now_ict
             self._next_scan_at = now_ict + timedelta(seconds=self._interval_seconds)
-            self._last_best_symbol = plan.best_pick.symbol
+            self._last_best_symbol = (
+                auto_rep.execution_queue[0].symbol if auto_rep.execution_queue else plan.best_pick.symbol
+            )
             self._last_best_score = plan.best_pick.master_score
             self._last_market_badge_vi = plan.market_status_badge_vi
 
             executed_orders: list[OrderRecord] = []
 
             if not in_continuous:
-                bp = plan.best_pick
+                top_q_txt = (
+                    f"Hàng đợi Kelly g* số #1: #{auto_rep.execution_queue[0].symbol} (+{auto_rep.execution_queue[0].kelly_log_growth_g_star_pct:.2f}%/vòng · {auto_rep.execution_queue[0].source_engine})"
+                    if auto_rep.execution_queue
+                    else f"Mã dẫn đầu #{plan.best_pick.symbol}"
+                )
                 self._last_action_vi = (
-                    f"Đã quét đa luồng 104 Huyền thoại + 108 Công thức Toán ({now_ict.strftime('%H:%M:%S')}): "
-                    f"Mã dẫn đầu #{bp.symbol} ({bp.master_score:.1f}/100 · Hội tụ {bp.confluence_win_prob_pct:.1f}%) · {SESSION_LABELS_VI.get(sess, sess.value)} — "
-                    f"Robot sẽ tự động khớp lệnh ngay khi sàn vào giờ (09:15–11:30 & 13:00–14:30)!"
+                    f"[{GOAL_LABELS_VI[self._goal_mode]}] Đã quét tự trị ({now_ict.strftime('%H:%M:%S')}): "
+                    f"{top_q_txt} · {SESSION_LABELS_VI.get(sess, sess.value)} — "
+                    f"Tự động đặt lệnh ngay khi sàn vào giờ (09:15–11:30 & 13:00–14:30)!"
                 )
             elif self.risk_manager.kill_switch_active:
                 self._last_action_vi = "Đang khóa bảo vệ khẩn cấp (Kill Switch) — Robot tạm ngừng mua mới."
@@ -447,8 +489,43 @@ class LiveAutoTradingBot:
                             pending_syms.add(sym)
                             self._auto_orders_placed += 1
                             self._last_action_vi = (
-                                f"ĐÃ TỰ ĐỘNG ĐẶT BÁN {target_sell_qty} cp {sym} @ {sell_px:,.0f}đ ({sell_reason_vi})!"
+                                f"ĐÃ TỰ ĐỘNG ĐẶT BÁN {target_sell_qty} đv {sym} @ {sell_px:,.0f}đ ({sell_reason_vi})!"
                             )
+                    elif is_covered_warrant_symbol(sym):
+                        pnl_pct = ((adv.current_price_vnd - hold_obj.avg_cost_vnd) / max(1.0, hold_obj.avg_cost_vnd)) * 100.0
+                        if pnl_pct >= 40.0:
+                            cw_stop = max(round((hold_obj.avg_cost_vnd * 1.30) / 10.0) * 10.0, round((adv.current_price_vnd * 0.91) / 10.0) * 10.0)
+                            cw_st_reason = "STOP_CW_GONG_SIEU_SONG_40PCT"
+                        elif pnl_pct >= 22.0:
+                            cw_stop = max(round((hold_obj.avg_cost_vnd * 1.15) / 10.0) * 10.0, round((adv.current_price_vnd * 0.90) / 10.0) * 10.0)
+                            cw_st_reason = "STOP_CW_KHOA_15PCT"
+                        elif pnl_pct >= 9.0:
+                            cw_stop = round((hold_obj.avg_cost_vnd * 1.03) / 10.0) * 10.0
+                            cw_st_reason = "STOP_CW_HOA_VON"
+                        else:
+                            cw_stop = max(10.0, round((hold_obj.avg_cost_vnd * 0.885) / 10.0) * 10.0)
+                            cw_st_reason = "STOP_CW_BAO_VE_VON"
+                        curr_stop = active_stop_by_sym.get(sym)
+                        need_new_stop = curr_stop is None
+                        need_ratchet_up = curr_stop is not None and cw_stop >= curr_stop.stop_price_vnd + 10.0
+                        if (need_new_stop or need_ratchet_up) and 10.0 <= cw_stop < adv.current_price_vnd - 10.0:
+                            try:
+                                if curr_stop is not None and need_ratchet_up:
+                                    await self.dnse_adapter.cancel_stop_order(curr_stop.order_id)
+                                sl_limit = max(10.0, round((cw_stop * 0.985) / 10.0) * 10.0)
+                                new_st = await self.dnse_adapter.submit_stop_order(
+                                    symbol=sym,
+                                    side=OrderSide.SELL,
+                                    quantity=hold_obj.sellable_qty,
+                                    stop_price_vnd=cw_stop,
+                                    order_price_vnd=sl_limit,
+                                    condition_operator="<=",
+                                    valid_days=20,
+                                    reason=cw_st_reason,
+                                )
+                                active_stop_by_sym[sym] = new_st
+                            except Exception:
+                                pass
                     else:
                         sleeve_map_now = load_holding_sleeve_map(self.state_store)
                         h_sleeve: SleeveCode = sleeve_map_now.get(sym, "ROCKET_10_25")
@@ -539,162 +616,129 @@ class LiveAutoTradingBot:
                             allow_odd_lot=True,
                             market_intel=self.market_intel,
                             enable_live_intel=True,
-                            capital_pacing_mode_vi="Đảo hàng liên hoàn 60s vừa chốt lời sang siêu cổ mới",
+                            capital_pacing_mode_vi="Đảo hàng liên hoàn 45s vừa chốt lời sang vũ khí Kelly g* mới",
                         )
+
+                held_now_set = {h.symbol.upper() for h in portfolio.holdings if h.total_qty > 0}
+                auto_rep = build_autonomous_execution_queue(
+                    deployable_cash_vnd=deployable_cash_today,
+                    current_nav_vnd=portfolio.nav_vnd,
+                    goal_mode=self._goal_mode,
+                    campaign=plan.campaign_1m,
+                    barbell=plan.barbell_plan,
+                    best_pick=plan.best_pick,
+                    held_symbols=held_now_set | pending_syms,
+                )
+                self._last_queue_preview = [c.model_dump(mode="json") for c in auto_rep.execution_queue[:4]]
 
                 has_pending_buy = any(
                     o.status == OrderStatus.PENDING and o.side == OrderSide.BUY for o in live_orders
                 )
-                camp = plan.campaign_1m
-                held_any_cw = any(is_covered_warrant_symbol(h.symbol) and h.total_qty > 0 for h in portfolio.holdings)
-                if (
-                    not has_pending_buy
-                    and not held_any_cw
-                    and camp is not None
-                    and camp.auto_cw_booster_authorized
-                    and camp.cw_sniper_report.top_pick is not None
-                    and camp.cw_sniper_report.top_pick.snipe_grade == "S_PLUS_SNIPE"
-                    and camp.cw_sniper_report.top_pick.days_to_last_trading >= 40
-                    and camp.cw_sniper_report.top_pick.cw_symbol not in pending_syms
-                ):
-                    top_cw = camp.cw_sniper_report.top_pick
-                    cw_pool = min(deployable_cash_today, camp.cw_allocation_cap_vnd)
-                    if cw_pool >= top_cw.cw_price_vnd * 100.0 * 1.003:
-                        cw_sec = await self.dnse_adapter.fetch_symbol_secdef_info(top_cw.cw_symbol, odd_lot=False)
-                        cw_admin = str((cw_sec or {}).get("symbolAdminStatusCode") or "NRM").upper()
-                        cw_halt = str((cw_sec or {}).get("securityStatus") or "NO_HALT").upper()
-                        if cw_admin not in ("SUS", "DEL", "RES", "HALT") and cw_halt in ("NO_HALT", "N", ""):
-                            cw_lim = await self.dnse_adapter.fetch_symbol_price_limits_vnd(top_cw.cw_symbol, odd_lot=False)
-                            cw_ref = top_cw.cw_price_vnd
-                            raw_cw_px = top_cw.best_ask_vnd if top_cw.best_ask_vnd > 0 else top_cw.cw_price_vnd
+                held_cw_count = sum(
+                    1 for h in portfolio.holdings if is_covered_warrant_symbol(h.symbol) and h.total_qty > 0
+                )
+                max_cw_positions = 2 if auto_rep.cw_cap_vnd >= 140_000.0 else 1
+
+                if not has_pending_buy and deployable_cash_today >= 6_000.0:
+                    for cand in auto_rep.execution_queue:
+                        if not cand.affordable_now or cand.symbol in pending_syms or cand.symbol in held_now_set:
+                            continue
+
+                        if cand.asset_kind == "COVERED_WARRANT":
+                            if not auto_rep.cw_allowed or held_cw_count >= max_cw_positions:
+                                continue
+                            cw_pool = min(deployable_cash_today, auto_rep.cw_cap_vnd)
+                            if cw_pool < cand.entry_price_vnd * 100.0 * 1.002:
+                                continue
+                            cw_sec = await self.dnse_adapter.fetch_symbol_secdef_info(cand.symbol, odd_lot=False)
+                            cw_admin = str((cw_sec or {}).get("symbolAdminStatusCode") or "NRM").upper()
+                            cw_halt = str((cw_sec or {}).get("securityStatus") or "NO_HALT").upper()
+                            if cw_admin in ("SUS", "DEL", "RES", "HALT") or cw_halt not in ("NO_HALT", "N", ""):
+                                continue
+                            cw_lim = await self.dnse_adapter.fetch_symbol_price_limits_vnd(cand.symbol, odd_lot=False)
+                            cw_ref = cand.entry_price_vnd
+                            raw_cw_px = cand.entry_price_vnd
                             if cw_lim is not None:
                                 cw_ref, cw_flr, cw_ceil = cw_lim
                                 raw_cw_px = min(max(raw_cw_px, cw_flr), cw_ceil)
                             cw_entry_px = max(10.0, round(raw_cw_px / 10.0) * 10.0)
-                            cw_lots = min(top_cw.recommended_board_lots, int(cw_pool // (cw_entry_px * 100.0 * 1.002)))
+                            cw_lots = min(max(1, cand.recommended_qty // 100), int(cw_pool // (cw_entry_px * 100.0 * 1.002)))
                             cw_qty = cw_lots * 100
-                            if cw_qty >= 100:
-                                cw_req = OrderRequest(
-                                    symbol=top_cw.cw_symbol,
-                                    exchange=Exchange.HOSE,
-                                    side=OrderSide.BUY,
-                                    order_type=OrderType.LO,
-                                    quantity=cw_qty,
-                                    price_vnd=cw_entry_px,
-                                    reference_price_vnd=cw_ref,
-                                    stop_loss_vnd=top_cw.stop_loss_vnd,
-                                    take_profit_vnd=top_cw.take_profit_target_vnd,
-                                    conviction_score=top_cw.composite_score,
-                                    ai_decision="APPROVE",
-                                    bypass_session_filter=True,
-                                    allow_odd_lot=False,
-                                    timestamp=now_ict,
-                                    reason=f"V16_MO_NO_RAN_NO_CW ({top_cw.effective_gearing:.1f}x · Mẹ {top_cw.underlying_symbol})",
-                                )
-                                cw_rec = await self.dnse_adapter.submit_order(cw_req)
-                                if cw_rec.status in (OrderStatus.PENDING, OrderStatus.FILLED):
-                                    executed_orders.append(cw_rec)
-                                    has_pending_buy = True
-                                    deployable_cash_today = max(0.0, deployable_cash_today - cw_qty * cw_entry_px * 1.002)
-                                    self._auto_orders_placed += 1
-                                    self._last_action_vi = (
-                                        f"ĐÃ TỰ ĐỘNG BẮN TỈA LÔ CHẴN {cw_qty} CW {top_cw.cw_symbol} (Đòn bẩy {top_cw.effective_gearing:.1f}x · Mẹ {top_cw.underlying_symbol}) "
-                                        f"@ {cw_entry_px:,.0f}đ | Mục tiêu: {top_cw.take_profit_target_vnd:,.0f}đ (+{top_cw.expected_cw_gain_pct:.1f}%) | Cắt lỗ: {top_cw.stop_loss_vnd:,.0f}đ"
-                                    )
-
-                bb = plan.barbell_plan
-                opt_legs = bb.ai_residual_cash_plan.optimal_legs if bb is not None else []
-                chosen_leg = opt_legs[0] if opt_legs else None
-                target_sleeve: SleeveCode = (
-                    chosen_leg.sleeve_code
-                    if chosen_leg is not None
-                    else (bb.next_priority_sleeve if bb is not None else "ROCKET_10_25")
-                )
-                bp = plan.best_pick
-                if chosen_leg is not None and deployable_cash_today >= chosen_leg.entry_price_vnd * 1.003:
-                    if bp.symbol != chosen_leg.symbol:
-                        leg_profile: RiskProfileType = "CAN_BANG" if target_sleeve == "INCOME_RESERVE" else "SAN_SONG_MANH_BAO"
-                        leg_dec = self.deep_brain.analyze_symbol_and_budget(
-                            target_symbol=chosen_leg.symbol,
-                            budget_vnd=max(chosen_leg.estimated_cost_vnd * 1.05, deployable_cash_today),
-                            bars_by_symbol=bars_by_sym,
-                            meta_by_symbol=meta_by_sym,
-                            vnindex_df=vni_df,
-                            risk_profile=leg_profile,
-                            allow_odd_lot=True,
-                            market_intel=self.market_intel,
-                            enable_live_intel=True,
-                        )
-                        if leg_dec.should_place_order and leg_dec.recommended_shares >= 1:
-                            bp = leg_dec
-
-                already_held = any(h.symbol == bp.symbol and h.total_qty > 0 for h in portfolio.holdings)
-                actionable_now = bool(bp.should_place_order and bp.recommended_shares >= 1)
-
-                if (
-                    not has_pending_buy
-                    and not already_held
-                    and bp.symbol not in pending_syms
-                    and actionable_now
-                    and deployable_cash_today >= bp.recommended_entry_vnd * 1.005
-                ):
-                    sym_df = bars_by_sym.get(bp.symbol)
-                    sig = (
-                        self.signal_engine.generate_latest_signal(sym_df, symbol=bp.symbol, exchange=bp.exchange)
-                        if sym_df is not None
-                        else None
-                    )
-                    ai_env = None
-                    if sig is not None:
-                        try:
-                            ai_env = await asyncio.wait_for(
-                                self.ai_analyst.evaluate_signal(sig, vnindex_df=vni_df),
-                                timeout=10.0,
+                            if cw_qty < 100:
+                                continue
+                            cw_req = OrderRequest(
+                                symbol=cand.symbol,
+                                exchange=Exchange.HOSE,
+                                side=OrderSide.BUY,
+                                order_type=OrderType.LO,
+                                quantity=cw_qty,
+                                price_vnd=cw_entry_px,
+                                reference_price_vnd=cw_ref,
+                                stop_loss_vnd=cand.stop_loss_vnd,
+                                take_profit_vnd=cand.take_profit_vnd,
+                                conviction_score=min(98.0, 60.0 + cand.kelly_log_growth_g_star_pct * 4.0),
+                                ai_decision="APPROVE",
+                                bypass_session_filter=True,
+                                allow_odd_lot=False,
+                                timestamp=now_ict,
+                                reason=f"V19_AUTO_KELLY_{cand.source_engine} (g* +{cand.kelly_log_growth_g_star_pct:.2f}%)",
                             )
-                        except Exception:
-                            ai_env = None
-                    ai_dec = ai_env.verdict.decision if ai_env else "APPROVE"
-
-                    if ai_dec == "VETO":
-                        self._last_action_vi = (
-                            f"Hội đồng Huyền thoại & Toán học chọn {bp.symbol} nhưng AI Đọc Tin Tức phát hiện cờ đỏ (VETO) — "
-                            f"Robot đã chặn mua để giữ an toàn tiền thật của bạn!"
-                        )
-                    else:
-                        target_tp = bp.big_wave_target_vnd if bp.big_wave_target_vnd > 0 else bp.take_profit_vnd
-                        is_odd = bp.recommended_shares < 100
-                        sec_row = await self.dnse_adapter.fetch_symbol_secdef_info(bp.symbol, odd_lot=is_odd)
-                        admin_st = str((sec_row or {}).get("symbolAdminStatusCode") or "NRM").upper()
-                        sec_st = str((sec_row or {}).get("securityStatus") or "NO_HALT").upper()
-                        method_st = str((sec_row or {}).get("symbolTradingMethodStatusCode") or "NRM").upper()
-                        krx_blocked = (
-                            admin_st in ("SUS", "DEL", "RES", "HALT")
-                            or sec_st not in ("NO_HALT", "N", "")
-                            or method_st not in ("NRM", "")
-                        )
-                        if krx_blocked:
-                            self._last_action_vi = f"Đã chặn mua {bp.symbol} do mã thuộc diện hạn chế/đình chỉ trên KRX ({admin_st}/{sec_st})."
-                            final_qty = 0
-                            fast_entry_px = bp.recommended_entry_vnd
-                            ref_px = bp.recommended_entry_vnd
+                            cw_rec = await self.dnse_adapter.submit_order(cw_req)
+                            if cw_rec.status in (OrderStatus.PENDING, OrderStatus.FILLED):
+                                executed_orders.append(cw_rec)
+                                pending_syms.add(cand.symbol)
+                                held_cw_count += 1
+                                deployable_cash_today = max(0.0, deployable_cash_today - cw_qty * cw_entry_px * 1.002)
+                                self._auto_orders_placed += 1
+                                self._last_action_vi = (
+                                    f"ĐÃ TỰ ĐỘNG BẮN TỈA [{cand.source_engine}] {cw_qty} CW {cand.symbol} @ {cw_entry_px:,.0f}đ | "
+                                    f"Kelly g* = +{cand.kelly_log_growth_g_star_pct:.2f}%/vòng | Đích {cand.take_profit_vnd:,.0f}đ | SL {cand.stop_loss_vnd:,.0f}đ"
+                                )
+                                if deployable_cash_today < 12_000.0:
+                                    break
                         else:
-                            is_anti_fomo_vwap = bp.execution_tactic_vi.startswith("CHỐNG FOMO")
-                            live_ask = bp.omni_intel.board.best_ask_1_vnd if bp.omni_intel is not None else 0.0
-                            if is_anti_fomo_vwap:
-                                raw_fast_px = bp.recommended_entry_vnd
-                            elif live_ask > 0:
-                                raw_fast_px = live_ask * (1.004 if is_odd else 1.0)
-                            else:
-                                cushion_mult = 1.012 if is_odd else 1.005
-                                raw_fast_px = bp.recommended_entry_vnd * cushion_mult
-                            limits = await self.dnse_adapter.fetch_symbol_price_limits_vnd(bp.symbol, odd_lot=is_odd)
-                            ref_px = bp.recommended_entry_vnd
+                            sym_df = bars_by_sym.get(cand.symbol)
+                            sig = (
+                                self.signal_engine.generate_latest_signal(sym_df, symbol=cand.symbol, exchange=cand.exchange)
+                                if sym_df is not None
+                                else None
+                            )
+                            ai_dec = "APPROVE"
+                            if sig is not None:
+                                try:
+                                    ai_env = await asyncio.wait_for(
+                                        self.ai_analyst.evaluate_signal(sig, vnindex_df=vni_df),
+                                        timeout=8.0,
+                                    )
+                                    if ai_env is not None:
+                                        ai_dec = ai_env.verdict.decision
+                                except Exception:
+                                    ai_dec = "APPROVE"
+                            if ai_dec == "VETO":
+                                continue
+
+                            is_odd = cand.recommended_qty < 100
+                            sec_row = await self.dnse_adapter.fetch_symbol_secdef_info(cand.symbol, odd_lot=is_odd)
+                            admin_st = str((sec_row or {}).get("symbolAdminStatusCode") or "NRM").upper()
+                            sec_st = str((sec_row or {}).get("securityStatus") or "NO_HALT").upper()
+                            method_st = str((sec_row or {}).get("symbolTradingMethodStatusCode") or "NRM").upper()
+                            if (
+                                admin_st in ("SUS", "DEL", "RES", "HALT")
+                                or sec_st not in ("NO_HALT", "N", "")
+                                or method_st not in ("NRM", "")
+                            ):
+                                continue
+
+                            cushion_mult = 1.012 if is_odd else 1.005
+                            raw_fast_px = cand.entry_price_vnd * cushion_mult
+                            limits = await self.dnse_adapter.fetch_symbol_price_limits_vnd(cand.symbol, odd_lot=is_odd)
+                            ref_px = cand.entry_price_vnd
                             if limits is not None:
                                 ref_px, floor_px, ceil_px = limits
                                 raw_fast_px = min(max(raw_fast_px, floor_px), ceil_px)
-                            fast_entry_px = round_price_to_tick(raw_fast_px, bp.exchange, direction="down")
+                            fast_entry_px = round_price_to_tick(raw_fast_px, cand.exchange, direction="down")
                             if limits is not None and fast_entry_px < limits[1]:
-                                fast_entry_px = round_price_to_tick(limits[1], bp.exchange, direction="up")
+                                fast_entry_px = round_price_to_tick(limits[1], cand.exchange, direction="up")
 
                             unit_cost_est = fast_entry_px * (
                                 1.0
@@ -703,71 +747,51 @@ class LiveAutoTradingBot:
                                 + 0.001
                             )
                             max_afford_qty = int(deployable_cash_today // max(1.0, unit_cost_est))
-                            if chosen_leg is not None and chosen_leg.symbol == bp.symbol and len(opt_legs) >= 2:
-                                final_qty = min(chosen_leg.shares, max_afford_qty)
-                            else:
-                                final_qty = min(bp.recommended_shares, max_afford_qty)
+                            final_qty = min(cand.recommended_qty, max_afford_qty)
                             if not is_odd and final_qty >= 100:
                                 final_qty = (final_qty // 100) * 100
+                            if final_qty < 1:
+                                continue
 
-                        if target_sleeve == "INCOME_RESERVE":
-                            target_tp = round_price_to_tick(fast_entry_px * 1.045, bp.exchange, direction="up")
-                        elif target_sleeve == "MOONSHOT_50_PLUS":
-                            m_mult = 1.68 if bp.exchange.value == "UPCOM" else (1.58 if bp.exchange.value == "HNX" else 1.52)
-                            target_tp = round_price_to_tick(fast_entry_px * m_mult, bp.exchange, direction="up")
-                        else:
-                            target_tp = max(target_tp, round_price_to_tick(fast_entry_px * 1.135, bp.exchange, direction="up"))
-
-                        if final_qty >= 1:
-                            if target_sleeve == "MOONSHOT_50_PLUS":
-                                sleeve_tag = "THAP3_MOONSHOT_50PCT"
-                                sleeve_label_vi = "Nấc 3 Siêu Đột Biến (>50%)"
-                            elif target_sleeve == "INCOME_RESERVE":
-                                sleeve_tag = "THAP3_DUPHONG_4PCT"
-                                sleeve_label_vi = "Nấc 1 Dự Phòng (+4.5%)"
-                            else:
-                                sleeve_tag = "THAP3_TENLUA_10PCT"
-                                sleeve_label_vi = "Nấc 2 Tên Lửa (>10%)"
                             buy_req = OrderRequest(
-                                symbol=bp.symbol,
-                                exchange=bp.exchange,
+                                symbol=cand.symbol,
+                                exchange=cand.exchange,
                                 side=OrderSide.BUY,
                                 order_type=OrderType.LO,
                                 quantity=final_qty,
                                 price_vnd=fast_entry_px,
                                 reference_price_vnd=ref_px,
-                                stop_loss_vnd=bp.stop_loss_vnd,
-                                take_profit_vnd=target_tp,
-                                conviction_score=bp.master_score,
+                                stop_loss_vnd=cand.stop_loss_vnd,
+                                take_profit_vnd=cand.take_profit_vnd,
+                                conviction_score=min(98.0, 58.0 + cand.kelly_log_growth_g_star_pct * 4.0),
                                 ai_decision=ai_dec,
                                 bypass_session_filter=True,
                                 allow_odd_lot=final_qty < 100,
                                 timestamp=now_ict,
-                                reason=f"{sleeve_tag} ({bp.master_score:.1f}/100 · {len(bars_by_sym)} mã)",
+                                reason=f"V19_AUTO_{cand.source_engine} (g* +{cand.kelly_log_growth_g_star_pct:.2f}%)",
                             )
                             buy_rec = await self.dnse_adapter.submit_order(buy_req)
                             if buy_rec.status in (OrderStatus.PENDING, OrderStatus.FILLED):
-                                save_holding_sleeve(self.state_store, bp.symbol, target_sleeve)
+                                save_holding_sleeve(self.state_store, cand.symbol, cand.sleeve_tag)
                                 executed_orders.append(buy_rec)
+                                pending_syms.add(cand.symbol)
+                                deployable_cash_today = max(0.0, deployable_cash_today - final_qty * unit_cost_est)
                                 self._auto_orders_placed += 1
                                 self._last_action_vi = (
-                                    f"ĐÃ TỰ ĐỘNG MUA [{sleeve_label_vi}] {final_qty} cp {bp.symbol} ({bp.exchange.value}) @ {fast_entry_px:,.0f}đ | "
-                                    f"Mục tiêu: {target_tp:,.0f}đ | Cắt lỗ bảo vệ: {bp.stop_loss_vnd:,.0f}đ"
+                                    f"ĐÃ TỰ ĐỘNG MUA [{cand.source_engine}] {final_qty} cp {cand.symbol} ({cand.exchange.value}) @ {fast_entry_px:,.0f}đ | "
+                                    f"Kelly g* = +{cand.kelly_log_growth_g_star_pct:.2f}%/vòng | Đích {cand.take_profit_vnd:,.0f}đ | SL {cand.stop_loss_vnd:,.0f}đ"
                                 )
-                            else:
-                                self._last_action_vi = f"Thử đặt lệnh tự động {bp.symbol} chưa thành công: {buy_rec.reason}"
-                        else:
-                            self._last_action_vi = f"Số dư {portfolio.cash_vnd:,.0f}đ chưa đủ mua 1 cp {bp.symbol} @ {fast_entry_px:,.0f}đ."
-                elif not executed_orders:
+                                break
+
+                if not executed_orders:
                     held_txt = (
-                        ", ".join(f"{h.symbol} ({h.total_qty} cp)" for h in portfolio.holdings if h.total_qty > 0)
+                        ", ".join(f"{h.symbol} ({h.total_qty})" for h in portfolio.holdings if h.total_qty > 0)
                         if portfolio.holdings
                         else "Chưa giữ mã nào"
                     )
                     self._last_action_vi = (
-                        f"Tự động quét vòng #{self._scan_count} ({now_ict.strftime('%H:%M:%S')} · {len(bars_by_sym)} mã 3 sàn): "
-                        f"Đang nắm giữ [{held_txt}] | Tiền mặt còn lại: {portfolio.cash_vnd:,.0f}đ — "
-                        f"Ứng viên kế tiếp: {bp.symbol} ({bp.master_score:.1f}/100đ)."
+                        f"[{GOAL_LABELS_VI[self._goal_mode]}] Vòng #{self._scan_count} ({now_ict.strftime('%H:%M:%S')}): "
+                        f"Đang nắm giữ [{held_txt}] | {auto_rep.status_headline_vi}"
                     )
 
             updated_port = await self.dnse_adapter.sync_live_state(force=bool(executed_orders))

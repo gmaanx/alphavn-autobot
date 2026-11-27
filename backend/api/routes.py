@@ -44,6 +44,10 @@ from backend.data.vnstock_service import (
     get_symbol_metadata,
     resolve_symbol_exchange,
 )
+from backend.quant.autonomous_wealth_maximizer import (
+    AutonomousGoalMode,
+    GOAL_LABELS_VI,
+)
 from backend.quant.backtester import BacktestConfig, WalkForwardBacktester
 from backend.quant.barbell_65_35_engine import build_barbell_dual_sleeve_plan
 from backend.quant.deep_brain import DeepMarketBrain
@@ -148,6 +152,11 @@ class BrokerModeSwitchRequest(BaseModel):
 class AutoBotConfigRequest(BaseModel):
     enabled: bool | None = None
     interval_seconds: int | None = Field(default=None, ge=30, le=600)
+    goal_mode: AutonomousGoalMode | None = None
+
+
+class AutoBotGoalRequest(BaseModel):
+    goal_mode: AutonomousGoalMode = "AUTO_MAX_COMPOUND_NEXUS"
 
 
 class LoginPasswordRequest(BaseModel):
@@ -470,10 +479,27 @@ def build_api_router(container: TerminalContainer) -> APIRouter:
 
     @router.post("/api/autobot/config")
     async def configure_autobot(req: AutoBotConfigRequest) -> dict[str, Any]:
+        if req.goal_mode is not None:
+            await container.auto_bot.set_goal_mode(req.goal_mode)
         st = await container.auto_bot.configure(
             enabled=req.enabled,
             interval_seconds=req.interval_seconds,
         )
+        return {"autobot": st.model_dump(mode="json")}
+
+    @router.get("/api/autobot/goal")
+    async def get_autobot_goal() -> dict[str, Any]:
+        st = container.auto_bot.status()
+        return {
+            "goal_mode": st.goal_mode,
+            "goal_title_vi": st.goal_title_vi,
+            "available_goals": GOAL_LABELS_VI,
+            "autobot": st.model_dump(mode="json"),
+        }
+
+    @router.post("/api/autobot/goal")
+    async def set_autobot_goal(req: AutoBotGoalRequest) -> dict[str, Any]:
+        st = await container.auto_bot.set_goal_mode(req.goal_mode)
         return {"autobot": st.model_dump(mode="json")}
 
     @router.post("/api/autobot/run-now")

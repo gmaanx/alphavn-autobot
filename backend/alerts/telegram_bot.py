@@ -840,7 +840,16 @@ class TelegramControllerBot:
 
         lines.append(f"\n🛡️ Cảnh Báo Quản Trị Rủi Ro Mua Nhà: {hs.reality_warning_vi}")
 
-        kb_rows: list[list[dict[str, str]]] = []
+        kb_rows: list[list[dict[str, str]]] = [
+            [
+                {"text": "🤖 Bật Tự Trị Khổng Lồ (Nexus)", "callback_data": "cb:set_goal:AUTO_MAX_COMPOUND_NEXUS"},
+                {"text": "🔥 Bật Tự Trị +200% Tháng 1", "callback_data": "cb:set_goal:AUTO_TURBO_200PCT_MONTH1"},
+            ],
+            [
+                {"text": "🎯 Bật Tự Trị +1 Triệu", "callback_data": "cb:set_goal:AUTO_CAMPAIGN_1M_VND"},
+                {"text": "🏠 Bật Tự Trị Mua Nhà", "callback_data": "cb:set_goal:AUTO_HOUSE_VAULT_COMPOUNDER"},
+            ],
+        ]
         top_cw = cw_rep.top_pick
         if top_cw is not None and portfolio.cash_vnd >= top_cw.cw_price_vnd * 100.2:
             kb_rows.append(
@@ -1027,6 +1036,22 @@ class TelegramControllerBot:
             elif cb_data == "cb:campaign1m":
                 txt_c, mk_c = await self._build_v16_campaign_text_and_markup()
                 await self.send_message(txt_c, chat_id=chat_id, reply_markup=mk_c)
+            elif cb_data.startswith("cb:set_goal:"):
+                raw_g = cb_data.split(":", 2)[2]
+                g_val: Any = raw_g if raw_g in (
+                    "AUTO_MAX_COMPOUND_NEXUS",
+                    "AUTO_TURBO_200PCT_MONTH1",
+                    "AUTO_CAMPAIGN_1M_VND",
+                    "AUTO_HOUSE_VAULT_COMPOUNDER",
+                ) else "AUTO_MAX_COMPOUND_NEXUS"
+                st_g = await self.auto_bot.set_goal_mode(g_val)
+                await self.send_message(
+                    f"✅ ĐÃ CHUYỂN CHẾ ĐỘ TỰ ĐỘNG 100% SANG:\n👉 {st_g.goal_title_vi}\n"
+                    f"• Chu kỳ tự động quét & đặt lệnh thật: mỗi {st_g.interval_seconds} giây!\n"
+                    "• Robot sẽ tự động xếp hạng tốc độ nhân vốn Kelly g* trên 482 CW + 3 Sàn và tự mua/bán khép kín mà bạn không cần bấm tay!",
+                    chat_id=chat_id,
+                    reply_markup=self._main_keyboard(),
+                )
             elif cb_data == "cb:futures":
                 await self._handle_futures_tournament(chat_id)
             elif cb_data.startswith("cb:ask_fut:"):

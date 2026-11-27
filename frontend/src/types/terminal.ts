@@ -31,10 +31,41 @@ export interface DNSEConnectionStatus {
   last_error: string;
 }
 
+export type AutonomousGoalMode =
+  | "AUTO_MAX_COMPOUND_NEXUS"
+  | "AUTO_TURBO_200PCT_MONTH1"
+  | "AUTO_CAMPAIGN_1M_VND"
+  | "AUTO_HOUSE_VAULT_COMPOUNDER";
+
+export interface AutonomousExecutionCandidate {
+  rank: number;
+  symbol: string;
+  asset_kind: "COVERED_WARRANT" | "EQUITY";
+  exchange: ExchangeCode;
+  source_engine: string;
+  sleeve_tag: "MOONSHOT_50_PLUS" | "ROCKET_10_25" | "INCOME_RESERVE";
+  affordable_now: boolean;
+  recommended_qty: number;
+  preview_qty: number;
+  entry_price_vnd: number;
+  stop_loss_vnd: number;
+  take_profit_vnd: number;
+  estimated_cost_vnd: number;
+  win_prob_pct: number;
+  net_upside_pct: number;
+  net_downside_pct: number;
+  payoff_b_ratio: number;
+  kelly_fraction_pct: number;
+  kelly_log_growth_g_star_pct: number;
+  rationale_vi: string;
+}
+
 export interface LiveAutoBotStatus {
   enabled: boolean;
   loop_running: boolean;
   interval_seconds: number;
+  goal_mode?: AutonomousGoalMode;
+  goal_title_vi?: string;
   in_trading_session: boolean;
   session_code: string;
   session_label_vi: string;
@@ -46,6 +77,7 @@ export interface LiveAutoBotStatus {
   last_best_score: number;
   last_market_badge_vi: string;
   last_action_vi: string;
+  autonomous_queue_preview?: AutonomousExecutionCandidate[];
 }
 
 export interface DNSEStopOrderRecord {
