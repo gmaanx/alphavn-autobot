@@ -623,6 +623,44 @@ class DNSELightSpeedAdapter(BrokerAdapter):
             )
         return self.get_connection_status().model_dump(mode="json")
 
+    async def _fetch_realtime_board_prices(self, symbols: list[str]) -> dict[str, float]:
+        clean = [s.upper().strip() for s in dict.fromkeys(symbols) if s and s.strip()]
+        if not clean:
+            return {}
+        out: dict[str, float] = {}
+        headers = {
+            "User-Agent": "Mozilla/5.0",
+            "Origin": "https://trading.vietcap.com.vn",
+            "Referer": "https://trading.vietcap.com.vn/",
+            "Accept": "application/json",
+        }
+        try:
+            async with httpx.AsyncClient(timeout=3.5, headers=headers) as client:
+                resp = await client.post(
+                    "https://trading.vietcap.com.vn/api/price/symbols/getList",
+                    json={"symbols": clean[:100]},
+                )
+                if resp.status_code == 200:
+                    rows = resp.json()
+                    if isinstance(rows, list):
+                        for item in rows:
+                            if not isinstance(item, dict):
+                                continue
+                            li = item.get("listingInfo") or {}
+                            mp = item.get("matchPrice") or {}
+                            sym_code = str(li.get("symbol") or mp.get("symbol") or "").upper().strip()
+                            if not sym_code:
+                                continue
+                            live_m = _normalize_stock_price_vnd(mp.get("matchPrice"))
+                            ref_p = _normalize_stock_price_vnd(li.get("refPrice") or mp.get("referencePrice"))
+                            chosen_p = live_m if live_m > 0 else ref_p
+                            if chosen_p > 0:
+                                out[sym_code] = chosen_p
+                                self._latest_prices[sym_code] = chosen_p
+        except Exception:
+            pass
+        return out
+
     async def sync_live_state(
         self,
         force: bool = False,
@@ -641,7 +679,7 @@ class DNSELightSpeedAdapter(BrokerAdapter):
             not force
             and self._last_portfolio is not None
             and self._last_sync_at is not None
-            and (now_ict - self._last_sync_at).total_seconds() < 8.0
+            and (now_ict - self._last_sync_at).total_seconds() < 3.0
         ):
             return self._last_portfolio
 
@@ -712,9 +750,11 @@ class DNSELightSpeedAdapter(BrokerAdapter):
                         or max(0, tot_q - sell_q - t0_q - t1_q)
                     )
                 )
-                cost_px = _normalize_stock_price_vnd(
+                raw_cost_px = _normalize_stock_price_vnd(
                     item.get("costPrice") or item.get("averagePrice") or item.get("avgPrice") or 0.0
                 )
+                be_px = _normalize_stock_price_vnd(item.get("breakEvenPrice") or 0.0)
+                cost_px = be_px if be_px > 0 else raw_cost_px
                 mkt_px = _normalize_stock_price_vnd(
                     item.get("marketPrice") or item.get("currentPrice") or self._latest_prices.get(sym, cost_px)
                 )
@@ -727,6 +767,7 @@ class DNSELightSpeedAdapter(BrokerAdapter):
                         "t1": 0.0,
                         "t2": 0.0,
                         "cost_notional": 0.0,
+                        "raw_cost_notional": 0.0,
                         "mkt_px": mkt_px,
                     },
                 )
@@ -736,8 +777,11 @@ class DNSELightSpeedAdapter(BrokerAdapter):
                 bucket["t1"] += t1_q
                 bucket["t2"] += t2_q
                 bucket["cost_notional"] += tot_q * cost_px
+                bucket["raw_cost_notional"] += tot_q * (raw_cost_px if raw_cost_px > 0 else cost_px)
                 if mkt_px > 0:
                     bucket["mkt_px"] = mkt_px
+
+            rt_board = await self._fetch_realtime_board_prices(list(agg_by_sym.keys())) if agg_by_sym else {}
 
             holdings: list[TickerHoldingBreakdown] = []
             rebuilt_lots: list[SettlementLot] = []
@@ -751,7 +795,10 @@ class DNSELightSpeedAdapter(BrokerAdapter):
                 t1_i = int(b["t1"])
                 t2_i = max(0, tot_i - sell_i - t0_i - t1_i) if int(b["t2"]) == 0 else int(b["t2"])
                 avg_c = (b["cost_notional"] / tot_i) if tot_i > 0 else 0.0
-                mkt_p = b["mkt_px"] if b["mkt_px"] > 0 else self._latest_prices.get(sym, avg_c)
+                live_override = rt_board.get(sym, 0.0)
+                if live_override <= 0 and market_prices and market_prices.get(sym, 0.0) > 0:
+                    live_override = float(market_prices[sym])
+                mkt_p = live_override if live_override > 0 else (b["mkt_px"] if b["mkt_px"] > 0 else self._latest_prices.get(sym, avg_c))
                 m_val = tot_i * mkt_p
                 u_pnl = m_val - (tot_i * avg_c)
                 u_pct = (u_pnl / (tot_i * avg_c)) if (tot_i * avg_c) > 0 else 0.0

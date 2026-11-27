@@ -1050,41 +1050,83 @@ export function BeginnerGuidedWorkspace({
               <Sparkles className="h-4 w-4 text-gain" aria-hidden="true" />
               <div>
                 <h2 className="text-sm font-bold uppercase tracking-wider text-ink">
-                  CHIẾN LƯỢC TẠ ĐÔI v14.0 — 68% TÊN LỬA SĂN ĐẠI SÓNG &gt;10%–25% + 32% DỰ PHÒNG LẮT NHẮT +3.6%–5%
+                  THÁP 3 TẦNG TỰ TRỊ v15.0 — SIÊU ĐỘT BIẾN &gt;50% · TÊN LỬA &gt;10% · DỰ PHÒNG LẮT NHẮT + AI TỐI ƯU TIỀN LẺ
                 </h2>
                 <p className="text-xs text-muted">{plan.barbell_plan.strategy_summary_vi}</p>
               </div>
             </div>
             <span className="border border-gain/50 bg-gain/15 px-2.5 py-1 font-mono text-[11px] font-bold text-gain tabular-nums">
-              Ưu tiên giải ngân kế tiếp:{" "}
-              {plan.barbell_plan.next_priority_sleeve === "ROCKET_10_25"
-                ? "NGĂN 1 TÊN LỬA (>10%)"
-                : "NGĂN 2 DỰ PHÒNG (+3.6%..+5%)"}
+              Mũi nhọn kế tiếp:{" "}
+              {plan.barbell_plan.next_priority_sleeve === "MOONSHOT_50_PLUS"
+                ? "NẤC 3 SIÊU ĐỘT BIẾN (>50%)"
+                : plan.barbell_plan.next_priority_sleeve === "ROCKET_10_25"
+                  ? "NẤC 2 TÊN LỬA (>10%)"
+                  : "NẤC 1 DỰ PHÒNG (+3.6%..+5%)"}
             </span>
           </div>
 
-          <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
-            {[plan.barbell_plan.rocket_sleeve, plan.barbell_plan.reserve_sleeve].map((slv) => {
+          {plan.barbell_plan.ai_residual_cash_plan ? (
+            <div className="mt-3 border border-gain/40 bg-canvas p-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold text-ink">
+                  AI TỰ CHIA HẠN MỨC TIỀN CÒN SÓT LẠI ({formatVnd(plan.barbell_plan.ai_residual_cash_plan.available_cash_vnd)} đ khả dụng):
+                </div>
+                <span className="font-mono text-[11px] text-gain tabular-nums">
+                  {plan.barbell_plan.ai_residual_cash_plan.market_regime_mode_vi}
+                </span>
+              </div>
+              <p className="mt-1 text-muted">{plan.barbell_plan.ai_residual_cash_plan.ai_explanation_vi}</p>
+              {plan.barbell_plan.ai_residual_cash_plan.optimal_legs.length > 0 ? (
+                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {plan.barbell_plan.ai_residual_cash_plan.optimal_legs.map((lg) => (
+                    <div key={`${lg.symbol}-${lg.sleeve_code}`} className="border border-hairline bg-panel p-2 font-mono tabular-nums">
+                      <div className="text-[10px] font-bold text-gain">{lg.sleeve_badge_vi}</div>
+                      <div className="mt-0.5 text-xs font-bold text-ink">
+                        Mua {lg.shares} cp {lg.symbol} ({lg.exchange}) @ {formatVnd(lg.entry_price_vnd)} đ
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-muted">
+                        Vốn: ~{formatVnd(lg.estimated_cost_vnd)} đ ({lg.share_of_available_cash_pct.toFixed(1)}%) → Lãi mục tiêu: +{formatVnd(lg.expected_profit_at_target_vnd)} đ (+{lg.target_gain_pct.toFixed(1)}%)
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-3">
+            {[
+              ...(plan.barbell_plan.moonshot_sleeve ? [plan.barbell_plan.moonshot_sleeve] : []),
+              plan.barbell_plan.rocket_sleeve,
+              plan.barbell_plan.reserve_sleeve,
+            ].map((slv) => {
+              const isMoon = slv.sleeve_code === "MOONSHOT_50_PLUS";
               const isRocket = slv.sleeve_code === "ROCKET_10_25";
               return (
                 <article
                   key={slv.sleeve_code}
                   className={`[container-type:inline-size] grid grid-rows-[auto_1fr_auto] gap-3 border p-3.5 ${
-                    isRocket
-                      ? "border-gain/55 bg-gain/5"
-                      : "border-warn/50 bg-canvas"
+                    isMoon
+                      ? "border-gain bg-gain/10"
+                      : isRocket
+                        ? "border-gain/55 bg-gain/5"
+                        : "border-warn/50 bg-canvas"
                   }`}
                 >
                   <header className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2">
                     <div>
                       <span
                         className={`inline-block border px-2 py-0.5 font-mono text-[10px] font-bold ${
-                          isRocket
+                          isMoon || isRocket
                             ? "border-gain bg-gain/20 text-gain"
                             : "border-warn bg-warn/15 text-warn"
                         }`}
                       >
-                        {isRocket ? "68% VỐN CHỦ LỰC · ĐẠI SÓNG >10%–25%" : "32% VỐN DỰ PHÒNG · THU HOẠCH NHANH +3.6%–5%"}
+                        {isMoon
+                          ? `NẤC 3 (${slv.allocation_pct.toFixed(0)}%) · SIÊU ĐỘT BIẾN >50%–100%`
+                          : isRocket
+                            ? `NẤC 2 (${slv.allocation_pct.toFixed(0)}%) · TÊN LỬA >10%–25%`
+                            : `NẤC 1 (${slv.allocation_pct.toFixed(0)}%) · DỰ PHÒNG +3.6%–5%`}
                       </span>
                       <h3 className="mt-1.5 font-mono text-sm font-bold text-ink">
                         {slv.symbol} ({slv.exchange}) — {slv.company_name}
@@ -1097,7 +1139,7 @@ export function BeginnerGuidedWorkspace({
                   </header>
 
                   <div className="space-y-2.5 text-xs">
-                    <div className="grid grid-cols-1 gap-2 @[26rem]:grid-cols-3">
+                    <div className="grid grid-cols-1 gap-2 @[22rem]:grid-cols-3">
                       <div className="border border-hairline bg-panel p-2">
                         <div className="text-[10px] text-subtle">Giá Vào &amp; Khối Lượng</div>
                         <div className="mt-0.5 font-mono font-bold text-ink tabular-nums">
@@ -1126,8 +1168,18 @@ export function BeginnerGuidedWorkspace({
 
                   <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-2.5">
                     <span className="font-mono text-[11px] text-muted tabular-nums">
-                      AI Nổ &gt;=+10%: <strong className="text-gain">{slv.super_surge_10pct_prob_pct.toFixed(1)}%</strong> · Thắng T+2.5:{" "}
-                      <strong className="text-ink">{slv.calibrated_win_prob_pct.toFixed(1)}%</strong>
+                      {isMoon ? (
+                        <>
+                          AI Siêu Sóng &gt;50%:{" "}
+                          <strong className="text-gain">{(slv.moonshot_50pct_prob_pct ?? 20).toFixed(1)}%</strong> · Nổ &gt;10%:{" "}
+                          <strong className="text-ink">{slv.super_surge_10pct_prob_pct.toFixed(1)}%</strong>
+                        </>
+                      ) : (
+                        <>
+                          AI Nổ &gt;=+10%: <strong className="text-gain">{slv.super_surge_10pct_prob_pct.toFixed(1)}%</strong> · Thắng T+2.5:{" "}
+                          <strong className="text-ink">{slv.calibrated_win_prob_pct.toFixed(1)}%</strong>
+                        </>
+                      )}
                     </span>
                     <button
                       type="button"

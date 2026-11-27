@@ -1446,9 +1446,16 @@ class DeepMarketBrain:
             peer_match = next((p for p in best_decision.top_alternatives if p.symbol == h.symbol), None)
             rs_val = peer_match.rs_rating if peer_match else 55
             h_sleeve = sleeve_map.get(h.symbol.upper(), "ROCKET_10_25")
+            df_hold = bars_by_symbol[h.symbol]
+            if h.market_price_vnd > 0 and len(df_hold) > 0:
+                df_hold = df_hold.copy()
+                last_idx = df_hold.index[-1]
+                df_hold.at[last_idx, "close"] = float(h.market_price_vnd)
+                df_hold.at[last_idx, "high"] = max(float(df_hold.at[last_idx, "high"]), float(h.market_price_vnd))
+                df_hold.at[last_idx, "low"] = min(float(df_hold.at[last_idx, "low"]), float(h.market_price_vnd))
             adv = evaluate_when_to_sell_position(
                 symbol=h.symbol,
-                df=bars_by_symbol[h.symbol],
+                df=df_hold,
                 buy_price_vnd=h.avg_cost_vnd,
                 quantity=h.total_qty,
                 days_held=approx_days,

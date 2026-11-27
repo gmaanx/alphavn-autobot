@@ -112,7 +112,7 @@ class TelegramControllerBot:
                     {"text": "🧠 Siêu Não 500 Alpha & ML", "callback_data": "cb:ml_status"},
                 ],
                 [
-                    {"text": "🚀 Tạ Đôi: Tên Lửa >10% + Dự Phòng", "callback_data": "cb:barbell"},
+                    {"text": "🚀 Tháp 3 Tầng >50% & AI Chia Tiền Lẻ", "callback_data": "cb:barbell"},
                 ],
                 [
                     {"text": "🏆 Đấu Trường Phái Sinh", "callback_data": "cb:futures"},
@@ -325,9 +325,9 @@ class TelegramControllerBot:
             f"📊 TRẠM CHỈ HUY ALPHAVN ({now_ict.strftime('%H:%M %d/%m/%Y')})",
             f"• Tiểu khoản Entrade X: {dnse_st.account_no or 'DNSE'} ({dnse_st.custody_code or 'Tiền mặt 100%'})",
             f"• Tiền mặt thật sẵn mua: {portfolio.cash_vnd:,.0f} đ",
-            f"• Tổng tài sản ròng (NAV): {portfolio.nav_vnd:,.0f} đ",
+            f"• Tổng tài sản ròng thời gian thực (NAV): {portfolio.nav_vnd:,.0f} đ (Lãi/lỗ ròng sau phí & thuế: {portfolio.unrealized_pnl_vnd:+,.0f} đ / {portfolio.unrealized_pnl_pct:+.2f}%)",
             f"• Phiên OTP 8 tiếng: {otp_txt}",
-            f"• Robot v13.0 (500 Alpha RankIC + Chống Spoofing + Thompson): {bot_txt}",
+            f"• Robot v15.0 (Tháp 3 Tầng >50% + AI Tối Ưu Tiền Lẻ + 500 Alpha): {bot_txt}",
             f"• Khóa khẩn cấp: {ks_txt}",
             f"• Phiên sàn: {bot_st.session_label_vi}",
         ]
@@ -745,28 +745,33 @@ class TelegramControllerBot:
             )
 
         bb = await asyncio.to_thread(_calc_bb)
+        mn = bb.moonshot_sleeve
         rk = bb.rocket_sleeve
         rv = bb.reserve_sleeve
-        prio_vi = "NGĂN 1 — MŨI GIÁO TÊN LỬA (>10%)" if bb.next_priority_sleeve == "ROCKET_10_25" else "NGĂN 2 — DỰ PHÒNG LẮT NHẮT (+3.6%..+5%)"
+        ai_c = bb.ai_residual_cash_plan
         lines = [
-            "🚀 CHIẾN LƯỢC TẠ ĐÔI v14.0 — TÊN LỬA ĐẠI SÓNG >10% + KHOẢN DỰ PHÒNG LẮT NHẮT",
-            f"• Tổng NAV tham chiếu: {bb.total_nav_or_budget_vnd:,.0f} đ | Tiền mặt rảnh: {bb.available_cash_vnd:,.0f} đ",
-            f"• Đã giải ngân Ngăn Tên Lửa: {bb.rocket_current_deployed_vnd:,.0f} đ | Ngăn Dự Phòng: {bb.reserve_current_deployed_vnd:,.0f} đ",
-            f"• Ưu tiên đạn cho lệnh MUA kế tiếp: {prio_vi}",
+            "🚀 THÁP 3 TẦNG TỰ TRỊ v15.0 — SIÊU ĐỘT BIẾN >50% · TÊN LỬA >10% · DỰ PHÒNG + AI TỐI ƯU TIỀN LẺ",
+            f"• NAV thời gian thực: {portfolio.nav_vnd:,.0f} đ ({portfolio.unrealized_pnl_vnd:+,.0f} đ sau phí/thuế) | Tiền mặt rảnh: {bb.available_cash_vnd:,.0f} đ",
+            f"• Chế độ phân bổ tự động của AI: {ai_c.market_regime_mode_vi}",
             "",
-            f"🔥 1. NGĂN TÊN LỬA (68% VỐN ~ {rk.allocated_budget_vnd:,.0f} đ) — SĂN ĐẠI SÓNG >10%..25%:",
-            f"  • Ứng viên số #1: {rk.symbol} ({rk.exchange.value} — {rk.company_name})",
-            f"  • Dự kiến mua: {rk.recommended_shares} cp @ ~{rk.entry_price_vnd:,.0f} đ",
-            f"  • Đích chốt đại sóng: {rk.take_profit_target_vnd:,.0f} đ (+{rk.expected_gain_pct:.1f}%) | Cắt lỗ: {rk.stop_loss_vnd:,.0f} đ",
-            f"  • Độ nhạy ATR: {rk.daily_atr_pct:.2f}%/ngày | AI dự báo nổ >=+10%: {rk.super_surge_10pct_prob_pct:.1f}% (Thắng T+2.5: {rk.calibrated_win_prob_pct:.1f}%)",
-            f"  • Luật thép: {rk.exit_rule_vi}",
+            f"💎 NẤC 3 — HẠT GIỐNG SIÊU ĐỘT BIẾN >50%..100% ({mn.allocation_pct:.0f}% ~ {mn.allocated_budget_vnd:,.0f} đ):",
+            f"  • Ứng viên #1: {mn.symbol} ({mn.exchange.value} — {mn.company_name})",
+            f"  • Phương án: {mn.recommended_shares} cp @ ~{mn.entry_price_vnd:,.0f} đ → Đích {mn.take_profit_target_vnd:,.0f} đ (+{mn.expected_gain_pct:.1f}%) | Cắt lỗ {mn.stop_loss_vnd:,.0f} đ",
+            f"  • AI dự báo Siêu Sóng >50%: {mn.moonshot_50pct_prob_pct:.1f}% (Nổ >10%: {mn.super_surge_10pct_prob_pct:.1f}% · ATR {mn.daily_atr_pct:.2f}%)",
+            f"  • Luật O'Neil 8 Tuần: {mn.exit_rule_vi}",
             "",
-            f"💰 2. NGĂN DỰ PHÒNG NUÔI QUÂN (32% VỐN ~ {rv.allocated_budget_vnd:,.0f} đ) — ĂN NHANH LẮT NHẮT +3.6%..+5%:",
-            f"  • Ứng viên số #1: {rv.symbol} ({rv.exchange.value} — {rv.company_name})",
-            f"  • Dự kiến mua: {rv.recommended_shares} cp @ ~{rv.entry_price_vnd:,.0f} đ",
-            f"  • Đích thu hoạch nhanh: {rv.take_profit_target_vnd:,.0f} đ (+{rv.expected_gain_pct:.1f}%) | Cắt lỗ chặt: {rv.stop_loss_vnd:,.0f} đ",
-            f"  • Xác suất thắng T+2.5: {rv.calibrated_win_prob_pct:.1f}% | Biên ATR êm: {rv.daily_atr_pct:.2f}%/ngày",
-            f"  • Luật thép: {rv.exit_rule_vi}",
+            f"🔥 NẤC 2 — MŨI GIÁO TÊN LỬA >10%..25% ({rk.allocation_pct:.0f}% ~ {rk.allocated_budget_vnd:,.0f} đ):",
+            f"  • Ứng viên #1: {rk.symbol} ({rk.exchange.value} — {rk.company_name})",
+            f"  • Phương án: {rk.recommended_shares} cp @ ~{rk.entry_price_vnd:,.0f} đ → Đích {rk.take_profit_target_vnd:,.0f} đ (+{rk.expected_gain_pct:.1f}%) | Cắt lỗ {rk.stop_loss_vnd:,.0f} đ",
+            f"  • AI nổ >=+10%: {rk.super_surge_10pct_prob_pct:.1f}% (Thắng T+2.5: {rk.calibrated_win_prob_pct:.1f}%)",
+            "",
+            f"💰 NẤC 1 — DỰ PHÒNG ĂN LẮT NHẮT +3.6%..+5% ({rv.allocation_pct:.0f}% ~ {rv.allocated_budget_vnd:,.0f} đ):",
+            f"  • Ứng viên #1: {rv.symbol} ({rv.exchange.value} — {rv.company_name})",
+            f"  • Phương án: {rv.recommended_shares} cp @ ~{rv.entry_price_vnd:,.0f} đ → Đích {rv.take_profit_target_vnd:,.0f} đ (+{rv.expected_gain_pct:.1f}%) | Cắt lỗ {rv.stop_loss_vnd:,.0f} đ",
+            f"  • Thắng T+2.5: {rv.calibrated_win_prob_pct:.1f}% · Chạm +3.6%..+5% chốt lời đút túi & xoay vòng 60s!",
+            "",
+            f"🧠 AI GIẢI BÀI TOÁN TỐI ƯU TRÊN ĐÚNG {ai_c.available_cash_vnd:,.0f} Đ TIỀN CÒN SÓT LẠI:",
+            f"  • {ai_c.ai_explanation_vi}",
         ]
         return "\n".join(lines)
 

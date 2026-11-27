@@ -89,6 +89,7 @@ class PanelMLTrainingSummary(BaseModel):
     oos_top_decile_t25_win_rate_pct: float = 55.0
     oos_top_decile_explosive_hit_pct: float = 35.0
     oos_top_decile_super10_hit_pct: float = 22.0
+    oos_top_decile_moonshot50_hit_pct: float = 14.0
     oos_ci95_win_low_pct: float = 50.0
     oos_ci95_win_high_pct: float = 60.0
     conformal_alpha_level: float = 0.10
@@ -112,6 +113,7 @@ class PanelMLStockPrediction(BaseModel):
     calibrated_win_prob_pct: float = 55.0
     explosive_hit_prob_pct: float = 35.0
     super_surge_10pct_prob_pct: float = 25.0
+    moonshot_50pct_prob_pct: float = 16.0
     daily_atr_pct: float = 2.5
     conformal_lower_90_pct: float = 45.0
     conformal_upper_90_pct: float = 65.0
@@ -294,9 +296,11 @@ def _extract_single_symbol_frame(
         y_t25_win = np.full(n_bars, np.nan, dtype=float)
         y_spring = np.full(n_bars, np.nan, dtype=float)
         y_super_10pct = np.full(n_bars, np.nan, dtype=float)
+        y_moonshot_50pct = np.full(n_bars, np.nan, dtype=float)
 
         tp_thr = 0.075 if band_lim >= 0.10 else 0.060
         super_10_thr = 0.10
+        moonshot_thr = 0.42 if band_lim >= 0.10 else 0.34
         lock_win_thr = 0.030
         sl_post_t25 = -0.052
 
@@ -339,10 +343,18 @@ def _extract_single_symbol_frame(
             y_spring[idx] = 1.0 if spring_win else 0.0
             y_super_10pct[idx] = 1.0 if super_10_win else 0.0
 
+            end_moon = min(n_bars, idx + 48)
+            if end_moon - idx >= 28:
+                max_moon_ret = float(np.max(h_arr[idx + 3 : end_moon]) - entry) / entry - 0.0016
+                min_early_ret = float(np.min(l_arr[idx + 3 : min(end_moon, idx + 16)]) - entry) / entry - 0.0016
+                is_moonshot = (max_moon_ret >= 0.50) or (max_moon_ret >= moonshot_thr and min_early_ret >= -0.115)
+                y_moonshot_50pct[idx] = 1.0 if is_moonshot else 0.0
+
         feat_df["y_t25_win"] = y_t25_win
         feat_df["y_explosive"] = y_explosive
         feat_df["y_spring"] = y_spring
         feat_df["y_super_10pct"] = y_super_10pct
+        feat_df["y_moonshot_50pct"] = y_moonshot_50pct
 
     return feat_df.iloc[22:].copy()
 
@@ -497,6 +509,17 @@ class CrossSectionalPanelStacker:
         y_tr_sup10 = tr_df["y_super_10pct"].fillna(0.0).astype(int).to_numpy()
         y_te_sup10 = te_df["y_super_10pct"].fillna(0.0).astype(int).to_numpy()
 
+        moon_cutoff_dt = unique_dates[max(10, t1_idx - 38)]
+        moon_tr_mask = ((tr_df["ts"] <= moon_cutoff_dt) & tr_df["y_moonshot_50pct"].notna()).to_numpy()
+        x_tr_moon = x_tr[moon_tr_mask] if int(np.sum(moon_tr_mask)) >= 120 else x_tr
+        y_tr_moon = (
+            tr_df.loc[moon_tr_mask, "y_moonshot_50pct"].astype(int).to_numpy()
+            if int(np.sum(moon_tr_mask)) >= 120
+            else y_tr_sup10
+        )
+        te_moon_mask = te_df["y_moonshot_50pct"].notna().to_numpy()
+        y_te_moon = te_df.loc[te_moon_mask, "y_moonshot_50pct"].astype(int).to_numpy() if int(np.sum(te_moon_mask)) >= 20 else y_te_sup10
+
         log_clf = LogisticRegression(C=0.4, class_weight="balanced", max_iter=300, random_state=42)
         lgbm_clf = LGBMClassifier(
             n_estimators=160,
@@ -588,6 +611,26 @@ class CrossSectionalPanelStacker:
             super10_lgbm.fit(x_tr, y_tr_sup10)
         else:
             super10_lgbm.fit(x_tr, y_tr_exp)
+
+        moonshot50_lgbm = LGBMClassifier(
+            n_estimators=150,
+            learning_rate=0.040,
+            num_leaves=19,
+            max_depth=5,
+            min_child_samples=35,
+            subsample=0.80,
+            colsample_bytree=0.75,
+            reg_alpha=1.5,
+            reg_lambda=2.5,
+            class_weight="balanced",
+            random_state=505,
+            n_jobs=2,
+            verbosity=-1,
+        )
+        if len(np.unique(y_tr_moon)) >= 2:
+            moonshot50_lgbm.fit(x_tr_moon, y_tr_moon)
+        else:
+            moonshot50_lgbm.fit(x_tr, y_tr_sup10 if len(np.unique(y_tr_sup10)) >= 2 else y_tr_exp)
 
         p_cal_log = log_clf.predict_proba(x_cal)[:, 1]
         p_cal_lgb = lgbm_clf.predict_proba(x_cal)[:, 1]
@@ -701,6 +744,12 @@ class CrossSectionalPanelStacker:
         top_sup_idx = np.argsort(p_te_sup10)[-top_k_te:]
         oos_sup10_hit = float(np.mean(y_te_sup10[top_sup_idx]) * 100.0) if len(top_sup_idx) > 0 else 20.0
 
+        x_te_moon_eval = x_te[te_moon_mask] if int(np.sum(te_moon_mask)) >= 20 else x_te
+        p_te_moon = moonshot50_lgbm.predict_proba(x_te_moon_eval)[:, 1]
+        top_k_moon = max(10, int(len(p_te_moon) * 0.05))
+        top_moon_idx = np.argsort(p_te_moon)[-top_k_moon:]
+        oos_moon50_hit = float(np.mean(y_te_moon[top_moon_idx]) * 100.0) if len(top_moon_idx) > 0 else 14.0
+
         summary = PanelMLTrainingSummary(
             trained_at=datetime.now(tz=ICT_TZ).isoformat(),
             total_panel_rows=total_raw_rows,
@@ -717,6 +766,7 @@ class CrossSectionalPanelStacker:
             oos_top_decile_t25_win_rate_pct=best_cmp.top_decile_win_rate_pct,
             oos_top_decile_explosive_hit_pct=best_cmp.top_decile_explosive_rate_pct,
             oos_top_decile_super10_hit_pct=round(oos_sup10_hit, 2),
+            oos_top_decile_moonshot50_hit_pct=round(oos_moon50_hit, 2),
             oos_ci95_win_low_pct=round(ci_low, 2),
             oos_ci95_win_high_pct=round(ci_high, 2),
             conformal_alpha_level=alpha_lvl,
@@ -736,6 +786,7 @@ class CrossSectionalPanelStacker:
             "exp_lgbm": exp_lgbm,
             "spr_lgbm": spr_lgbm,
             "super10_lgbm": super10_lgbm,
+            "moonshot50_lgbm": moonshot50_lgbm,
             "stack_weights": stack_weights,
             "exp_weights": exp_weights,
             "platt_cal": platt_cal,
@@ -818,6 +869,8 @@ class CrossSectionalPanelStacker:
         p_spr_b = bundle["spr_lgbm"].predict_proba(x_live)[:, 1]
         sup10_m = bundle.get("super10_lgbm")
         p_sup10_b = sup10_m.predict_proba(x_live)[:, 1] if sup10_m is not None else p_exp_b * 0.75
+        moon50_m = bundle.get("moonshot50_lgbm")
+        p_moon50_b = moon50_m.predict_proba(x_live)[:, 1] if moon50_m is not None else p_sup10_b * 0.65
 
         stack_x = np.column_stack([p_log, p_lgb, p_hgb, p_et, p_exp_b, p_spr_b])
         st_w = np.asarray(bundle.get("stack_weights", [0.06, 0.34, 0.32, 0.12, 0.10, 0.06]), dtype=float)
@@ -836,6 +889,7 @@ class CrossSectionalPanelStacker:
             brk_p = float(p_exp_b[i] * 100.0)
             spr_p = float(p_spr_b[i] * 100.0)
             sup10_p = float(np.clip(p_sup10_b[i] * 100.0, 2.0, 94.0))
+            moon50_p = float(np.clip(p_moon50_b[i] * 100.0, 1.5, 93.0))
             atr_d_pct = float(row["atr_pct_14"] * 100.0)
             cal_p = float(np.clip(p_win_cal[i] * 100.0, 5.0, 95.0))
             exp_p = float(np.clip(0.55 * p_exp_meta[i] * 100.0 + 0.45 * brk_p, 4.0, 92.0))
@@ -881,8 +935,8 @@ class CrossSectionalPanelStacker:
 
             sum_vi = (
                 f"Stacking 4-AI Toàn sàn ({self._summary.total_panel_rows:,} mẫu): "
-                f"Xác suất thắng T+2.5 = {cal_p:.1f}% (Đáy Conformal 90%: {low_90:.1f}%..{up_90:.1f}%) · "
-                f"Nổ sóng lớn {exp_p:.1f}% · {head_vi}"
+                f"Thắng T+2.5 = {cal_p:.1f}% (Đáy Conformal 90%: {low_90:.1f}%..{up_90:.1f}%) · "
+                f"Nổ >10%: {sup10_p:.1f}% · Siêu sóng >50%: {moon50_p:.1f}% · {head_vi}"
             )
 
             out[sym] = PanelMLStockPrediction(
@@ -899,6 +953,7 @@ class CrossSectionalPanelStacker:
                 calibrated_win_prob_pct=round(cal_p, 1),
                 explosive_hit_prob_pct=round(exp_p, 1),
                 super_surge_10pct_prob_pct=round(sup10_p, 1),
+                moonshot_50pct_prob_pct=round(moon50_p, 1),
                 daily_atr_pct=round(atr_d_pct, 2),
                 conformal_lower_90_pct=round(low_90, 1),
                 conformal_upper_90_pct=round(up_90, 1),

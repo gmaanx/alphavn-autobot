@@ -897,7 +897,7 @@ export interface FinalOrderDecision {
 }
 
 export interface BarbellSleeveRecommendation {
-  sleeve_code: "ROCKET_10_25" | "INCOME_RESERVE";
+  sleeve_code: "MOONSHOT_50_PLUS" | "ROCKET_10_25" | "INCOME_RESERVE";
   sleeve_title_vi: string;
   allocation_pct: number;
   allocated_budget_vnd: number;
@@ -913,23 +913,63 @@ export interface BarbellSleeveRecommendation {
   expected_gain_pct: number;
   daily_atr_pct: number;
   super_surge_10pct_prob_pct: number;
+  moonshot_50pct_prob_pct?: number;
   calibrated_win_prob_pct: number;
+  expected_ev_per_share_vnd?: number;
   exit_rule_vi: string;
   rationale_vi: string;
+}
+
+export interface DynamicCashOrderLeg {
+  sleeve_code: "MOONSHOT_50_PLUS" | "ROCKET_10_25" | "INCOME_RESERVE";
+  sleeve_badge_vi: string;
+  symbol: string;
+  exchange: ExchangeCode;
+  shares: number;
+  entry_price_vnd: number;
+  estimated_cost_vnd: number;
+  share_of_available_cash_pct: number;
+  take_profit_target_vnd: number;
+  stop_loss_vnd: number;
+  target_gain_pct: number;
+  expected_profit_at_target_vnd: number;
+  risk_adjusted_ev_vnd: number;
+}
+
+export interface DynamicResidualCashPlan {
+  available_cash_vnd: number;
+  market_regime_mode_vi: string;
+  ai_moonshot_weight_pct: number;
+  ai_rocket_weight_pct: number;
+  ai_reserve_weight_pct: number;
+  optimal_legs: DynamicCashOrderLeg[];
+  total_deployed_from_cash_vnd: number;
+  cash_utilization_pct: number;
+  unallocated_crumbs_vnd: number;
+  total_expected_profit_at_targets_vnd: number;
+  total_risk_adjusted_ev_vnd: number;
+  min_cash_for_next_share_vnd: number;
+  cheapest_viable_symbol: string;
+  ai_explanation_vi: string;
 }
 
 export interface BarbellDualSleevePlan {
   total_nav_or_budget_vnd: number;
   available_cash_vnd: number;
+  moonshot_target_pct?: number;
   rocket_target_pct: number;
   reserve_target_pct: number;
+  moonshot_current_deployed_vnd?: number;
   rocket_current_deployed_vnd: number;
   reserve_current_deployed_vnd: number;
+  moonshot_remaining_budget_vnd?: number;
   rocket_remaining_budget_vnd: number;
   reserve_remaining_budget_vnd: number;
-  next_priority_sleeve: "ROCKET_10_25" | "INCOME_RESERVE";
+  next_priority_sleeve: "MOONSHOT_50_PLUS" | "ROCKET_10_25" | "INCOME_RESERVE";
+  moonshot_sleeve?: BarbellSleeveRecommendation;
   rocket_sleeve: BarbellSleeveRecommendation;
   reserve_sleeve: BarbellSleeveRecommendation;
+  ai_residual_cash_plan?: DynamicResidualCashPlan;
   strategy_summary_vi: string;
 }
 

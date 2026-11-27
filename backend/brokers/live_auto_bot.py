@@ -278,12 +278,14 @@ class LiveAutoTradingBot:
             bars_by_sym: dict[str, pd.DataFrame] = {}
             meta_by_sym = dict(KNOWN_SYMBOL_METADATA)
 
+            held_live_px = {h.symbol.upper(): h.market_price_vnd for h in portfolio.holdings if h.market_price_vnd > 0}
             for sym_k, df_k in bulk_loaded.items():
                 if sym_k == "VNINDEX":
                     continue
                 bars_by_sym[sym_k] = df_k
                 meta_by_sym[sym_k] = get_symbol_metadata(sym_k)
-                self.dnse_adapter.update_market_price(sym_k, float(df_k["close"].iloc[-1]))
+                if sym_k.upper() not in held_live_px:
+                    self.dnse_adapter.update_market_price(sym_k, float(df_k["close"].iloc[-1]))
 
             for u_sym in self.settings.default_universe:
                 if u_sym == "VNINDEX" or u_sym in bars_by_sym:
@@ -457,6 +459,22 @@ class LiveAutoTradingBot:
                                     round_price_to_tick(hold_obj.avg_cost_vnd * 0.960, exch, direction="down"),
                                 )
                                 stop_reason = "STOP_DUPHONG_BAO_VE"
+                        elif h_sleeve == "MOONSHOT_50_PLUS":
+                            if pnl_pct >= 38.0:
+                                desired_stop = round_price_to_tick(hold_obj.avg_cost_vnd * 1.250, exch, direction="up")
+                                stop_reason = "STOP_MOON50_KHOA_25PCT"
+                            elif pnl_pct >= 22.0:
+                                desired_stop = round_price_to_tick(hold_obj.avg_cost_vnd * 1.120, exch, direction="up")
+                                stop_reason = "STOP_MOON50_KHOA_12PCT"
+                            elif pnl_pct >= 8.0:
+                                desired_stop = round_price_to_tick(hold_obj.avg_cost_vnd * 1.018, exch, direction="up")
+                                stop_reason = "STOP_MOON50_HOA_VON_GONG_50PCT"
+                            else:
+                                desired_stop = max(
+                                    adv.hard_stop_vnd,
+                                    round_price_to_tick(hold_obj.avg_cost_vnd * 0.925, exch, direction="down"),
+                                )
+                                stop_reason = "STOP_MOON50_BAO_VE"
                         elif pnl_pct >= 10.5:
                             desired_stop = max(
                                 round_price_to_tick(hold_obj.avg_cost_vnd * 1.065, exch, direction="up"),
@@ -505,7 +523,7 @@ class LiveAutoTradingBot:
                     portfolio = await self.dnse_adapter.sync_live_state(force=True)
                     live_orders = self.dnse_adapter.get_orders(limit=50)
                     deployable_cash_today = max(deployable_cash_today, portfolio.cash_vnd)
-                    if deployable_cash_today >= 12_000.0:
+                    if deployable_cash_today >= 6_000.0:
                         plan = self.deep_brain.build_beginner_autopilot_plan(
                             budget_vnd=deployable_cash_today,
                             bars_by_symbol=bars_by_sym,
@@ -523,28 +541,30 @@ class LiveAutoTradingBot:
                     o.status == OrderStatus.PENDING and o.side == OrderSide.BUY for o in live_orders
                 )
                 bb = plan.barbell_plan
-                target_sleeve: SleeveCode = bb.next_priority_sleeve if bb is not None else "ROCKET_10_25"
+                opt_legs = bb.ai_residual_cash_plan.optimal_legs if bb is not None else []
+                chosen_leg = opt_legs[0] if opt_legs else None
+                target_sleeve: SleeveCode = (
+                    chosen_leg.sleeve_code
+                    if chosen_leg is not None
+                    else (bb.next_priority_sleeve if bb is not None else "ROCKET_10_25")
+                )
                 bp = plan.best_pick
-                if (
-                    bb is not None
-                    and target_sleeve == "INCOME_RESERVE"
-                    and bb.reserve_sleeve.actionable
-                    and deployable_cash_today >= 12_000.0
-                    and bp.symbol != bb.reserve_sleeve.symbol
-                ):
-                    res_dec = self.deep_brain.analyze_symbol_and_budget(
-                        target_symbol=bb.reserve_sleeve.symbol,
-                        budget_vnd=max(12_000.0, bb.reserve_remaining_budget_vnd),
-                        bars_by_symbol=bars_by_sym,
-                        meta_by_symbol=meta_by_sym,
-                        vnindex_df=vni_df,
-                        risk_profile="CAN_BANG",
-                        allow_odd_lot=True,
-                        market_intel=self.market_intel,
-                        enable_live_intel=True,
-                    )
-                    if res_dec.should_place_order and res_dec.recommended_shares >= 1:
-                        bp = res_dec
+                if chosen_leg is not None and deployable_cash_today >= chosen_leg.entry_price_vnd * 1.003:
+                    if bp.symbol != chosen_leg.symbol:
+                        leg_profile: RiskProfileType = "CAN_BANG" if target_sleeve == "INCOME_RESERVE" else "SAN_SONG_MANH_BAO"
+                        leg_dec = self.deep_brain.analyze_symbol_and_budget(
+                            target_symbol=chosen_leg.symbol,
+                            budget_vnd=max(chosen_leg.estimated_cost_vnd * 1.05, deployable_cash_today),
+                            bars_by_symbol=bars_by_sym,
+                            meta_by_symbol=meta_by_sym,
+                            vnindex_df=vni_df,
+                            risk_profile=leg_profile,
+                            allow_odd_lot=True,
+                            market_intel=self.market_intel,
+                            enable_live_intel=True,
+                        )
+                        if leg_dec.should_place_order and leg_dec.recommended_shares >= 1:
+                            bp = leg_dec
 
                 already_held = any(h.symbol == bp.symbol and h.total_qty > 0 for h in portfolio.holdings)
                 actionable_now = bool(bp.should_place_order and bp.recommended_shares >= 1)
@@ -620,25 +640,32 @@ class LiveAutoTradingBot:
                                 + self.dnse_adapter.friction.slippage_bps / 10_000.0
                                 + 0.001
                             )
-                            effective_sleeve_cash = deployable_cash_today
-                            if bb is not None and deployable_cash_today >= 38_000.0:
-                                if target_sleeve == "ROCKET_10_25" and bb.reserve_remaining_budget_vnd >= 14_000.0:
-                                    effective_sleeve_cash = max(
-                                        unit_cost_est * 1.02,
-                                        min(deployable_cash_today, bb.rocket_remaining_budget_vnd),
-                                    )
-                            max_afford_qty = int(effective_sleeve_cash // max(1.0, unit_cost_est))
-                            final_qty = min(bp.recommended_shares, max_afford_qty)
+                            max_afford_qty = int(deployable_cash_today // max(1.0, unit_cost_est))
+                            if chosen_leg is not None and chosen_leg.symbol == bp.symbol and len(opt_legs) >= 2:
+                                final_qty = min(chosen_leg.shares, max_afford_qty)
+                            else:
+                                final_qty = min(bp.recommended_shares, max_afford_qty)
                             if not is_odd and final_qty >= 100:
                                 final_qty = (final_qty // 100) * 100
 
                         if target_sleeve == "INCOME_RESERVE":
                             target_tp = round_price_to_tick(fast_entry_px * 1.045, bp.exchange, direction="up")
+                        elif target_sleeve == "MOONSHOT_50_PLUS":
+                            m_mult = 1.68 if bp.exchange.value == "UPCOM" else (1.58 if bp.exchange.value == "HNX" else 1.52)
+                            target_tp = round_price_to_tick(fast_entry_px * m_mult, bp.exchange, direction="up")
                         else:
                             target_tp = max(target_tp, round_price_to_tick(fast_entry_px * 1.135, bp.exchange, direction="up"))
 
                         if final_qty >= 1:
-                            sleeve_tag = "TADOI_DUPHONG_32" if target_sleeve == "INCOME_RESERVE" else "TADOI_TENLUA_68"
+                            if target_sleeve == "MOONSHOT_50_PLUS":
+                                sleeve_tag = "THAP3_MOONSHOT_50PCT"
+                                sleeve_label_vi = "Nấc 3 Siêu Đột Biến (>50%)"
+                            elif target_sleeve == "INCOME_RESERVE":
+                                sleeve_tag = "THAP3_DUPHONG_4PCT"
+                                sleeve_label_vi = "Nấc 1 Dự Phòng (+4.5%)"
+                            else:
+                                sleeve_tag = "THAP3_TENLUA_10PCT"
+                                sleeve_label_vi = "Nấc 2 Tên Lửa (>10%)"
                             buy_req = OrderRequest(
                                 symbol=bp.symbol,
                                 exchange=bp.exchange,
@@ -661,7 +688,6 @@ class LiveAutoTradingBot:
                                 save_holding_sleeve(self.state_store, bp.symbol, target_sleeve)
                                 executed_orders.append(buy_rec)
                                 self._auto_orders_placed += 1
-                                sleeve_label_vi = "Ngăn Dự Phòng 32% (+4.5%)" if target_sleeve == "INCOME_RESERVE" else "Ngăn Tên Lửa 68% (>10%)"
                                 self._last_action_vi = (
                                     f"ĐÃ TỰ ĐỘNG MUA [{sleeve_label_vi}] {final_qty} cp {bp.symbol} ({bp.exchange.value}) @ {fast_entry_px:,.0f}đ | "
                                     f"Mục tiêu: {target_tp:,.0f}đ | Cắt lỗ bảo vệ: {bp.stop_loss_vnd:,.0f}đ"
