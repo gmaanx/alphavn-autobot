@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 from datetime import datetime
+import json
 import os
 
 from backend.api.routes import TerminalContainer
@@ -12,9 +13,31 @@ async def run_serverless_cycle(
     otp_code: str = "",
     otp_type: str = "smart_otp",
     notify_summary: bool = False,
+    force_failover: bool = False,
 ) -> dict[str, object]:
     settings = get_settings()
     container = TerminalContainer(settings)
+
+    if not force_failover:
+        raw_hb = container.state_store.get_kv("apex_v21_failover_heartbeat")
+        if raw_hb:
+            try:
+                hb = json.loads(raw_hb)
+                now_ep = datetime.now(tz=ICT_TZ).timestamp()
+                age_s = now_ep - float(hb.get("epoch_s") or 0.0)
+                if 0.0 <= age_s < 90.0:
+                    return {
+                        "failover_standby": True,
+                        "heartbeat_age_s": round(age_s, 1),
+                        "autobot": {
+                            "last_action_vi": (
+                                f"Cloud Standby: Trạm Laptop chính đang trực chiến ({age_s:.0f}s < 90s) — "
+                                "Cloud ở chế độ dự phòng nóng chống đặt trùng lệnh."
+                            )
+                        },
+                    }
+            except Exception:
+                pass
 
     injected_token = os.getenv("DNSE_TRADING_TOKEN", "").strip()
     if injected_token and not container.dnse_adapter.has_valid_trading_token():
@@ -48,14 +71,14 @@ async def run_serverless_cycle(
             now_str = datetime.now(tz=ICT_TZ).strftime("%H:%M %d/%m/%Y")
 
             body = (
-                f"• Thời gian quét Cloud ({now_str}): {plan.get('market_status_badge_vi', '')}\n"
-                f"• Mã dẫn đầu #1: {sym} ({score:.1f}/100 điểm · Độ hội tụ 4 trụ cột: {conf_prob:.1f}%)\n"
+                f"• Thời gian quét Cloud Failover ({now_str}): {plan.get('market_status_badge_vi', '')}\n"
+                f"• Mã dẫn đầu #1: {sym} ({score:.1f}/100 điểm · Độ hội tụ: {conf_prob:.1f}%)\n"
                 f"• Phán quyết: {verdict_title}\n"
                 f"• Khối lượng tính sẵn: {rec_qty} cp @ {entry_px:,.0f} đ/cp (Tiền mặt DNSE: {cash_now:,.0f} đ)\n"
                 f"• Mốc Bán Chốt Lời Sóng Lớn: {tp_px:,.0f} đ/cp | Bán Cắt Lỗ Bảo Vệ: {sl_px:,.0f} đ/cp"
             )
             await container.alert_client.send_raw(
-                title=f"[Cloud 104 Huyền Thoại] {sym}: {score:.0f}/100đ ({conf_prob:.0f}% hội tụ)",
+                title=f"[Cloud Failover v21.0] {sym}: {score:.0f}/100đ ({conf_prob:.0f}% hội tụ)",
                 body=body,
                 priority="high" if has_buy else "default",
                 tags=["robot", sym.lower()],
@@ -73,12 +96,14 @@ def main() -> None:
     parser.add_argument("--otp", type=str, default="", help="Optional 6-digit DNSE Smart/Email OTP")
     parser.add_argument("--otp-type", type=str, default="smart_otp", choices=["smart_otp", "email_otp"])
     parser.add_argument("--notify-summary", action="store_true")
+    parser.add_argument("--force-failover", action="store_true")
     args = parser.parse_args()
     res = asyncio.run(
         run_serverless_cycle(
             otp_code=args.otp,
             otp_type=args.otp_type,
             notify_summary=args.notify_summary,
+            force_failover=args.force_failover,
         )
     )
     bot_st = res.get("autobot", {})

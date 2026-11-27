@@ -113,28 +113,29 @@ class TelegramControllerBot:
                     {"text": "🧠 Siêu Não 500 Alpha & ML", "callback_data": "cb:ml_status"},
                 ],
                 [
-                    {"text": "🎯 Chiến Dịch +1 Triệu & CW", "callback_data": "cb:campaign1m"},
-                    {"text": "🚀 Tháp 3 Tầng >50% & Tiền Lẻ", "callback_data": "cb:barbell"},
+                    {"text": "⚡ Siêu Lõi 8 Ngách v21.0", "callback_data": "cb:apex"},
+                    {"text": "🎯 Chiến Dịch +200% & Mua Nhà", "callback_data": "cb:campaign1m"},
                 ],
                 [
-                    {"text": "🏆 Đấu Trường Phái Sinh", "callback_data": "cb:futures"},
+                    {"text": "🚀 Tháp 3 Tầng >50% & Tiền Lẻ", "callback_data": "cb:barbell"},
                     {"text": "🧭 La Bàn Vĩ Mô & Thompson", "callback_data": "cb:vimo"},
                 ],
                 [
-                    {"text": "📑 Báo Cáo Cuối Phiên", "callback_data": "cb:eod_report"},
+                    {"text": "🏆 Đấu Trường Phái Sinh", "callback_data": "cb:futures"},
                     {"text": "🛡️ Lệnh STOP DNSE", "callback_data": "cb:stops"},
                 ],
                 [
+                    {"text": "📑 Báo Cáo Cuối Phiên", "callback_data": "cb:eod_report"},
                     {
                         "text": "⏸️ Tắt Robot Tự Động" if bot_on else "▶️ Bật Robot Tự Động",
                         "callback_data": "cb:toggle_bot",
                     },
+                ],
+                [
                     {
                         "text": "✅ Mở Khóa Khẩn Cấp" if ks_on else "🛑 KHÓA KHẨN CẤP",
                         "callback_data": "cb:toggle_ks",
                     },
-                ],
-                [
                     {"text": "🔌 Tắt Nguồn Laptop", "callback_data": "cb:ask_shutdown"},
                 ],
             ]
@@ -329,7 +330,7 @@ class TelegramControllerBot:
             f"• Tiền mặt thật sẵn mua: {portfolio.cash_vnd:,.0f} đ",
             f"• Tổng tài sản ròng thời gian thực (NAV): {portfolio.nav_vnd:,.0f} đ (Lãi/lỗ ròng sau phí & thuế: {portfolio.unrealized_pnl_vnd:+,.0f} đ / {portfolio.unrealized_pnl_pct:+.2f}%)",
             f"• Phiên OTP 8 tiếng: {otp_txt}",
-            f"• Robot v15.0 (Tháp 3 Tầng >50% + AI Tối Ưu Tiền Lẻ + 500 Alpha): {bot_txt}",
+            f"• Robot v21.0 Tối Giản Tối Cường ({bot_st.goal_title_vi} · Keep-Alive {bot_st.interval_seconds}s): {bot_txt}",
             f"• Khóa khẩn cấp: {ks_txt}",
             f"• Phiên sàn: {bot_st.session_label_vi}",
         ]
@@ -863,6 +864,54 @@ class TelegramControllerBot:
         kb_rows.extend(self._main_keyboard()["inline_keyboard"])
         return "\n".join(lines), {"inline_keyboard": kb_rows}
 
+    async def _build_v21_apex_text(self) -> str:
+        portfolio = await self.dnse_adapter.sync_live_state(force=True)
+        bot_st = self.auto_bot.status()
+        tel = bot_st.apex_telemetry or {}
+        clock = tel.get("intraday_clock") or {}
+        pulses = tel.get("commodity_pulses") or []
+        rl_w = tel.get("meta_rl_engine_weights") or {}
+        odd_arb = tel.get("odd_lot_arbitrage_opportunities") or []
+        hawkes = tel.get("hawkes_surge_symbols") or []
+        pyrs = tel.get("livermore_pyramid_candidates") or []
+        q_prev = bot_st.autonomous_queue_preview or []
+
+        lines = [
+            f"⚡ SIÊU LÕI TỐI GIẢN TỐI CƯỜNG v21.0 — 8 NGÁCH TINH HOA ({datetime.now(tz=ICT_TZ).strftime('%H:%M:%S %d/%m/%Y')})",
+            f"• Chế độ tự trị: {bot_st.goal_title_vi} (Phản xạ Keep-Alive {bot_st.interval_seconds}s)",
+            f"• Tốc độ Mạng Keep-Alive: {float(tel.get('board_keepalive_latency_ms') or 0.0):.0f} ms | Tốc độ tính toán 8 Ngách: {float(tel.get('computed_in_ms') or 0.0):.1f} ms",
+            f"• Đồng hồ T+2.5 Intraday: {clock.get('window_title_vi') or 'Đang trực chiến'}",
+            f"• NAV thời gian thực: {portfolio.nav_vnd:,.0f} đ | Tiền mặt: {portfolio.cash_vnd:,.0f} đ",
+        ]
+        if pulses:
+            comm_str = " · ".join(
+                f"{p.get('label_vi')}: {float(p.get('change_1d_pct') or 0.0):+.2f}% (5D {float(p.get('change_5d_pct') or 0.0):+.2f}%)"
+                for p in pulses[:4]
+            )
+            lines.append(f"• Vĩ mô Hàng hóa Thế giới: {comm_str}")
+        if odd_arb:
+            lines.append(f"• Chênh lệch giá Lô lẻ G4 đang hời: {', '.join(str(x) for x in odd_arb[:5])}")
+        if hawkes:
+            lines.append(f"• Nổ xung lực Hawkes Orderflow: {', '.join(str(x) for x in hawkes[:5])}")
+        if rl_w:
+            rl_txt = " · ".join(f"{k}={float(v):.2f}x" for k, v in rl_w.items())
+            lines.append(f"• Tự học Meta-RL (EXP3): {rl_txt}")
+        if pyrs:
+            for py in pyrs[:2]:
+                lines.append(f"• Nhồi lệnh Livermore: {py.get('rationale_vi')}")
+        if q_prev:
+            lines.append("\n🎯 HÀNG ĐỢI TỰ ĐỘNG KELLY g* THỜI GIAN THỰC:")
+            for c in q_prev[:4]:
+                iv_tag = f" · IV Edge {float(c.get('cw_iv_edge_pct') or 0.0):+.1f}%" if c.get("asset_kind") == "COVERED_WARRANT" else ""
+                odd_tag = f" · Lô lẻ -{float(c.get('odd_lot_discount_pct') or 0.0):.1f}%" if float(c.get("odd_lot_discount_pct") or 0.0) >= 1.5 else ""
+                lines.append(
+                    f"  #{c.get('rank')} {c.get('symbol')} ({c.get('source_engine')}) — "
+                    f"{c.get('bullish_legends_count')}/{c.get('total_legends')} Huyền thoại · {c.get('bullish_math_count')}/{c.get('total_math_formulas')} Toán{iv_tag}{odd_tag} · "
+                    f"Kelly g* = +{float(c.get('kelly_log_growth_g_star_pct') or 0.0):.2f}%/vòng (+{float(c.get('net_upside_pct') or 0.0):.1f}%)"
+                )
+        lines.append(f"\n🛡️ Failover Cloud 90s: {'🟢 ĐỒNG BỘ NHỊP TIM AN TOÀN' if tel.get('failover_ready', True) else '⚠️ KIỂM TRA'}")
+        return "\n".join(lines)
+
     async def _build_ml_panel_text(self) -> str:
         sm = GLOBAL_PANEL_STACKER.get_summary()
         lines = [
@@ -1033,6 +1082,9 @@ class TelegramControllerBot:
             elif cb_data == "cb:barbell":
                 txt = await self._build_v14_barbell_text()
                 await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
+            elif cb_data == "cb:apex":
+                txt_ap = await self._build_v21_apex_text()
+                await self.send_message(txt_ap, chat_id=chat_id, reply_markup=self._main_keyboard())
             elif cb_data == "cb:campaign1m":
                 txt_c, mk_c = await self._build_v16_campaign_text_and_markup()
                 await self.send_message(txt_c, chat_id=chat_id, reply_markup=mk_c)
@@ -1208,6 +1260,9 @@ class TelegramControllerBot:
         elif cmd in ("/tadoi", "/barbell", "/duphong"):
             txt = await self._build_v14_barbell_text()
             await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
+        elif cmd in ("/apex", "/toicuong", "/8ngach"):
+            txt_ap = await self._build_v21_apex_text()
+            await self.send_message(txt_ap, chat_id=chat_id, reply_markup=self._main_keyboard())
         elif cmd in ("/1trieu", "/cw", "/1m", "/chiendich", "/muanha", "/200"):
             txt_c, mk_c = await self._build_v16_campaign_text_and_markup()
             await self.send_message(txt_c, chat_id=chat_id, reply_markup=mk_c)

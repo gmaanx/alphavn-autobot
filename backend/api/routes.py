@@ -44,6 +44,7 @@ from backend.data.vnstock_service import (
     get_symbol_metadata,
     resolve_symbol_exchange,
 )
+from backend.quant.apex_omniscient_engine import GLOBAL_APEX_ENGINE
 from backend.quant.autonomous_wealth_maximizer import (
     AutonomousGoalMode,
     GOAL_LABELS_VI,
@@ -151,7 +152,7 @@ class BrokerModeSwitchRequest(BaseModel):
 
 class AutoBotConfigRequest(BaseModel):
     enabled: bool | None = None
-    interval_seconds: int | None = Field(default=None, ge=30, le=600)
+    interval_seconds: int | None = Field(default=None, ge=15, le=600)
     goal_mode: AutonomousGoalMode | None = None
 
 
@@ -505,6 +506,32 @@ def build_api_router(container: TerminalContainer) -> APIRouter:
     @router.post("/api/autobot/run-now")
     async def run_autobot_cycle_now() -> dict[str, Any]:
         return await container.auto_bot.run_cycle(manual_trigger=True)
+
+    @router.get("/api/apex/telemetry")
+    async def get_apex_telemetry(allow_network: bool = Query(default=False)) -> dict[str, Any]:
+        st = container.auto_bot.status()
+        tel = st.apex_telemetry
+        if tel is None:
+            port = await container.get_active_portfolio()
+            bulk = container.duckdb_store.load_all_bars_by_symbol(timeframe="1D", limit_per_symbol=120, min_bars=35)
+            bars_map = {k: v for k, v in bulk.items() if k != "VNINDEX"}
+            lat_ms = float(getattr(container.dnse_adapter, "_last_board_latency_ms", 0.0))
+            tel_obj = await asyncio.to_thread(
+                GLOBAL_APEX_ENGINE.record_heartbeat_and_summarize,
+                container.state_store,
+                None,
+                port.holdings,
+                bars_map,
+                port.cash_vnd,
+                lat_ms,
+                allow_network and container.is_live_broker_active(),
+            )
+            tel = tel_obj.model_dump(mode="json")
+            container.auto_bot._last_apex_telemetry = tel
+        return {
+            "autobot": container.auto_bot.status().model_dump(mode="json"),
+            "apex_telemetry": tel,
+        }
 
     @router.get("/api/dnse/stop-orders")
     async def list_dnse_stop_orders() -> dict[str, Any]:
@@ -1406,6 +1433,7 @@ def build_api_router(container: TerminalContainer) -> APIRouter:
     @router.get("/api/v16/campaign")
     async def get_v16_million_vnd_campaign(
         budget_vnd: float = Query(default=300_000.0, ge=10_000.0),
+        allow_network_cw: bool | None = Query(default=None),
     ) -> dict[str, Any]:
         portfolio = await container.get_active_portfolio()
         bulk_loaded = container.duckdb_store.load_all_bars_by_symbol(
@@ -1433,6 +1461,7 @@ def build_api_router(container: TerminalContainer) -> APIRouter:
         is_live = container.is_live_broker_active()
         eff_nav = portfolio.nav_vnd if is_live and portfolio.nav_vnd >= 10_000.0 else budget_vnd
         eff_cash = portfolio.cash_vnd if is_live else budget_vnd
+        use_net_cw = is_live if allow_network_cw is None else allow_network_cw
         campaign = await asyncio.to_thread(
             build_million_vnd_campaign_plan,
             eff_nav,
@@ -1442,7 +1471,7 @@ def build_api_router(container: TerminalContainer) -> APIRouter:
             vni_df,
             portfolio.holdings,
             container.state_store,
-            is_live,
+            use_net_cw,
         )
         return {"campaign": campaign.model_dump(mode="json")}
 

@@ -163,7 +163,14 @@ def test_500k_micro_budget_world_masters_autopilot_and_sell_advisor(tmp_path: Pa
         goal_set = client.post("/api/autobot/goal", json={"goal_mode": "AUTO_TURBO_200PCT_MONTH1"})
         assert goal_set.status_code == 200
         assert goal_set.json()["autobot"]["goal_mode"] == "AUTO_TURBO_200PCT_MONTH1"
-        assert goal_set.json()["autobot"]["interval_seconds"] == 30
+        assert goal_set.json()["autobot"]["interval_seconds"] == 15
+
+        apex_res = client.get("/api/apex/telemetry?allow_network=false")
+        assert apex_res.status_code == 200
+        apex_tel = apex_res.json()["apex_telemetry"]
+        assert apex_tel["failover_ready"] is True
+        assert "CW_BLACK_SCHOLES" in apex_tel["meta_rl_engine_weights"]
+        assert camp_json["cw_sniper_report"]["watchlist"][0]["implied_vol_pct"] > 0
 
         sell_unsettled = client.post(
             "/api/advisor/sell-check",

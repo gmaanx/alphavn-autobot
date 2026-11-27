@@ -18,6 +18,10 @@ def _norm_cdf(x: float) -> float:
     return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
 
 
+def _norm_pdf(x: float) -> float:
+    return math.exp(-0.5 * x * x) / math.sqrt(2.0 * math.pi)
+
+
 def _bs_call_warrant_fair(
     spot_s: float,
     strike_k: float,
@@ -39,6 +43,45 @@ def _bs_call_warrant_fair(
     call_underlying = spot_s * nd1 - strike_k * math.exp(-rate_r * years_t) * nd2
     fair_cw = max(10.0, call_underlying / conv_ratio)
     return fair_cw, nd1
+
+
+def _solve_cw_implied_vol(
+    market_cw_px: float,
+    spot_s: float,
+    strike_k: float,
+    years_t: float,
+    rate_r: float,
+    conv_ratio: float,
+    seed_hv: float,
+) -> tuple[float, float]:
+    if market_cw_px <= 0 or spot_s <= 0 or strike_k <= 0 or years_t <= 1e-4 or conv_ratio <= 0:
+        return seed_hv, 0.0
+    lo_sig = 0.08
+    hi_sig = 1.85
+    sig = float(np.clip(seed_hv, 0.16, 0.90))
+    sqrt_t = math.sqrt(years_t)
+    vega_1pct = 0.0
+    for _ in range(8):
+        fair_p, _ = _bs_call_warrant_fair(spot_s, strike_k, years_t, rate_r, sig, conv_ratio)
+        diff = fair_p - market_cw_px
+        d1 = (math.log(spot_s / strike_k) + (rate_r + 0.5 * sig * sig) * years_t) / max(1e-6, sig * sqrt_t)
+        vega_full = (spot_s * _norm_pdf(d1) * sqrt_t) / conv_ratio
+        vega_1pct = vega_full * 0.01
+        if abs(diff) < 1.5:
+            break
+        if diff > 0:
+            hi_sig = min(hi_sig, sig)
+        else:
+            lo_sig = max(lo_sig, sig)
+        if vega_full > 1e-4:
+            cand_sig = sig - diff / vega_full
+            if lo_sig < cand_sig < hi_sig:
+                sig = cand_sig
+            else:
+                sig = 0.5 * (lo_sig + hi_sig)
+        else:
+            sig = 0.5 * (lo_sig + hi_sig)
+    return float(np.clip(sig, 0.08, 1.85)), round(max(0.1, vega_1pct), 2)
 
 
 def _parse_ratio(raw_ratio: Any) -> float:
@@ -97,6 +140,9 @@ class CoveredWarrantCandidate(BaseModel):
     effective_gearing: float
     daily_theta_decay_pct: float
     underlying_hv_pct: float
+    implied_vol_pct: float = 32.0
+    iv_vs_hv_edge_pct: float = 0.0
+    vega_1pct_vnd: float = 1.0
     mother_win_prob_pct: float
     mother_super10_prob_pct: float
     recommended_board_lots: int
@@ -124,37 +170,40 @@ class CoveredWarrantSniperReport(BaseModel):
 class BlackScholesCWSniperEngine:
     def __init__(self) -> None:
         self._cache: tuple[float, list[dict[str, Any]]] = (0.0, [])
+        self._http_client = httpx.Client(
+            timeout=4.5,
+            headers={
+                "User-Agent": "Mozilla/5.0",
+                "Origin": "https://trading.vietcap.com.vn",
+                "Referer": "https://trading.vietcap.com.vn/",
+                "Accept": "application/json",
+            },
+            limits=httpx.Limits(max_keepalive_connections=8, max_connections=16, keepalive_expiry=60.0),
+        )
 
     def _fetch_live_cw_rows(self) -> list[dict[str, Any]]:
         now_s = time.time()
         c_ts, c_rows = self._cache
-        if (now_s - c_ts) < 45.0 and c_rows:
+        if (now_s - c_ts) < 25.0 and c_rows:
             return c_rows
 
-        headers = {
-            "User-Agent": "Mozilla/5.0",
-            "Origin": "https://trading.vietcap.com.vn",
-            "Referer": "https://trading.vietcap.com.vn/",
-            "Accept": "application/json",
-        }
         all_rows: list[dict[str, Any]] = []
         try:
-            with httpx.Client(timeout=5.5, headers=headers) as client:
-                r_grp = client.get(
-                    "https://trading.vietcap.com.vn/api/price/symbols/getByGroup",
-                    params={"group": "CW"},
+            r_grp = self._http_client.get(
+                "https://trading.vietcap.com.vn/api/price/symbols/getByGroup",
+                params={"group": "CW"},
+            )
+            if r_grp.status_code != 200 or not isinstance(r_grp.json(), list):
+                return c_rows
+            syms = [str(it.get("symbol") or "").upper().strip() for it in r_grp.json() if isinstance(it, dict) and it.get("symbol")]
+            for idx in range(0, len(syms), 180):
+                chunk = syms[idx : idx + 180]
+                r_lst = self._http_client.post(
+                    "https://trading.vietcap.com.vn/api/price/symbols/getList",
+                    json={"symbols": chunk},
                 )
-                if r_grp.status_code != 200 or not isinstance(r_grp.json(), list):
-                    return c_rows
-                syms = [str(it.get("symbol") or "").upper().strip() for it in r_grp.json() if isinstance(it, dict) and it.get("symbol")]
-                for idx in range(0, len(syms), 180):
-                    chunk = syms[idx : idx + 180]
-                    r_lst = client.post(
-                        "https://trading.vietcap.com.vn/api/price/symbols/getList",
-                        json={"symbols": chunk},
-                    )
-                    if r_lst.status_code == 200 and isinstance(r_lst.json(), list):
-                        all_rows.extend([x for x in r_lst.json() if isinstance(x, dict)])
+                if r_lst.status_code == 200 and isinstance(r_lst.json(), list):
+                    all_rows.extend([x for x in r_lst.json() if isinstance(x, dict)])
         except Exception:
             return c_rows
 
@@ -203,6 +252,8 @@ class BlackScholesCWSniperEngine:
                 fair_v, delta_v = _bs_call_warrant_fair(s_px, strike, days_left / 365.0, 0.045, hv, k_rat)
                 fair_next, _ = _bs_call_warrant_fair(s_px, strike, (days_left - 1) / 365.0, 0.045, hv, k_rat)
                 cw_px = max(350.0, round(fair_v * 0.96 / 10.0) * 10.0)
+                iv_sol, vega_1 = _solve_cw_implied_vol(cw_px, s_px, strike, days_left / 365.0, 0.045, k_rat, hv)
+                iv_edge = (hv - iv_sol) * 100.0
                 e_gear = delta_v * (s_px / max(1.0, cw_px * k_rat))
                 theta_pct = max(0.05, (fair_v - fair_next) / max(1.0, cw_px) * 100.0)
                 lots = max(1, int((max(cw_budget_vnd, 100_000.0) * 0.995) // (cw_px * 100.0 * 1.002)))
@@ -210,7 +261,7 @@ class BlackScholesCWSniperEngine:
                 tp_cw = round(cw_px * (1.0 + min(0.45, max(0.24, 0.065 * e_gear))) / 10.0) * 10.0
                 sl_cw = max(10.0, round(cw_px * 0.89 / 10.0) * 10.0)
                 gain_pct = (tp_cw - cw_px) / cw_px * 100.0
-                comp_sc = 62.0 + m_win * 0.25 + e_gear * 2.2 - idx_fb
+                comp_sc = 62.0 + m_win * 0.25 + e_gear * 2.2 + max(0.0, iv_edge * 0.4) - idx_fb
                 candidates.append(
                     CoveredWarrantCandidate(
                         cw_symbol=f"C{m_sym[:3]}260{idx_fb + 1}",
@@ -236,6 +287,9 @@ class BlackScholesCWSniperEngine:
                         effective_gearing=round(e_gear, 2),
                         daily_theta_decay_pct=round(theta_pct, 2),
                         underlying_hv_pct=round(hv * 100.0, 1),
+                        implied_vol_pct=round(iv_sol * 100.0, 1),
+                        iv_vs_hv_edge_pct=round(iv_edge, 1),
+                        vega_1pct_vnd=vega_1,
                         mother_win_prob_pct=round(m_win, 1),
                         mother_super10_prob_pct=round(m_sup10, 1),
                         recommended_board_lots=lots if cw_budget_vnd >= cw_px * 100.2 else 1,
@@ -246,7 +300,10 @@ class BlackScholesCWSniperEngine:
                         expected_cw_gain_pct=round(gain_pct, 1),
                         snipe_grade="S_PLUS_SNIPE" if trend_ok else "WATCH_READY",
                         composite_score=round(comp_sc, 2),
-                        rationale_vi=f"Lô chẵn 100 CW {m_sym} đòn bẩy {e_gear:.1f}x · Kỳ hạn {days_left} ngày · Chống mòn giá Theta ({theta_pct:.2f}%/ngày).",
+                        rationale_vi=(
+                            f"Lô chẵn 100 CW {m_sym} đòn bẩy {e_gear:.1f}x · IV {iv_sol * 100.0:.1f}% vs HV {hv * 100.0:.1f}% · "
+                            f"Kỳ hạn {days_left} ngày (Theta -{theta_pct:.2f}%/ngày)."
+                        ),
                     )
                 )
 
@@ -299,7 +356,8 @@ class BlackScholesCWSniperEngine:
                 continue
             s_px, hv, trend_ok, m_win, m_sup10, m_rsi2 = m_tup
 
-            fair_v, delta_v = _bs_call_warrant_fair(s_px, strike, days_left / 365.0, 0.045, hv, k_rat)
+            years_t = days_left / 365.0
+            fair_v, delta_v = _bs_call_warrant_fair(s_px, strike, years_t, 0.045, hv, k_rat)
             fair_tom, _ = _bs_call_warrant_fair(s_px, strike, max(1, days_left - 1) / 365.0, 0.045, hv, k_rat)
             if delta_v < 0.34 or delta_v > 0.88:
                 continue
@@ -310,6 +368,11 @@ class BlackScholesCWSniperEngine:
 
             theta_pct = max(0.02, (fair_v - fair_tom) / cw_px * 100.0)
             if theta_pct > 0.90:
+                continue
+
+            iv_sol, vega_1 = _solve_cw_implied_vol(cw_px, s_px, strike, years_t, 0.045, k_rat, hv)
+            iv_edge = (hv - iv_sol) * 100.0
+            if iv_edge <= -24.0:
                 continue
 
             be_under = strike + cw_px * k_rat
@@ -328,17 +391,19 @@ class BlackScholesCWSniperEngine:
             rec_qty = rec_lots * BOARD_LOT_SIZE
 
             expected_mother_move = 0.068 if (m_sup10 >= 45.0 or m_rsi2 <= 19.0) else 0.055
-            est_cw_gain_ratio = min(0.55, max(0.22, expected_mother_move * e_gear - theta_pct * 4.0 / 100.0))
+            vega_boost = 0.035 if iv_edge >= 4.0 else 0.0
+            est_cw_gain_ratio = min(0.60, max(0.22, expected_mother_move * e_gear + vega_boost - theta_pct * 4.0 / 100.0))
             tp_cw = round((cw_px * (1.0 + est_cw_gain_ratio)) / 10.0) * 10.0
             sl_cw = max(flr_px, round((cw_px * 0.885) / 10.0) * 10.0)
             gain_pct = (tp_cw - cw_px) / cw_px * 100.0
 
-            is_snipe = bool(trend_ok and (m_win >= 52.0 or m_rsi2 <= 19.0) and days_left >= 42 and spread_pct <= 4.0)
+            is_snipe = bool(trend_ok and (m_win >= 52.0 or m_rsi2 <= 19.0) and days_left >= 42 and spread_pct <= 4.0 and iv_edge >= -12.0)
             grade: Literal["S_PLUS_SNIPE", "WATCH_READY", "AVOID_THETA_TRAP"] = (
                 "S_PLUS_SNIPE" if is_snipe else "WATCH_READY"
             )
             afford_bonus = 8.0 if lot_cost_100 <= max(cw_budget_vnd, 110_000.0) else 0.0
             rsi_spring_bonus = 6.5 if m_rsi2 <= 19.0 else 0.0
+            iv_arb_bonus = float(np.clip(iv_edge * 0.45, -7.0, 8.5))
             comp_sc = (
                 0.34 * m_win
                 + 0.24 * m_sup10
@@ -349,13 +414,13 @@ class BlackScholesCWSniperEngine:
                 + (7.5 if trend_ok else -6.0)
                 + afford_bonus
                 + rsi_spring_bonus
+                + iv_arb_bonus
             )
 
-            rsi_tag = f" · Lò xo RSI(2)={m_rsi2:.1f}" if m_rsi2 <= 22.0 else ""
+            iv_tag = f" · IV rẻ hơn HV {iv_edge:+.1f}%" if iv_edge >= 2.5 else f" · IV {iv_sol * 100.0:.0f}%"
             rationale = (
-                f"Mẹ {u_sym} (Thắng {m_win:.1f}% · Nổ >10%: {m_sup10:.1f}%{rsi_tag}) · Đòn bẩy thực {e_gear:.2f}x · "
-                f"Delta {delta_v:.2f} · Còn {days_left} ngày (Theta -{theta_pct:.2f}%/ngày) · "
-                f"1 Lô chẵn 100 CW chỉ {cw_px * 100.0:,.0f} đ ({issuer})."
+                f"Mẹ {u_sym} (Thắng {m_win:.1f}% · Nổ >10%: {m_sup10:.1f}%) · Đòn bẩy {e_gear:.2f}x{iv_tag} · "
+                f"Còn {days_left} ngày (Theta -{theta_pct:.2f}%/ng) · 100 CW = {cw_px * 100.0:,.0f} đ ({issuer})."
             )
             candidates.append(
                 CoveredWarrantCandidate(
@@ -382,6 +447,9 @@ class BlackScholesCWSniperEngine:
                     effective_gearing=round(e_gear, 2),
                     daily_theta_decay_pct=round(theta_pct, 2),
                     underlying_hv_pct=round(hv * 100.0, 1),
+                    implied_vol_pct=round(iv_sol * 100.0, 1),
+                    iv_vs_hv_edge_pct=round(iv_edge, 1),
+                    vega_1pct_vnd=vega_1,
                     mother_win_prob_pct=round(m_win, 1),
                     mother_super10_prob_pct=round(m_sup10, 1),
                     recommended_board_lots=rec_lots,
@@ -402,18 +470,18 @@ class BlackScholesCWSniperEngine:
 
         rules_vi = [
             "Chỉ mua LÔ CHẴN 100 CW trên bảng chính HOSE G1 (khớp tức thì 1 giây, 0% chênh lệch lô lẻ).",
-            "Cấm tuyệt đối CW rác giá < 260đ hoặc còn < 40 ngày giao dịch để miễn nhiễm bẫy hao mòn thời gian Theta.",
-            "Lọc cứng Black-Scholes: Delta 0.34–0.88, Đòn bẩy thực eGearing 2.6x–8.8x, chênh lệch Bid/Ask <= 5%.",
-            "Cắt lỗ kỷ luật thép -11.5% trên CW (tương đương cổ phiếu mẹ lệch ~2.2%), chốt lời nhanh +24%..+55% mỗi nhịp!",
+            "Giải phương trình Newton-Raphson tìm Implied Volatility (IV): Ưu tiên CW định giá rẻ (IV < HV) ăn kép Delta + Vega!",
+            "Lọc cứng Black-Scholes: Kỳ hạn >= 40 ngày, Delta 0.34–0.88, eGearing 2.6x–8.8x, Spread <= 5%.",
+            "Tự động gài lệnh STOP bước giá 10đ trên máy chủ DNSE gồng siêu sóng tới +95%!",
         ]
         if top_c is not None:
             sum_vi = (
-                f"Đã quét Black-Scholes {scanned_total} Chứng quyền HOSE → Lọc ra {len(candidates)} CW an toàn ({snipe_cnt} kèo S+): "
-                f"Dẫn đầu #{top_c.cw_symbol} (Mẹ {top_c.underlying_symbol} · Đòn bẩy {top_c.effective_gearing:.1f}x · "
-                f"100 CW = {top_c.cw_price_vnd * 100.0:,.0f} đ → Mục tiêu +{top_c.expected_cw_gain_pct:.1f}%)."
+                f"Đã giải Black-Scholes & IV trên {scanned_total} Chứng quyền HOSE → Lọc {len(candidates)} CW an toàn ({snipe_cnt} S+): "
+                f"Dẫn đầu #{top_c.cw_symbol} (Mẹ {top_c.underlying_symbol} · {top_c.effective_gearing:.1f}x · IV {top_c.implied_vol_pct:.0f}% vs HV {top_c.underlying_hv_pct:.0f}% · "
+                f"100 CW = {top_c.cw_price_vnd * 100.0:,.0f} đ)."
             )
         else:
-            sum_vi = f"Đã quét {scanned_total} Chứng quyền HOSE — hiện chưa có mã nào đạt đủ chuẩn an toàn Black-Scholes & sóng cổ phiếu mẹ."
+            sum_vi = f"Đã quét {scanned_total} Chứng quyền HOSE — hiện chưa có mã nào đạt đủ chuẩn an toàn Black-Scholes & IV."
 
         return CoveredWarrantSniperReport(
             scanned_total_cws=scanned_total,

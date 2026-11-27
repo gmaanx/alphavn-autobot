@@ -72,6 +72,7 @@ class LiveAutoBotStatus(BaseModel):
     last_market_badge_vi: str = ""
     last_action_vi: str = "Robot AI đã sẵn sàng trực chiến 24/7."
     autonomous_queue_preview: list[dict[str, Any]] = []
+    apex_telemetry: dict[str, Any] | None = None
 
 
 class LiveAutoTradingBot:
@@ -106,7 +107,7 @@ class LiveAutoTradingBot:
         default_on = bool(settings.live_trading_enabled and dnse_adapter.has_credentials())
         self._enabled: bool = default_on
         self._goal_mode: AutonomousGoalMode = load_autonomous_goal_mode(state_store)
-        self._interval_seconds: int = 30
+        self._interval_seconds: int = 15
         self._market_wide_seeded: bool = False
         self._risk_profile: RiskProfileType = "SAN_SONG_MANH_BAO"
         self._scan_count: int = 0
@@ -119,8 +120,9 @@ class LiveAutoTradingBot:
         self._last_best_score: float = 0.0
         self._last_market_badge_vi: str = ""
         self._last_queue_preview: list[dict[str, Any]] = []
+        self._last_apex_telemetry: dict[str, Any] | None = None
         self._last_action_vi: str = (
-            f"Đang bật Siêu Lõi Tự Trị v19.0 [{GOAL_LABELS_VI[self._goal_mode]}] — Tự động xếp hạng Kelly g* trên 482 CW + 3 Sàn mỗi 45 giây."
+            f"Đang bật Siêu Lõi Tối Giản Tối Cường v21.0 [{GOAL_LABELS_VI[self._goal_mode]}] — Keep-Alive 15s + 8 Ngách Tinh Hoa tự trị 100%."
             if default_on
             else "Robot tự động đang tắt."
         )
@@ -140,7 +142,7 @@ class LiveAutoTradingBot:
             else:
                 self._enabled = default_on
             if "interval_seconds" in parsed:
-                self._interval_seconds = max(30, min(600, int(parsed["interval_seconds"])))
+                self._interval_seconds = max(15, min(600, int(parsed["interval_seconds"])))
         except Exception:
             self._enabled = default_on
 
@@ -177,13 +179,14 @@ class LiveAutoTradingBot:
             last_market_badge_vi=self._last_market_badge_vi,
             last_action_vi=self._last_action_vi,
             autonomous_queue_preview=self._last_queue_preview,
+            apex_telemetry=self._last_apex_telemetry,
         )
 
     async def set_goal_mode(self, goal_mode: AutonomousGoalMode) -> LiveAutoBotStatus:
         self._goal_mode = save_autonomous_goal_mode(self.state_store, goal_mode)
-        self._interval_seconds = 30 if self._goal_mode in ("AUTO_MAX_COMPOUND_NEXUS", "AUTO_TURBO_200PCT_MONTH1") else 45
+        self._interval_seconds = 15 if self._goal_mode in ("AUTO_MAX_COMPOUND_NEXUS", "AUTO_TURBO_200PCT_MONTH1") else 25
         self._persist_config()
-        self._last_action_vi = f"Đã chuyển Mục Tiêu Tự Trị sang: {GOAL_LABELS_VI[self._goal_mode]} — Robot tự động thực thi 100%!"
+        self._last_action_vi = f"Đã chuyển Mục Tiêu Tự Trị sang: {GOAL_LABELS_VI[self._goal_mode]} — Phản xạ Keep-Alive {self._interval_seconds}s!"
         st = self.status()
         await self.ws_hub.broadcast("autobot_status", st.model_dump(mode="json"))
         return st
@@ -197,7 +200,7 @@ class LiveAutoTradingBot:
             else:
                 self._last_action_vi = "Đã TẠM DỪNG Robot AI Tự Động theo yêu cầu của bạn."
         if interval_seconds is not None:
-            self._interval_seconds = max(30, min(600, int(interval_seconds)))
+            self._interval_seconds = max(15, min(600, int(interval_seconds)))
         self._persist_config()
         st = self.status()
         await self.ws_hub.broadcast("autobot_status", st.model_dump(mode="json"))
@@ -324,8 +327,11 @@ class LiveAutoTradingBot:
             if vni_df is None or len(vni_df) < 40:
                 vni_df = self.data_service.ensure_symbol_history("VNINDEX", timeframe="1D", min_bars=60)
 
+            rt_snaps: dict[str, dict[str, float]] = {}
+            board_lat_ms = 0.0
             if self.dnse_adapter.has_credentials() and bars_by_sym:
                 rt_snaps = await self.dnse_adapter.fetch_realtime_board_snapshots(list(bars_by_sym.keys()))
+                board_lat_ms = float(getattr(self.dnse_adapter, "_last_board_latency_ms", 0.0))
                 for sym_rt, snap_rt in rt_snaps.items():
                     df_rt = bars_by_sym.get(sym_rt)
                     px_rt = float(snap_rt.get("price_vnd") or 0.0)
@@ -397,8 +403,14 @@ class LiveAutoTradingBot:
                 held_now_set,
                 bars_by_sym,
                 vni_df,
+                rt_snaps,
+                self.state_store,
+                portfolio.holdings,
+                board_lat_ms,
+                True,
             )
             self._last_queue_preview = [c.model_dump(mode="json") for c in auto_rep.execution_queue[:4]]
+            self._last_apex_telemetry = auto_rep.apex_telemetry.model_dump(mode="json") if auto_rep.apex_telemetry else None
 
             self._scan_count += 1
             self._last_scan_at = now_ict
@@ -417,10 +429,11 @@ class LiveAutoTradingBot:
                     if auto_rep.execution_queue
                     else f"Mã dẫn đầu #{plan.best_pick.symbol}"
                 )
+                lat_badge = f" · Keep-Alive {board_lat_ms:.0f}ms" if board_lat_ms > 0 else ""
                 self._last_action_vi = (
-                    f"[{GOAL_LABELS_VI[self._goal_mode]}] Đã quét tự trị ({now_ict.strftime('%H:%M:%S')}): "
+                    f"[{GOAL_LABELS_VI[self._goal_mode]}] Đã quét 8 Ngách ({now_ict.strftime('%H:%M:%S')}{lat_badge}): "
                     f"{top_q_txt} · {SESSION_LABELS_VI.get(sess, sess.value)} — "
-                    f"Tự động đặt lệnh ngay khi sàn vào giờ (09:15–11:30 & 13:00–14:30)!"
+                    f"Tự động thực thi ngay khi sàn vào giờ (09:15–11:30 & 13:00–14:30)!"
                 )
             elif self.risk_manager.kill_switch_active:
                 self._last_action_vi = "Đang khóa bảo vệ khẩn cấp (Kill Switch) — Robot tạm ngừng mua mới."
@@ -465,6 +478,10 @@ class LiveAutoTradingBot:
                     and s.status.lower() in ("new", "pending", "pendingnew")
                 }
 
+                defer_tp_window = bool(
+                    auto_rep.apex_telemetry is not None
+                    and auto_rep.apex_telemetry.intraday_clock.defer_soft_take_profit
+                )
                 for adv in plan.holding_sell_advices:
                     sym = adv.symbol.upper()
                     if not adv.settled_t25 or sym in pending_syms:
@@ -478,10 +495,10 @@ class LiveAutoTradingBot:
                     if adv.action_code == "CAT_LO_NGAY":
                         target_sell_qty = hold_obj.sellable_qty
                         sell_reason_vi = f"Robot tự động CẮT LỖ bảo vệ vốn ({adv.gross_pnl_pct:+.2f}%)"
-                    elif adv.action_code == "CHOT_LOI_TOAN_BO":
+                    elif adv.action_code == "CHOT_LOI_TOAN_BO" and not (defer_tp_window and adv.gross_pnl_pct < 9.0):
                         target_sell_qty = hold_obj.sellable_qty
                         sell_reason_vi = f"Robot tự động CHỐT LỜI toàn bộ ({adv.gross_pnl_pct:+.2f}%)"
-                    elif adv.action_code == "CHOT_LOI_MOT_NUA" and hold_obj.sellable_qty >= 2:
+                    elif adv.action_code == "CHOT_LOI_MOT_NUA" and hold_obj.sellable_qty >= 2 and not (defer_tp_window and adv.gross_pnl_pct < 9.0):
                         target_sell_qty = max(1, hold_obj.sellable_qty // 2)
                         sell_reason_vi = f"Robot tự động CHỐT LỜI 1/2 khóa lãi ({adv.gross_pnl_pct:+.2f}%)"
 
@@ -628,32 +645,40 @@ class LiveAutoTradingBot:
                     live_orders = self.dnse_adapter.get_orders(limit=50)
                     deployable_cash_today = max(deployable_cash_today, portfolio.cash_vnd)
                     if deployable_cash_today >= 6_000.0:
-                        plan = self.deep_brain.build_beginner_autopilot_plan(
-                            budget_vnd=deployable_cash_today,
-                            bars_by_symbol=bars_by_sym,
-                            meta_by_symbol=meta_by_sym,
-                            vnindex_df=vni_df,
-                            current_holdings=portfolio.holdings,
-                            risk_profile=self._risk_profile,
-                            allow_odd_lot=True,
-                            market_intel=self.market_intel,
-                            enable_live_intel=True,
-                            capital_pacing_mode_vi="Đảo hàng liên hoàn 45s vừa chốt lời sang vũ khí Kelly g* mới",
+                        plan = await asyncio.to_thread(
+                            self.deep_brain.build_beginner_autopilot_plan,
+                            deployable_cash_today,
+                            bars_by_sym,
+                            meta_by_sym,
+                            vni_df,
+                            portfolio.holdings,
+                            self._risk_profile,
+                            True,
+                            self.market_intel,
+                            True,
+                            "Đảo hàng liên hoàn 15s vừa chốt lời sang vũ khí Kelly g* mới",
                         )
 
                 held_now_set = {h.symbol.upper() for h in portfolio.holdings if h.total_qty > 0}
-                auto_rep = build_autonomous_execution_queue(
-                    deployable_cash_vnd=deployable_cash_today,
-                    current_nav_vnd=portfolio.nav_vnd,
-                    goal_mode=self._goal_mode,
-                    campaign=plan.campaign_1m,
-                    barbell=plan.barbell_plan,
-                    best_pick=plan.best_pick,
-                    held_symbols=held_now_set | pending_syms,
-                    bars_by_symbol=bars_by_sym,
-                    vnindex_df=vni_df,
+                auto_rep = await asyncio.to_thread(
+                    build_autonomous_execution_queue,
+                    deployable_cash_today,
+                    portfolio.nav_vnd,
+                    self._goal_mode,
+                    plan.campaign_1m,
+                    plan.barbell_plan,
+                    plan.best_pick,
+                    held_now_set | pending_syms,
+                    bars_by_sym,
+                    vni_df,
+                    rt_snaps,
+                    self.state_store,
+                    portfolio.holdings,
+                    board_lat_ms,
+                    True,
                 )
                 self._last_queue_preview = [c.model_dump(mode="json") for c in auto_rep.execution_queue[:4]]
+                self._last_apex_telemetry = auto_rep.apex_telemetry.model_dump(mode="json") if auto_rep.apex_telemetry else None
 
                 has_pending_buy = any(
                     o.status == OrderStatus.PENDING and o.side == OrderSide.BUY for o in live_orders
@@ -665,7 +690,7 @@ class LiveAutoTradingBot:
 
                 if not has_pending_buy and deployable_cash_today >= 6_000.0:
                     for cand in auto_rep.execution_queue:
-                        if not cand.affordable_now or cand.symbol in pending_syms or cand.symbol in held_now_set:
+                        if not cand.affordable_now or cand.symbol in pending_syms or (cand.symbol in held_now_set and not cand.is_pyramid_addon):
                             continue
 
                         fresh_map = await self.dnse_adapter.fetch_realtime_board_snapshots([cand.symbol])
@@ -720,7 +745,7 @@ class LiveAutoTradingBot:
                                 bypass_session_filter=True,
                                 allow_odd_lot=False,
                                 timestamp=now_ict,
-                                reason=f"V20_RT_KELLY_{cand.source_engine} ({cand.bullish_legends_count}/{cand.total_legends}L · g* +{cand.kelly_log_growth_g_star_pct:.2f}%)",
+                                reason=f"V21_APEX_{cand.source_engine} ({cand.bullish_legends_count}/{cand.total_legends}L · g* +{cand.kelly_log_growth_g_star_pct:.2f}%)",
                             )
                             cw_rec = await self.dnse_adapter.submit_order(cw_req)
                             if cw_rec.status in (OrderStatus.PENDING, OrderStatus.FILLED):
@@ -730,7 +755,7 @@ class LiveAutoTradingBot:
                                 deployable_cash_today = max(0.0, deployable_cash_today - cw_qty * cw_entry_px * 1.002)
                                 self._auto_orders_placed += 1
                                 self._last_action_vi = (
-                                    f"ĐÃ TỰ ĐỘNG BẮN TỈA THỜI GIAN THỰC [{cand.source_engine}] {cw_qty} CW {cand.symbol} @ {cw_entry_px:,.0f}đ | "
+                                    f"ĐÃ TỰ ĐỘNG BẮN TỈA 8 NGÁCH [{cand.source_engine}] {cw_qty} CW {cand.symbol} @ {cw_entry_px:,.0f}đ | "
                                     f"{cand.bullish_legends_count}/{cand.total_legends} Huyền thoại · Kelly g* = +{cand.kelly_log_growth_g_star_pct:.2f}%/vòng!"
                                 )
                                 if deployable_cash_today < 12_000.0:
@@ -768,7 +793,10 @@ class LiveAutoTradingBot:
                             ):
                                 continue
 
-                            if rt_ask > 0:
+                            odd_vwap_rt = float(fresh_q.get("odd_lot_vwap_vnd") or 0.0)
+                            if is_odd and cand.odd_lot_discount_pct >= 1.5 and odd_vwap_rt > 0:
+                                raw_fast_px = odd_vwap_rt * 1.005
+                            elif rt_ask > 0:
                                 raw_fast_px = rt_ask * (1.004 if is_odd else 1.0)
                             else:
                                 cushion_mult = 1.012 if is_odd else 1.005
@@ -810,7 +838,7 @@ class LiveAutoTradingBot:
                                 bypass_session_filter=True,
                                 allow_odd_lot=final_qty < 100,
                                 timestamp=now_ict,
-                                reason=f"V20_RT_{cand.source_engine} ({cand.bullish_legends_count}/{cand.total_legends}L · g* +{cand.kelly_log_growth_g_star_pct:.2f}%)",
+                                reason=f"V21_APEX_{cand.source_engine} ({cand.bullish_legends_count}/{cand.total_legends}L · g* +{cand.kelly_log_growth_g_star_pct:.2f}%)",
                             )
                             buy_rec = await self.dnse_adapter.submit_order(buy_req)
                             if buy_rec.status in (OrderStatus.PENDING, OrderStatus.FILLED):

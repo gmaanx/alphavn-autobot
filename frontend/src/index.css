@@ -299,3 +299,70 @@ dialog::backdrop {
     transition-behavior: allow-discrete;
   }
 }
+
+.apex-drawer-group > details {
+  border: 1px solid #1f2735;
+  background-color: #10141b;
+}
+
+.apex-drawer-group > details + details {
+  margin-top: 0.6rem;
+}
+
+.apex-drawer-group > details > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 0.75ch;
+  padding: 0.75rem 1rem;
+  cursor: pointer;
+  user-select: none;
+}
+
+.apex-drawer-group > details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.apex-drawer-group > details > summary:hover {
+  background-color: #161b24;
+}
+
+.apex-drawer-group > details > summary::before {
+  content: "";
+  inline-size: 0.62rem;
+  block-size: 0.62rem;
+  flex-shrink: 0;
+  border-inline-end: 2px solid #10b981;
+  border-block-end: 2px solid #10b981;
+  rotate: -45deg;
+}
+
+.apex-drawer-group > details[open] > summary {
+  border-block-end: 1px solid #1f2735;
+  background-color: #141922;
+}
+
+.apex-drawer-group > details[open] > summary::before {
+  rotate: 45deg;
+}
+
+.apex-drawer-group > details::details-content {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  contain: layout;
+}
+
+.apex-drawer-group > details:not([open])::details-content {
+  block-size: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .apex-drawer-group > details > summary::before {
+    transition: rotate 0.2s ease;
+  }
+
+  .apex-drawer-group > details::details-content {
+    transition: block-size 0.26s ease-in-out, content-visibility 0.26s ease-in-out, display 0.26s ease-in-out;
+    transition-behavior: allow-discrete;
+  }
+}

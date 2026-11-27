@@ -37,6 +37,53 @@ export type AutonomousGoalMode =
   | "AUTO_CAMPAIGN_1M_VND"
   | "AUTO_HOUSE_VAULT_COMPOUNDER";
 
+export interface CommodityPulseItem {
+  yahoo_code: string;
+  label_vi: string;
+  last_price: number;
+  change_1d_pct: number;
+  change_5d_pct: number;
+  beneficiary_tickers: string[];
+}
+
+export interface IntradayClockWindow {
+  window_code:
+    | "OPENING_FOMO_GUARD"
+    | "MORNING_PRIME_FLOW"
+    | "T25_FLUSH_GOLDEN_BUY"
+    | "POWER_HOUR_MARKUP"
+    | "OFF_CONTINUOUS";
+  window_title_vi: string;
+  buy_entry_discount_mult: number;
+  defer_soft_take_profit: boolean;
+  buy_kelly_boost_mult: number;
+}
+
+export interface LivermorePyramidSignal {
+  symbol: string;
+  held_qty: number;
+  current_gain_pct: number;
+  locked_stop_vnd: number;
+  recommended_addon_qty: number;
+  addon_entry_vnd: number;
+  rationale_vi: string;
+}
+
+export interface ApexOmniscientTelemetry {
+  computed_in_ms: number;
+  board_keepalive_latency_ms: number;
+  intraday_clock: IntradayClockWindow;
+  commodity_pulses: CommodityPulseItem[];
+  favored_commodity_symbols: string[];
+  odd_lot_arbitrage_opportunities: string[];
+  hawkes_surge_symbols: string[];
+  meta_rl_engine_weights: Record<string, number>;
+  livermore_pyramid_candidates: LivermorePyramidSignal[];
+  failover_heartbeat_iso: string;
+  failover_ready: boolean;
+  summary_vi: string;
+}
+
 export interface AutonomousExecutionCandidate {
   rank: number;
   symbol: string;
@@ -46,6 +93,7 @@ export interface AutonomousExecutionCandidate {
   source_engine: string;
   sleeve_tag: "MOONSHOT_50_PLUS" | "ROCKET_10_25" | "INCOME_RESERVE";
   affordable_now: boolean;
+  is_pyramid_addon?: boolean;
   recommended_qty: number;
   preview_qty: number;
   entry_price_vnd: number;
@@ -63,6 +111,10 @@ export interface AutonomousExecutionCandidate {
   bullish_math_count?: number;
   total_math_formulas?: number;
   alpha_500_score?: number;
+  holding_correlation?: number;
+  odd_lot_discount_pct?: number;
+  cw_iv_edge_pct?: number;
+  meta_rl_weight?: number;
   smart_money_phase_vi?: string;
   synced_at_hms?: string;
   rationale_vi: string;
@@ -86,6 +138,7 @@ export interface LiveAutoBotStatus {
   last_market_badge_vi: string;
   last_action_vi: string;
   autonomous_queue_preview?: AutonomousExecutionCandidate[];
+  apex_telemetry?: ApexOmniscientTelemetry | null;
 }
 
 export interface DNSEStopOrderRecord {
@@ -1037,6 +1090,9 @@ export interface CoveredWarrantCandidate {
   effective_gearing: number;
   daily_theta_decay_pct: number;
   underlying_hv_pct: number;
+  implied_vol_pct?: number;
+  iv_vs_hv_edge_pct?: number;
+  vega_1pct_vnd?: number;
   mother_win_prob_pct: number;
   mother_super10_prob_pct: number;
   recommended_board_lots: number;
