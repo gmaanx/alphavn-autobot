@@ -804,21 +804,23 @@ class TelegramControllerBot:
             )
 
         camp = await asyncio.to_thread(_calc_camp)
+        aw = camp.all_weather_report
         lines = [
-            "🎯 CHIẾN DỊCH CÁN MỐC LÃI +1.000.000 Đ (v16.0 — MỠ NÓ RÁN NÓ · CHỨNG QUYỀN CW · QULLAMAGGIE EP)",
+            "🎯 KPI THÁNG ĐẦU +1.000.000 Đ (v17.0 — BĂNG CHUYỀN 4 MÙA KHÔNG Ủ TIỀN · LÒ XO RSI2 · 100 CW)",
             f"• Vốn gốc tham chiếu: {camp.baseline_principal_vnd:,.0f} đ → NAV thực tế: {camp.current_nav_vnd:,.0f} đ ({camp.cumulative_net_profit_vnd:+,.0f} đ)",
-            f"• Đích Chiến dịch: {camp.target_nav_vnd:,.0f} đ (Còn cách đích +{camp.remaining_profit_needed_vnd:,.0f} đ ~ {camp.estimated_waves_to_1m_profit} nhịp sóng chuẩn)",
-            f"• Sàn bảo vệ tài sản (High-Water Mark): {camp.locked_floor_nav_vnd:,.0f} đ | Đệm lãi mồi: +{camp.profit_cushion_vnd:,.0f} đ",
-            f"• Chế độ hỏa lực hiện tại: {camp.progressive_mode_vi}",
-            f"• Chuyển pha HMM: {camp.hmm_regime_vi}",
+            f"• Đích KPI 22 Phiên (Tháng 1): {camp.target_nav_vnd:,.0f} đ | Chia nhỏ 7 vòng T+2.5 = +{camp.target_profit_per_t25_turn_vnd:,.0f} đ/vòng",
+            f"• Sàn bảo vệ tài sản (High-Water Mark): {camp.locked_floor_nav_vnd:,.0f} đ | Hạn mức CW mở khóa ngay: {camp.cw_allocation_cap_vnd:,.0f} đ",
+            f"• Thời tiết & Vũ khí 4 Mùa: {aw.weather_title_vi} → {aw.active_weapon_vi}",
+            f"• Trạng thái Băng chuyền lệch pha: {camp.staggered_conveyor_status_vi}",
         ]
 
-        if camp.leading_sectors:
-            sec_txt = " | ".join(
-                f"{s.sector_name} ({s.avg_ret_3d_pct:+.1f}% 3D · Dẫn đầu {s.leader_symbol})"
-                for s in camp.leading_sectors[:2]
-            )
-            lines.append(f"• Radar Sóng Ngành Dẫn Dắt: {sec_txt}")
+        if aw.top_picks:
+            lines.append("\n🌦️ TOP CỔ PHIẾU ĐA THỜI TIẾT HÔM NAY (Săn tiền tươi ngay cả khi sàn đỏ):")
+            for pk in aw.top_picks[:3]:
+                lines.append(
+                    f"  • {pk.symbol} ({pk.exchange.value} · {pk.strategy_engine}): Vào ~{pk.entry_price_vnd:,.0f}đ | "
+                    f"Chốt nhanh T+2.5: {pk.quick_harvest_tp_vnd:,.0f}đ (+{pk.expected_quick_gain_pct:.1f}%) · Gồng: {pk.runner_tp_vnd:,.0f}đ | RSI(2)={pk.rsi_2:.1f}"
+                )
 
         cw_rep = camp.cw_sniper_report
         lines.append(f"\n⚡ TOP CHỨNG QUYỀN LÔ CHẴN 100 CW BLACK-SCHOLES (Quét {cw_rep.scanned_total_cws} mã HOSE → {cw_rep.passed_safety_cws} mã chuẩn an toàn):")
@@ -829,14 +831,12 @@ class TelegramControllerBot:
                 f"Đích {cw.take_profit_target_vnd:,.0f}đ (+{cw.expected_cw_gain_pct:.1f}%) · SL {cw.stop_loss_vnd:,.0f}đ"
             )
 
-        if camp.qullamaggie_setups:
-            lines.append("\n🔥 RADAR ĐIỂM NỔ ĐỘT BIẾN QULLAMAGGIE EP & VCP:")
-            for ep in camp.qullamaggie_setups[:3]:
-                lines.append(
-                    f"  • {ep.symbol} ({ep.exchange.value}): {ep.setup_title_vi} | Vào ~{ep.entry_price_vnd:,.0f}đ → Đích {ep.target_price_vnd:,.0f}đ ({ep.reward_risk_r:.1f}R · F-Score {ep.quant_f_score_9}/9)"
-                )
+        if camp.scale_up_roadmap_vi:
+            lines.append("\n📈 LỘ TRÌNH CHỨNG MINH HIỆU QUẢ → NẠP THÊM CÁN ĐÍCH +1.000.000 Đ THÁNG ĐẦU:")
+            for step_txt in camp.scale_up_roadmap_vi:
+                lines.append(f"  • {step_txt}")
 
-        lines.append(f"\n🧠 Mindset Thực Chiến: {camp.mindset_coaching_vi}")
+        lines.append(f"\n🧠 Lõi Tư Duy Thực Chiến: {camp.mindset_coaching_vi}")
 
         kb_rows: list[list[dict[str, str]]] = []
         top_cw = cw_rep.top_pick

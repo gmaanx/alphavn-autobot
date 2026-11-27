@@ -1050,13 +1050,15 @@ export function BeginnerGuidedWorkspace({
               <Award className="h-4 w-4 text-gain" aria-hidden="true" />
               <div>
                 <h2 className="text-sm font-bold uppercase tracking-wider text-ink">
-                  CHIẾN DỊCH CÁN MỐC LÃI +1.000.000 Đ (v16.0 — MỠ NÓ RÁN NÓ · LÔ CHẴN 100 CW BLACK-SCHOLES · QULLAMAGGIE EP)
+                  KPI THÁNG ĐẦU +1.000.000 Đ (v17.0 — BĂNG CHUYỀN 4 MÙA KHÔNG Ủ TIỀN · LÒ XO RSI2 · LÔ CHẴN 100 CW)
                 </h2>
-                <p className="text-xs text-muted">{plan.campaign_1m.hmm_regime_vi}</p>
+                <p className="text-xs text-muted">
+                  {plan.campaign_1m.all_weather_report?.weather_title_vi ?? plan.campaign_1m.hmm_regime_vi}
+                </p>
               </div>
             </div>
             <span className="border border-gain bg-gain/15 px-2.5 py-1 font-mono text-[11px] font-bold text-gain tabular-nums">
-              Đích NAV: {formatVnd(plan.campaign_1m.target_nav_vnd)} đ (~{plan.campaign_1m.estimated_waves_to_1m_profit} nhịp sóng nữa)
+              KPI 22 Phiên: +{formatVnd(plan.campaign_1m.target_profit_per_t25_turn_vnd ?? 143000)} đ / vòng T+2.5
             </span>
           </div>
 
@@ -1075,6 +1077,12 @@ export function BeginnerGuidedWorkspace({
                 Sàn bảo vệ High-Water Mark: <strong>{formatVnd(plan.campaign_1m.locked_floor_nav_vnd)} đ</strong>
               </span>
             </div>
+
+            {plan.campaign_1m.staggered_conveyor_status_vi ? (
+              <div className="mt-2 border border-gain/40 bg-panel p-2 font-mono text-[11px] text-ink tabular-nums">
+                <strong className="text-gain">BĂNG CHUYỀN T+2.5 LỆCH PHA:</strong> {plan.campaign_1m.staggered_conveyor_status_vi}
+              </div>
+            ) : null}
 
             <div className="mt-2 h-2.5 w-full overflow-hidden border border-hairline bg-panel">
               <div
@@ -1100,7 +1108,82 @@ export function BeginnerGuidedWorkspace({
             </div>
 
             <p className="mt-2.5 border-l-2 border-gain pl-2.5 text-ink">{plan.campaign_1m.mindset_coaching_vi}</p>
+
+            {plan.campaign_1m.scale_up_roadmap_vi && plan.campaign_1m.scale_up_roadmap_vi.length > 0 ? (
+              <div className="mt-2.5 border-t border-hairline pt-2.5">
+                <div className="font-bold uppercase tracking-wider text-gain">
+                  Lộ Trình Sinh Lời Từ Từ Chứng Minh Hiệu Quả → Nạp Thêm Cán Đích +1.000.000 Đ Tháng Đầu:
+                </div>
+                <ul className="mt-1.5 space-y-1 text-[11px] text-muted">
+                  {plan.campaign_1m.scale_up_roadmap_vi.map((stepTxt, idxStep) => (
+                    <li key={idxStep} className="border border-hairline bg-panel px-2.5 py-1.5 text-ink">
+                      {stepTxt}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
           </div>
+
+          {plan.campaign_1m.all_weather_report && plan.campaign_1m.all_weather_report.top_picks.length > 0 ? (
+            <div className="mt-3">
+              <div className="text-xs font-bold uppercase tracking-wider text-ink">
+                MŨI NHỌN ĐA THỜI TIẾT 4 MÙA ({plan.campaign_1m.all_weather_report.active_weapon_vi}):
+              </div>
+              <div className="mt-2 grid grid-cols-1 gap-3 lg:grid-cols-3">
+                {plan.campaign_1m.all_weather_report.top_picks.slice(0, 3).map((aw) => (
+                  <article
+                    key={aw.symbol}
+                    className="[container-type:inline-size] grid grid-rows-[auto_1fr_auto] gap-2.5 border border-gain/55 bg-canvas p-3"
+                  >
+                    <header className="flex items-center justify-between gap-2 border-b border-hairline pb-2">
+                      <div>
+                        <span className="inline-block border border-gain/50 bg-gain/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-gain">
+                          {aw.strategy_engine} · ĐIỂM {aw.all_weather_score.toFixed(1)}
+                        </span>
+                        <h3 className="mt-1 font-mono text-sm font-bold text-ink">
+                          {aw.symbol} ({aw.exchange}) — {aw.company_name}
+                        </h3>
+                      </div>
+                      <div className="text-right font-mono text-xs tabular-nums">
+                        <div className="font-bold text-gain">+{aw.expected_quick_gain_pct.toFixed(1)}%</div>
+                        <div className="text-[10px] text-muted">RSI(2) {aw.rsi_2.toFixed(1)}</div>
+                      </div>
+                    </header>
+
+                    <div className="space-y-2 text-xs">
+                      <div className="grid grid-cols-1 gap-1.5 @[20rem]:grid-cols-3 font-mono tabular-nums">
+                        <div className="border border-hairline bg-panel p-1.5">
+                          <div className="text-[10px] text-subtle">Giá Vào</div>
+                          <div className="font-bold text-ink">{formatVnd(aw.entry_price_vnd)} đ</div>
+                        </div>
+                        <div className="border border-hairline bg-panel p-1.5">
+                          <div className="text-[10px] text-subtle">Chốt Nhanh T+</div>
+                          <div className="font-bold text-gain">{formatVnd(aw.quick_harvest_tp_vnd)} đ</div>
+                        </div>
+                        <div className="border border-hairline bg-panel p-1.5">
+                          <div className="text-[10px] text-subtle">Gồng Mở Rộng</div>
+                          <div className="font-bold text-ink">{formatVnd(aw.runner_tp_vnd)} đ</div>
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-muted">{aw.rationale_vi}</p>
+                    </div>
+
+                    <footer className="flex items-center justify-between gap-2 border-t border-hairline pt-2 font-mono text-[11px]">
+                      <span className="text-loss tabular-nums">Cắt lỗ: {formatVnd(aw.stop_loss_vnd)} đ</span>
+                      <button
+                        type="button"
+                        onClick={() => onOpenProChart(aw.symbol)}
+                        className="border border-hairline bg-panel px-2 py-0.5 font-semibold text-ink hover:border-gain hover:text-gain"
+                      >
+                        Soi Nến {aw.symbol}
+                      </button>
+                    </footer>
+                  </article>
+                ))}
+              </div>
+            </div>
+          ) : null}
 
           {plan.campaign_1m.cw_sniper_report.watchlist.length > 0 ? (
             <div className="mt-3">

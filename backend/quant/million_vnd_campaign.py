@@ -9,6 +9,10 @@ from pydantic import BaseModel
 from backend.core.database import SQLiteStateStore
 from backend.core.models import Exchange, TickerHoldingBreakdown
 from backend.core.vn_rules import round_price_to_tick
+from backend.quant.all_weather_4season_engine import (
+    AllWeatherDispatchReport,
+    evaluate_all_weather_4season_engine,
+)
 from backend.quant.cw_black_scholes_sniper import (
     CoveredWarrantSniperReport,
     GLOBAL_CW_SNIPER,
@@ -89,6 +93,11 @@ class MillionVndCampaignPlan(BaseModel):
     leading_sectors: list[SectorLeadLagItem]
     qullamaggie_setups: list[QullamaggieSetupItem]
     cw_sniper_report: CoveredWarrantSniperReport
+    all_weather_report: AllWeatherDispatchReport
+    month1_kpi_days_window: int = 22
+    target_profit_per_t25_turn_vnd: float = 0.0
+    staggered_conveyor_status_vi: str = ""
+    scale_up_roadmap_vi: list[str] = []
     milestones: list[CompoundingMilestoneStep]
     mindset_coaching_vi: str
     action_blueprint_vi: str
@@ -388,6 +397,15 @@ def build_million_vnd_campaign_plan(
     hmm_code, hmm_vi = _detect_hmm_market_regime(bars_by_symbol, vnindex_df)
     sectors, ep_setups = _scan_sector_lead_lag_and_qullamaggie(bars_by_symbol, meta_by_symbol, vnindex_df)
 
+    held_syms = {h.symbol.upper() for h in (current_holdings or []) if h.total_qty > 0}
+    aw_rep = evaluate_all_weather_4season_engine(
+        bars_by_symbol=bars_by_symbol,
+        meta_by_symbol=meta_by_symbol,
+        vnindex_df=vnindex_df,
+        budget_vnd=max(available_cash_vnd, 150_000.0),
+        excluded_symbols=held_syms,
+    )
+
     cw_budget_probe = max(available_cash_vnd, min(180_000.0, eff_nav * 0.45))
     cw_rep = GLOBAL_CW_SNIPER.scan_optimal_cws(
         cw_budget_vnd=cw_budget_probe,
@@ -403,36 +421,73 @@ def build_million_vnd_campaign_plan(
             "PHASE2_PROFIT_FINANCED_CW_BOOST",
             "PHASE3_FULL_VELOCITY_COMPOUNDING",
         ] = "PHASE3_FULL_VELOCITY_COMPOUNDING"
-        prog_vi = "GIAI ĐOẠN 3 — TĂNG TỐC LÃI KÉP TOÀN LỰC (Đã có đệm lãi dày + Sóng mạnh)"
+        prog_vi = "GIAI ĐOẠN 3 — TĂNG TỐC LẠI KÉP TOÀN LỰC (Đã có đệm lãi dày + Pháo CW đa mũi)"
         auto_cw_ok = True
-        cw_cap = min(eff_nav * 0.50, base_principal * 0.25 + profit_cushion * 0.85)
+        cw_cap = min(eff_nav * 0.50, base_principal * 0.28 + profit_cushion * 0.85)
         wave_ret_pct = 26.0
-    elif (profit_cushion >= 12_000.0 or hmm_code in ("BULL_ACCELERATION", "SELECTIVE_ROTATION")) and has_s_plus_cw:
+    elif has_s_plus_cw:
         prog_mode = "PHASE2_PROFIT_FINANCED_CW_BOOST"
-        prog_vi = "GIAI ĐOẠN 2 — MỠ NÓ RÁN NÓ (Mở khóa bắn tỉa 1 Lô chẵn 100 CW Black-Scholes S+)"
+        prog_vi = "GIAI ĐOẠN 2 — BĂNG CHUYỀN ĐA THỜI TIẾT + MỞ KHÓA 1 LÔ CHẴN 100 CW S+ NGAY TUẦN ĐẦU"
         auto_cw_ok = True
-        cw_cap = min(eff_nav * 0.42, max(95_000.0, profit_cushion + base_principal * 0.34))
+        cw_cap = min(eff_nav * 0.42, max(115_000.0, profit_cushion + base_principal * 0.36))
         wave_ret_pct = 22.0
     else:
         prog_mode = "PHASE1_PROTECT_BASE_BUILD_CUSHION"
-        prog_vi = "GIAI ĐOẠN 1 — BẢO VỆ GỐC & XÂY ĐỆM LÃI (Ưu tiên Cổ phiếu Cơ sở lấy vốn mồi)"
+        prog_vi = "GIAI ĐOẠN 1 — BĂNG CHUYỀN 4 MÙA T+2.5 (Không ủ tiền, quay vòng Lò Xo RSI2 & Cổ Ngược Dòng)"
         auto_cw_ok = False
         cw_cap = 0.0
         wave_ret_pct = 18.0
 
     growth_mult_needed = max(1.01, target_nav / max(1.0, eff_nav))
     est_waves = max(1, int(math.ceil(math.log(growth_mult_needed) / math.log(1.0 + wave_ret_pct / 100.0))))
+    month1_days = 22
+    t25_turns_in_month = 7
+    target_per_turn = round(rem_needed / float(t25_turns_in_month), 0)
 
+    settled_list = [f"{h.symbol} ({h.sellable_qty} cp sẵn bán)" for h in (current_holdings or []) if h.sellable_qty > 0]
+    pending_list = [
+        f"{h.symbol} ({h.total_qty - h.sellable_qty} cp đang về T+)"
+        for h in (current_holdings or [])
+        if (h.total_qty - h.sellable_qty) > 0
+    ]
+    slot_parts: list[str] = []
+    if settled_list:
+        slot_parts.append("Khay sẵn thu hoạch: " + ", ".join(settled_list))
+    if pending_list:
+        slot_parts.append("Khay lệch pha chờ về: " + ", ".join(pending_list))
+    slot_parts.append(f"Tiền mặt trực chiến: {available_cash_vnd:,.0f} đ")
+    conveyor_status_vi = " · ".join(slot_parts) + " — Hễ hàng về chạm +3.8%..+8% (sàn đỏ) là chốt đảo vòng trong 60 giây!"
+
+    scale_up_roadmap_vi = [
+        (
+            f"Chặng 1 — Vốn thử lửa hiện tại (~{eff_nav:,.0f} đ): Cấm ủ tiền chờ sóng! Quay băng chuyền lệch pha T+2.5 "
+            f"(Lò xo RSI2 + Cổ ngược dòng + 1 Lô 100 CW {cw_cap:,.0f} đ) chốt lãi thật đều đặn mỗi tuần để chứng minh hiệu suất thực chiến."
+        ),
+        (
+            "Chặng 2 — Khi thấy chuỗi lệnh thắng đều & Nạp nâng vốn lên 1.000.000 đ: Với 7 vòng quay T+2.5 trong 22 phiên/tháng, "
+            "mỗi vòng chỉ cần lãi trung bình +14,3% (~+143.000 đ/vòng kết hợp Cổ phiếu + 100 CW) là cán mốc KPI +1.000.000 đ ngay Tháng Đầu Tiên!"
+        ),
+        (
+            "Chặng 3 — Khi nâng vốn lên 2.000.000 đ: Áp lực giảm một nửa — mỗi vòng T+2.5 chỉ cần ăn nhịp êm +7,2% (~+143.000 đ/vòng) "
+            "là hoàn thành nhẹ nhàng KPI +1.000.000 đ/tháng mà không cần mạo hiểm tất tay!"
+        ),
+    ]
+
+    aw_pick_hint = (
+        f"Mũi nhọn Đa Thời Tiết hôm nay: {aw_rep.top_picks[0].symbol} ({aw_rep.top_picks[0].strategy_title_vi} · đích nhanh +{aw_rep.top_picks[0].expected_quick_gain_pct:.1f}%)"
+        if aw_rep.top_picks
+        else aw_rep.active_weapon_vi
+    )
     if cum_profit < 0:
         coaching_vi = (
-            f"Tư duy Mark Minervini (Progressive Exposure): Tài khoản đang rung lắc nhẹ ({cum_profit:+,.0f} đ). "
-            f"Kỷ luật sống còn lúc này là KHÔNG NÓNG RUỘT TẤT TAY GỠ LỖ! Hãy để CTI, MSB, CAT hồi xanh tạo đệm lãi đầu tiên, "
-            f"sau đó Robot sẽ tự động lấy tiền lãi bắn vào Lô chẵn 100 CW đòn bẩy 4x–6x — chỉ cần ~{est_waves} nhịp sóng chuẩn (+{wave_ret_pct:.0f}%/nhịp) là cán đích +{target_profit:,.0f} đ!"
+            f"Lõi Tư Duy 4 Mùa (Jim Simons & Larry Connors): Tài khoản chỉ đang nhúng nhẹ ({cum_profit:+,.0f} đ) do hàng T+2.5 chưa kịp về. "
+            f"TUYỆT ĐỐI KHÔNG Ủ TIỀN ĐỨNG NGOÀI! Khi hàng về chiều Thứ Hai & Thứ Ba, hễ nảy xanh >= +3.8% trong sàn phân hóa là Robot thu hoạch tiền tươi ngay và đảo sang {aw_pick_hint} — "
+            f"chứng minh chuỗi lệnh thắng thực tế để bạn tự tin nạp nâng vốn cán KPI +1.000.000 đ Tháng Đầu!"
         )
     else:
         coaching_vi = (
-            f"Tư duy Qullamaggie & Ed Thorp: Bạn đang có đệm lãi +{profit_cushion:,.0f} đ (Sàn bảo vệ khóa ở {locked_floor:,.0f} đ). "
-            f"Hệ thống đang dùng phần lãi mồi tài trợ cho đòn bẩy Black-Scholes CW + Điểm nổ EP — còn cách đích +1.000.000 đ khoảng {est_waves} nhịp lãi kép!"
+            f"Lõi Tư Duy Băng Chuyền Lãi Kép: Đệm lãi hiện tại +{profit_cushion:,.0f} đ (Khóa sàn {locked_floor:,.0f} đ). "
+            f"Mục tiêu mỗi vòng T+2.5 (3 ngày) là mang về trung bình +{target_per_turn:,.0f} đ qua 7 vòng/tháng ({aw_pick_hint}) để hoàn thành KPI +1.000.000 đ!"
         )
 
     top_cw_txt = (
@@ -441,11 +496,15 @@ def build_million_vnd_campaign_plan(
         else "Chưa có CW đạt chuẩn an toàn hôm nay"
     )
     top_ep_txt = (
-        f"Điểm nổ EP số #1: {ep_setups[0].symbol} ({ep_setups[0].setup_title_vi} · {ep_setups[0].reward_risk_r:.1f}R)"
-        if ep_setups
-        else "Đang rình điểm nổ EP mới"
+        f"Mũi nhọn 4 Mùa: {aw_rep.top_picks[0].symbol} ({aw_rep.top_picks[0].strategy_engine} +{aw_rep.top_picks[0].expected_quick_gain_pct:.1f}%)"
+        if aw_rep.top_picks
+        else (
+            f"Điểm nổ EP số #1: {ep_setups[0].symbol} ({ep_setups[0].setup_title_vi} · {ep_setups[0].reward_risk_r:.1f}R)"
+            if ep_setups
+            else "Đang quét băng chuyền 4 mùa"
+        )
     )
-    blueprint_vi = f"{prog_vi} | {top_cw_txt} | {top_ep_txt}."
+    blueprint_vi = f"{aw_rep.weather_title_vi} | {prog_vi} | {top_cw_txt} | {top_ep_txt}."
 
     return MillionVndCampaignPlan(
         baseline_principal_vnd=round(base_principal, 0),
@@ -471,6 +530,11 @@ def build_million_vnd_campaign_plan(
         leading_sectors=sectors,
         qullamaggie_setups=ep_setups,
         cw_sniper_report=cw_rep,
+        all_weather_report=aw_rep,
+        month1_kpi_days_window=month1_days,
+        target_profit_per_t25_turn_vnd=target_per_turn,
+        staggered_conveyor_status_vi=conveyor_status_vi,
+        scale_up_roadmap_vi=scale_up_roadmap_vi,
         milestones=milestones,
         mindset_coaching_vi=coaching_vi,
         action_blueprint_vi=blueprint_vi,

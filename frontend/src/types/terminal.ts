@@ -1058,6 +1058,42 @@ export interface CompoundingMilestoneStep {
   achieved: boolean;
 }
 
+export interface AllWeatherSignalPick {
+  symbol: string;
+  company_name: string;
+  exchange: ExchangeCode;
+  sector: string;
+  strategy_engine:
+    | "CONNORS_RSI2_SPRING"
+    | "COUNTER_TREND_LEADER"
+    | "RANGE_POCKET_SWING"
+    | "MOMENTUM_IGNITION";
+  strategy_title_vi: string;
+  entry_price_vnd: number;
+  stop_loss_vnd: number;
+  quick_harvest_tp_vnd: number;
+  runner_tp_vnd: number;
+  expected_quick_gain_pct: number;
+  rsi_2: number;
+  rsi_14: number;
+  rel_volume: number;
+  all_weather_score: number;
+  rationale_vi: string;
+}
+
+export interface AllWeatherDispatchReport {
+  weather_code:
+    | "SEASON_1_BULL_BREAKOUT"
+    | "SEASON_2_SIDEWAYS_ROTATION"
+    | "SEASON_3_RED_MEAN_REVERSION"
+    | "SEASON_4_PANIC_V_BOUNCE";
+  weather_title_vi: string;
+  active_weapon_vi: string;
+  breadth_above_ema20_pct: number;
+  never_idle_mandate_vi: string;
+  top_picks: AllWeatherSignalPick[];
+}
+
 export interface MillionVndCampaignPlan {
   baseline_principal_vnd: number;
   current_nav_vnd: number;
@@ -1085,6 +1121,11 @@ export interface MillionVndCampaignPlan {
   leading_sectors: SectorLeadLagItem[];
   qullamaggie_setups: QullamaggieSetupItem[];
   cw_sniper_report: CoveredWarrantSniperReport;
+  all_weather_report?: AllWeatherDispatchReport;
+  month1_kpi_days_window?: number;
+  target_profit_per_t25_turn_vnd?: number;
+  staggered_conveyor_status_vi?: string;
+  scale_up_roadmap_vi?: string[];
   milestones: CompoundingMilestoneStep[];
   mindset_coaching_vi: string;
   action_blueprint_vi: string;

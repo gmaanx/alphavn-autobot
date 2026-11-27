@@ -130,6 +130,21 @@ def test_500k_micro_budget_world_masters_autopilot_and_sell_advisor(tmp_path: Pa
         assert auto_plan["barbell_plan"] is not None
         assert auto_plan["barbell_plan"]["moonshot_sleeve"]["expected_gain_pct"] >= 50.0
         assert auto_plan["barbell_plan"]["ai_residual_cash_plan"] is not None
+        assert auto_plan["campaign_1m"] is not None
+        assert auto_plan["campaign_1m"]["all_weather_report"] is not None
+        assert auto_plan["campaign_1m"]["target_profit_per_t25_turn_vnd"] > 0
+        assert len(auto_plan["campaign_1m"]["scale_up_roadmap_vi"]) >= 3
+
+        camp_res = client.get("/api/v16/campaign?allow_network_cw=false")
+        assert camp_res.status_code == 200
+        camp_json = camp_res.json()["campaign"]
+        assert camp_json["all_weather_report"]["weather_code"] in (
+            "SEASON_1_BULL_BREAKOUT",
+            "SEASON_2_SIDEWAYS_ROTATION",
+            "SEASON_3_RED_MEAN_REVERSION",
+            "SEASON_4_PANIC_V_BOUNCE",
+        )
+        assert len(camp_json["scale_up_roadmap_vi"]) >= 3
 
         sell_unsettled = client.post(
             "/api/advisor/sell-check",

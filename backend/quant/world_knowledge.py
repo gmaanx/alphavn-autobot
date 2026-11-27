@@ -1140,6 +1140,7 @@ def evaluate_when_to_sell_position(
     days_held: int = 3,
     rs_rating: int = 60,
     sleeve_mode: Literal["MOONSHOT_50_PLUS", "ROCKET_10_25", "INCOME_RESERVE"] = "ROCKET_10_25",
+    market_breadth_pct: float = 50.0,
 ) -> PositionExitAdvice:
     world = evaluate_world_masters(df, rs_rating=rs_rating)
     c = df["close"].to_numpy(dtype=float)
@@ -1360,6 +1361,36 @@ def evaluate_when_to_sell_position(
                 next_profit_target_vnd=next_target,
                 reasons_vi=reasons,
             )
+
+    if (
+        sleeve_mode == "ROCKET_10_25"
+        and market_breadth_pct < 34.0
+        and gross_pct >= 3.8
+        and world.elder_impulse_color != "GREEN"
+    ):
+        reasons.append(
+            f"Chế độ Đa Thời Tiết All-Weather: Thị trường chung đang yếu/phân hóa ({market_breadth_pct:.0f}% trên EMA20) và đà tăng ngắn hạn chững lại ở mức lãi {gross_pct:+.2f}%."
+        )
+        reasons.append(
+            "Kỷ luật Tích Tiểu Thành Đại: Đút túi tiền thật ngay lúc này thay vì để cổ phiếu trả lại hết lãi, sau đó đảo sang kèo Lò Xo RSI(2) mới trong 60 giây!"
+        )
+        return PositionExitAdvice(
+            symbol=symbol.upper(),
+            buy_price_vnd=buy_price_vnd,
+            current_price_vnd=last_px,
+            quantity=quantity,
+            days_held=days_held,
+            settled_t25=True,
+            gross_pnl_pct=round(gross_pct, 2),
+            net_pnl_vnd=round(net_pnl, 0),
+            action_code="CHOT_LOI_TOAN_BO",
+            headline_vi=f"CHỐT LỜI LINH HOẠT MÙA SÀN ĐỎ — Tích Tiểu Thành Đại ({gross_pct:+.2f}% / {net_pnl:+,.0f}đ)",
+            instruction_vi=f"BÁN LO toàn bộ {quantity} cp {symbol.upper()} quanh {last_px:,.0f}đ để khóa lãi vào ví và xoay vòng mới.",
+            trailing_stop_vnd=smart_trailing,
+            hard_stop_vnd=hard_stop,
+            next_profit_target_vnd=next_target,
+            reasons_vi=reasons,
+        )
 
     if sleeve_mode != "MOONSHOT_50_PLUS" and gross_pct >= 10.5 and (last_px <= world.chandelier_trailing_stop_vnd or world.weinstein_stage in (3, 4)):
         reasons.append(

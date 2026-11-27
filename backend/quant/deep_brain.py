@@ -19,6 +19,7 @@ from backend.core.models import Exchange, TickerHoldingBreakdown
 from backend.core.vn_rules import BOARD_LOT_SIZE, ICT_TZ, is_covered_warrant_symbol, round_lot_quantity, round_price_to_tick
 from backend.data.market_intel_service import MarketIntelligenceService, SymbolOmniIntel
 from backend.quant.alpha_500_engine import Alpha500Synthesis, evaluate_alpha_500_ecosystem
+from backend.quant.all_weather_4season_engine import compute_rsi_fast, evaluate_all_weather_4season_engine
 from backend.quant.barbell_65_35_engine import (
     BarbellDualSleevePlan,
     build_barbell_dual_sleeve_plan,
@@ -931,32 +932,49 @@ class DeepMarketBrain:
                     or omni_obj.sector_wave.is_leading_sector
                     or target_master >= 57.0
                 )
+            rsi_2_now = compute_rsi_fast(sym_closes.to_numpy(dtype=float), 2)
+            connors_rsi2_spring = bool(
+                rsi_2_now <= 18.5
+                and target_sig.rsi_14 <= 50.0
+                and target_world.weinstein_stage != 4
+                and float(df_by_sym[sym]["close"].iloc[-1]) >= float(df_by_sym[sym]["open"].iloc[-1]) * 0.992
+            )
+            counter_trend_alpha = bool(alpha_20_pct >= 3.2 and bool(target_ev["ema20_above"]))
             wave_catalyst = (
                 target_world.pocket_pivot_detected
                 or target_world.wyckoff_spring_detected
                 or target_world.bollinger_squeeze_detected
                 or bottom_reversal_hit
+                or connors_rsi2_spring
+                or counter_trend_alpha
                 or (omni_obj is not None and omni_obj.pulse_15m.intraday_breakout)
-                or target_world.bullish_masters_count >= int(round(total_m * 0.38))
+                or target_world.bullish_masters_count >= int(round(total_m * 0.36))
             )
             agg_hit = (
                 not veto_active
                 and speculative_ok
-                and target_wr.meta_label_approved
+                and (target_wr.meta_label_approved or connors_rsi2_spring or counter_trend_alpha)
                 and (
-                    target_master >= 52.0
-                    or (target_master >= 47.5 and (target_world.pocket_pivot_detected or bottom_reversal_hit))
+                    target_master >= 50.0
+                    or (target_master >= 45.0 and (target_world.pocket_pivot_detected or bottom_reversal_hit or connors_rsi2_spring or counter_trend_alpha))
                 )
                 and wave_catalyst
-                and target_sig.risk_reward_ratio >= 1.25
+                and target_sig.risk_reward_ratio >= 1.22
                 and target_sig.rsi_14 <= 78.0
             )
             if agg_hit:
                 verdict_code: Literal["MUA_NGAY", "MUA_THAM_DO", "CHO_THEM", "KHONG_MUA"] = "MUA_NGAY"
                 should_place = True
-                mode_tag = "Bắt Đáy Rút Chân Đảo Chiều" if bottom_reversal_hit and target_sig.rsi_14 < 50.0 else "Bắt Nhịp Nổ Sóng Toàn Sàn"
+                if connors_rsi2_spring:
+                    mode_tag = f"Bắt Đáy Lò Xo Connors RSI(2)={rsi_2_now:.0f}"
+                elif counter_trend_alpha and breadth_ema20 < 35.0:
+                    mode_tag = f"Siêu Cổ Ngược Dòng Sàn Đỏ (Alpha +{alpha_20_pct:.1f}%)"
+                elif bottom_reversal_hit and target_sig.rsi_14 < 50.0:
+                    mode_tag = "Bắt Đáy Rút Chân Đảo Chiều"
+                else:
+                    mode_tag = "Bắt Nhịp Nổ Sóng Toàn Sàn"
                 verdict_title = (
-                    f"SĂN SÓNG XUNG KÍCH {sym} ({target_sig.exchange.value}) — "
+                    f"ĐA THỜI TIẾT XUNG KÍCH {sym} ({target_sig.exchange.value}) — "
                     f"Điểm {target_master:.1f}/100 · {mode_tag}!"
                 )
                 alloc_scale = 1.0
@@ -1362,6 +1380,14 @@ class DeepMarketBrain:
             enable_live_intel=False,
         )
         held_syms = {h.symbol.upper() for h in current_holdings if h.total_qty > 0}
+        aw_dispatch = evaluate_all_weather_4season_engine(
+            bars_by_symbol=bars_by_symbol,
+            meta_by_symbol=meta_by_symbol,
+            vnindex_df=vnindex_df,
+            budget_vnd=budget_vnd,
+            excluded_symbols=held_syms,
+        )
+        aw_syms = [p.symbol for p in aw_dispatch.top_picks if p.entry_price_vnd * 1.015 <= budget_vnd * 0.99]
         candidate_pool = [p for p in probe.top_alternatives if p.symbol.upper() not in held_syms] or list(probe.top_alternatives)
         affordable_multi = [
             p.symbol
@@ -1373,16 +1399,17 @@ class DeepMarketBrain:
             for p in candidate_pool
             if p.price_vnd * 1.015 <= budget_vnd * 0.985
         ]
-        ordered_syms = list(dict.fromkeys(affordable_multi + affordable_single))
+        ordered_syms = list(dict.fromkeys(aw_syms[:4] + affordable_multi + affordable_single + aw_syms[4:]))
         if not ordered_syms:
             ordered_syms = [candidate_pool[0].symbol] if candidate_pool else [seed_sym]
 
         best_decision: FinalOrderDecision | None = None
         fallback_decision: FinalOrderDecision | None = None
-        for cand_sym in ordered_syms[:3]:
+        for idx_c, cand_sym in enumerate(ordered_syms[:12]):
+            use_live_i = enable_live_intel and idx_c < 4
             cand_dec = (
                 probe
-                if (cand_sym == seed_sym and not enable_live_intel)
+                if (cand_sym == seed_sym and not use_live_i)
                 else self.analyze_symbol_and_budget(
                     target_symbol=cand_sym,
                     budget_vnd=budget_vnd,
@@ -1392,10 +1419,10 @@ class DeepMarketBrain:
                     risk_profile=risk_profile,
                     allow_odd_lot=allow_odd_lot,
                     market_intel=market_intel,
-                    enable_live_intel=enable_live_intel,
+                    enable_live_intel=use_live_i,
                 )
             )
-            if fallback_decision is None:
+            if fallback_decision is None or cand_dec.master_score > fallback_decision.master_score:
                 fallback_decision = cand_dec
             if cand_dec.should_place_order:
                 best_decision = cand_dec
@@ -1407,23 +1434,22 @@ class DeepMarketBrain:
         tot_m = best_decision.world_knowledge.total_masters if best_decision.world_knowledge else 104
         tot_f = best_decision.math_report.total_formulas if best_decision.math_report else 108
         if best_decision.should_place_order:
-            badge = "ĐÈN XANH HỘI TỤ — CÓ SIÊU KÈO MUA ĐẸP HÔM NAY!"
+            badge = "ĐÈN XANH ĐA THỜI TIẾT (ALL-WEATHER) — BẮT NHỊP SINH LỜI NGAY HÔM NAY!"
             advice = (
-                f"Đã quét đa luồng {best_decision.universe_size} mã bằng {tot_m} Huyền thoại + {tot_f} Công thức Toán + 3 AI: "
-                f"Mã mạnh số #1 là {best_decision.symbol} ({best_decision.master_score:.1f}/100 điểm · Độ hội tụ {best_decision.confluence_win_prob_pct:.1f}%)."
+                f"{aw_dispatch.weather_title_vi} · Đã quét đa luồng {best_decision.universe_size} mã ({tot_m} Huyền thoại + {tot_f} Toán + All-Weather RSI2): "
+                f"Mũi nhọn giải ngân ngay là {best_decision.symbol} ({best_decision.master_score:.1f}/100 điểm · Hội tụ {best_decision.confluence_win_prob_pct:.1f}%)."
             )
         elif breadth20 >= 35.0:
-            badge = "ĐÈN VÀNG BẮN TỈA — ĐANG TÍCH LŨY, KIÊN NHẪN CHỜ ĐIỂM NỔ HỘI TỤ"
+            badge = "ĐÈN VÀNG BĂNG CHUYỀN — ĐANG RÌNH ĐIỂM NỔ QUAY VÒNG VỐN"
             advice = (
-                f"Đã quét đa luồng {best_decision.universe_size} mã ({tot_m} Huyền thoại & {tot_f} Công thức Toán): "
-                f"Mã dẫn đầu là {best_decision.symbol} ({best_decision.master_score:.1f}/100 · Hội tụ {best_decision.confluence_win_prob_pct:.1f}%) "
-                f"nhưng chưa đủ ngưỡng thắng áp đảo để giải ngân. Giữ nguyên {budget_vnd:,.0f}đ và canh vượt {best_decision.world_knowledge.darvas_box_top_vnd if best_decision.world_knowledge else best_decision.recommended_entry_vnd:,.0f}đ!"
+                f"Đã quét đa luồng {best_decision.universe_size} mã: Ứng viên số #1 là {best_decision.symbol} ({best_decision.master_score:.1f}/100 · Hội tụ {best_decision.confluence_win_prob_pct:.1f}%) "
+                f"— Robot đang rình khớp ngay khi dòng tiền xác nhận vượt {best_decision.world_knowledge.darvas_box_top_vnd if best_decision.world_knowledge else best_decision.recommended_entry_vnd:,.0f}đ!"
             )
         else:
-            badge = "ĐÈN ĐỎ BẢO VỆ TÚI TIỀN — HÔM NAY ĐỨNG NGOÀI 100%!"
+            badge = "CHẾ ĐỘ ĐA THỜI TIẾT SÀN ĐỎ — SĂN LÒ XO QUÁ BÁN RSI(2) & CỔ NGƯỢC DÒNG!"
             advice = (
-                f"Hiện chỉ có {breadth20:.0f}% cổ phiếu trên sàn giữ được xu hướng tăng. "
-                f"Theo kỷ luật của {tot_m} Huyền thoại thế giới: Khi thị trường chung suy yếu, đứng ngoài 100% giúp bảo toàn nguyên vẹn {budget_vnd:,.0f}đ để đón con sóng lớn kế tiếp!"
+                f"{aw_dispatch.weather_title_vi}: Không ủ tiền chết chờ sóng lớn! Robot chuyển sang chế độ Bắt Đáy Lò Xo Connors RSI(2) & Siêu Cổ Ngược Dòng "
+                f"(Đang rình sát #{best_decision.symbol} · {best_decision.master_score:.1f}/100đ) để tích tiểu thành đại liên tục."
             )
 
         state_ref = market_intel.state_store if market_intel is not None else None
@@ -1530,6 +1556,7 @@ class DeepMarketBrain:
                 days_held=approx_days,
                 rs_rating=rs_val,
                 sleeve_mode=h_sleeve,
+                market_breadth_pct=breadth20,
             )
             sell_advices.append(adv)
 

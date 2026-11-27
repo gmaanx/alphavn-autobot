@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from backend.core.models import Exchange
 from backend.core.vn_rules import BOARD_LOT_SIZE, ICT_TZ
+from backend.quant.all_weather_4season_engine import compute_rsi_fast
 from backend.quant.panel_ml_engine import GLOBAL_PANEL_STACKER
 
 
@@ -172,7 +173,7 @@ class BlackScholesCWSniperEngine:
         exch_map = {k: Exchange.HOSE for k in bars_by_symbol if k != "VNINDEX"}
         preds = GLOBAL_PANEL_STACKER.predict_universe_batch(bars_by_symbol, exch_map, vnindex_df=vnindex_df)
 
-        mother_stats: dict[str, tuple[float, float, bool, float, float]] = {}
+        mother_stats: dict[str, tuple[float, float, bool, float, float, float]] = {}
         for m_sym, m_df in bars_by_symbol.items():
             if m_sym == "VNINDEX" or len(m_df) < 35:
                 continue
@@ -181,11 +182,13 @@ class BlackScholesCWSniperEngine:
             rets = np.diff(np.log(np.maximum(1.0, mc[-32:])))
             hv = float(np.clip(np.std(rets) * math.sqrt(252.0), 0.20, 0.72)) if len(rets) >= 10 else 0.32
             ema20 = float(pd.Series(mc).ewm(span=20, adjust=False).mean().iloc[-1])
-            trend_ok = bool(s_px >= ema20 * 0.985)
+            ema100 = float(pd.Series(mc).ewm(span=100, adjust=False).mean().iloc[-1])
+            m_rsi2 = compute_rsi_fast(mc, 2)
+            trend_ok = bool(s_px >= ema20 * 0.985 or (m_rsi2 <= 19.0 and s_px >= ema100 * 0.88))
             p_m = preds.get(m_sym)
             m_win = p_m.calibrated_win_prob_pct if p_m else 54.0
             m_sup10 = p_m.super_surge_10pct_prob_pct if p_m else 28.0
-            mother_stats[m_sym.upper()] = (s_px, hv, trend_ok, m_win, m_sup10)
+            mother_stats[m_sym.upper()] = (s_px, hv, trend_ok, m_win, m_sup10, m_rsi2)
 
         raw_rows = self._fetch_live_cw_rows() if allow_network else []
         candidates: list[CoveredWarrantCandidate] = []
@@ -193,7 +196,7 @@ class BlackScholesCWSniperEngine:
 
         if not raw_rows and mother_stats:
             scanned_total = min(12, len(mother_stats) * 3)
-            for idx_fb, (m_sym, (s_px, hv, trend_ok, m_win, m_sup10)) in enumerate(list(mother_stats.items())[:4]):
+            for idx_fb, (m_sym, (s_px, hv, trend_ok, m_win, m_sup10, _)) in enumerate(list(mother_stats.items())[:4]):
                 k_rat = 4.0 if s_px >= 25_000 else 2.0
                 strike = round(s_px * 0.98 / 100.0) * 100.0
                 days_left = 95
@@ -294,7 +297,7 @@ class BlackScholesCWSniperEngine:
             m_tup = mother_stats.get(u_sym)
             if m_tup is None:
                 continue
-            s_px, hv, trend_ok, m_win, m_sup10 = m_tup
+            s_px, hv, trend_ok, m_win, m_sup10, m_rsi2 = m_tup
 
             fair_v, delta_v = _bs_call_warrant_fair(s_px, strike, days_left / 365.0, 0.045, hv, k_rat)
             fair_tom, _ = _bs_call_warrant_fair(s_px, strike, max(1, days_left - 1) / 365.0, 0.045, hv, k_rat)
@@ -324,17 +327,18 @@ class BlackScholesCWSniperEngine:
             rec_lots = max(1, min(15, afford_lots)) if afford_lots >= 1 else 1
             rec_qty = rec_lots * BOARD_LOT_SIZE
 
-            expected_mother_move = 0.068 if m_sup10 >= 45.0 else 0.055
+            expected_mother_move = 0.068 if (m_sup10 >= 45.0 or m_rsi2 <= 19.0) else 0.055
             est_cw_gain_ratio = min(0.55, max(0.22, expected_mother_move * e_gear - theta_pct * 4.0 / 100.0))
             tp_cw = round((cw_px * (1.0 + est_cw_gain_ratio)) / 10.0) * 10.0
             sl_cw = max(flr_px, round((cw_px * 0.885) / 10.0) * 10.0)
             gain_pct = (tp_cw - cw_px) / cw_px * 100.0
 
-            is_snipe = bool(trend_ok and m_win >= 52.5 and days_left >= 45 and spread_pct <= 3.8)
+            is_snipe = bool(trend_ok and (m_win >= 52.0 or m_rsi2 <= 19.0) and days_left >= 42 and spread_pct <= 4.0)
             grade: Literal["S_PLUS_SNIPE", "WATCH_READY", "AVOID_THETA_TRAP"] = (
                 "S_PLUS_SNIPE" if is_snipe else "WATCH_READY"
             )
             afford_bonus = 8.0 if lot_cost_100 <= max(cw_budget_vnd, 110_000.0) else 0.0
+            rsi_spring_bonus = 6.5 if m_rsi2 <= 19.0 else 0.0
             comp_sc = (
                 0.34 * m_win
                 + 0.24 * m_sup10
@@ -344,10 +348,12 @@ class BlackScholesCWSniperEngine:
                 - theta_pct * 8.0
                 + (7.5 if trend_ok else -6.0)
                 + afford_bonus
+                + rsi_spring_bonus
             )
 
+            rsi_tag = f" · Lò xo RSI(2)={m_rsi2:.1f}" if m_rsi2 <= 22.0 else ""
             rationale = (
-                f"Mẹ {u_sym} (Thắng {m_win:.1f}% · Nổ >10%: {m_sup10:.1f}%) · Đòn bẩy thực {e_gear:.2f}x · "
+                f"Mẹ {u_sym} (Thắng {m_win:.1f}% · Nổ >10%: {m_sup10:.1f}%{rsi_tag}) · Đòn bẩy thực {e_gear:.2f}x · "
                 f"Delta {delta_v:.2f} · Còn {days_left} ngày (Theta -{theta_pct:.2f}%/ngày) · "
                 f"1 Lô chẵn 100 CW chỉ {cw_px * 100.0:,.0f} đ ({issuer})."
             )
