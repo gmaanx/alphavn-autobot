@@ -371,30 +371,32 @@ class LiveAutoTradingBot:
 
             eff_budget = max(5_000.0, deployable_cash_today if deployable_cash_today >= 10_000.0 else portfolio.cash_vnd)
 
-            plan = self.deep_brain.build_beginner_autopilot_plan(
-                budget_vnd=eff_budget,
-                bars_by_symbol=bars_by_sym,
-                meta_by_symbol=meta_by_sym,
-                vnindex_df=vni_df,
-                current_holdings=portfolio.holdings,
-                risk_profile=self._risk_profile,
-                allow_odd_lot=True,
-                market_intel=self.market_intel,
-                enable_live_intel=True,
-                capital_pacing_mode_vi=pacing_mode_vi,
+            plan = await asyncio.to_thread(
+                self.deep_brain.build_beginner_autopilot_plan,
+                eff_budget,
+                bars_by_sym,
+                meta_by_sym,
+                vni_df,
+                portfolio.holdings,
+                self._risk_profile,
+                True,
+                self.market_intel,
+                True,
+                pacing_mode_vi,
             )
 
             held_now_set = {h.symbol.upper() for h in portfolio.holdings if h.total_qty > 0}
-            auto_rep = build_autonomous_execution_queue(
-                deployable_cash_vnd=deployable_cash_today,
-                current_nav_vnd=portfolio.nav_vnd,
-                goal_mode=self._goal_mode,
-                campaign=plan.campaign_1m,
-                barbell=plan.barbell_plan,
-                best_pick=plan.best_pick,
-                held_symbols=held_now_set,
-                bars_by_symbol=bars_by_sym,
-                vnindex_df=vni_df,
+            auto_rep = await asyncio.to_thread(
+                build_autonomous_execution_queue,
+                deployable_cash_today,
+                portfolio.nav_vnd,
+                self._goal_mode,
+                plan.campaign_1m,
+                plan.barbell_plan,
+                plan.best_pick,
+                held_now_set,
+                bars_by_sym,
+                vni_df,
             )
             self._last_queue_preview = [c.model_dump(mode="json") for c in auto_rep.execution_queue[:4]]
 
