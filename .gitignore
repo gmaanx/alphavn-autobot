@@ -12,4 +12,5 @@ storage/*.sqlite3
 storage/*.sqlite3-*
 storage/*.duckdb
 storage/*.duckdb.*
+storage/*.joblib
 *.log

@@ -172,6 +172,19 @@ def test_500k_micro_budget_world_masters_autopilot_and_sell_advisor(tmp_path: Pa
         assert "CW_BLACK_SCHOLES" in apex_tel["meta_rl_engine_weights"]
         assert camp_json["cw_sniper_report"]["watchlist"][0]["implied_vol_pct"] > 0
 
+        v22_res = client.get("/api/v22/topup-advisor")
+        assert v22_res.status_code == 200
+        v22_bundle = v22_res.json()["bundle"]
+        assert v22_bundle["calibration_1000"]["cases_scanned"] >= 1
+        assert v22_bundle["calibration_1000"]["sniper_gate_win_rate_pct"] > 0
+        assert v22_bundle["topup_plan"]["urgency_code"] in (
+            "DIAMOND_TOPUP_NOW",
+            "GOLD_OPTIONAL_TOPUP",
+            "HOLD_NO_TOPUP",
+        )
+        if v22_bundle["topup_plan"]["should_topup_now"]:
+            assert v22_bundle["topup_plan"]["max_topup_vnd"] >= v22_bundle["topup_plan"]["min_topup_vnd"]
+
         sell_unsettled = client.post(
             "/api/advisor/sell-check",
             json={"symbol": "HPG", "buy_price_vnd": 20_000.0, "quantity": 20, "days_held": 1},

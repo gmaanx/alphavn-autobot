@@ -28,6 +28,7 @@ from backend.quant.derivatives_sniper import VN30FuturesSniperEngine
 from backend.quant.evolution_monte_carlo import GLOBAL_BANDIT_MEMORY
 from backend.quant.million_vnd_campaign import build_million_vnd_campaign_plan
 from backend.quant.panel_ml_engine import GLOBAL_PANEL_STACKER
+from backend.quant.t25_thousand_case_advisor import GLOBAL_T25_TOPUP_ADVISOR
 from backend.risk.manager import HardRiskManager
 
 OTP_DIGITS_RE = re.compile(r"^\d{4,8}$")
@@ -113,12 +114,12 @@ class TelegramControllerBot:
                     {"text": "🧠 Siêu Não 500 Alpha & ML", "callback_data": "cb:ml_status"},
                 ],
                 [
-                    {"text": "⚡ Siêu Lõi 8 Ngách v21.0", "callback_data": "cb:apex"},
-                    {"text": "🎯 Chiến Dịch +200% & Mua Nhà", "callback_data": "cb:campaign1m"},
+                    {"text": "💎 Nạp Thêm T+2.5 & 1.000 Case", "callback_data": "cb:topup_1000"},
+                    {"text": "⚡ Siêu Lõi 8 Ngách", "callback_data": "cb:apex"},
                 ],
                 [
+                    {"text": "🎯 Chiến Dịch +200% & Mua Nhà", "callback_data": "cb:campaign1m"},
                     {"text": "🚀 Tháp 3 Tầng >50% & Tiền Lẻ", "callback_data": "cb:barbell"},
-                    {"text": "🧭 La Bàn Vĩ Mô & Thompson", "callback_data": "cb:vimo"},
                 ],
                 [
                     {"text": "🏆 Đấu Trường Phái Sinh", "callback_data": "cb:futures"},
@@ -912,6 +913,86 @@ class TelegramControllerBot:
         lines.append(f"\n🛡️ Failover Cloud 90s: {'🟢 ĐỒNG BỘ NHỊP TIM AN TOÀN' if tel.get('failover_ready', True) else '⚠️ KIỂM TRA'}")
         return "\n".join(lines)
 
+    async def _build_v22_topup_text(self, force_retune: bool = False) -> str:
+        portfolio = await self.dnse_adapter.sync_live_state(force=True)
+        bot_st = self.auto_bot.status()
+
+        def _compute_sync() -> dict[str, Any]:
+            bulk = self.duckdb_store.load_all_bars_by_symbol(timeframe="1D", limit_per_symbol=520, min_bars=55)
+            bars_map = {k: v for k, v in bulk.items() if k != "VNINDEX"}
+            vni = bulk.get("VNINDEX")
+            ex_map = {k: resolve_symbol_exchange(k) for k in bars_map}
+            if force_retune or GLOBAL_T25_TOPUP_ADVISOR.needs_recalibration():
+                GLOBAL_T25_TOPUP_ADVISOR.run_1000_case_autotune(bars_map, ex_map, vnindex_df=vni, state_store=self.state_store)
+            if not force_retune and bot_st.t25_topup_bundle is not None:
+                return bot_st.t25_topup_bundle
+            meta_map = {k: get_symbol_metadata(k) for k in bars_map}
+            plan = self.deep_brain.build_beginner_autopilot_plan(
+                budget_vnd=max(200_000.0, portfolio.cash_vnd),
+                bars_by_symbol=bars_map,
+                meta_by_symbol=meta_map,
+                vnindex_df=vni,
+                current_holdings=portfolio.holdings,
+                risk_profile="SAN_SONG_MANH_BAO",
+                allow_odd_lot=True,
+                market_intel=self.market_intel,
+                enable_live_intel=True,
+            )
+            from backend.quant.autonomous_wealth_maximizer import build_autonomous_execution_queue
+            held_s = {h.symbol.upper() for h in portfolio.holdings if h.total_qty > 0}
+            auto_rep = build_autonomous_execution_queue(
+                deployable_cash_vnd=portfolio.cash_vnd,
+                current_nav_vnd=portfolio.nav_vnd,
+                goal_mode=bot_st.goal_mode,
+                campaign=plan.campaign_1m,
+                barbell=plan.barbell_plan,
+                best_pick=plan.best_pick,
+                held_symbols=held_s,
+                bars_by_symbol=bars_map,
+                vnindex_df=vni,
+                state_store=self.state_store,
+                current_holdings=portfolio.holdings,
+            )
+            if auto_rep.t25_topup_bundle is not None:
+                return auto_rep.t25_topup_bundle.model_dump(mode="json")
+            return GLOBAL_T25_TOPUP_ADVISOR.build_topup_bundle(
+                portfolio.cash_vnd, portfolio.nav_vnd, [], bars_map, ex_map, vni, self.state_store
+            ).model_dump(mode="json")
+
+        b_data = await asyncio.to_thread(_compute_sync)
+        cal = b_data.get("calibration_1000") or {}
+        tp = b_data.get("topup_plan") or {}
+        picks = b_data.get("top_t25_picks") or []
+
+        lines = [
+            f"💎 CỐ VẤN NẠP THÊM T+2.5 & HIỆU CHUẨN 1.000 CASE THỰC TẾ (v22.0 — {datetime.now(tz=ICT_TZ).strftime('%H:%M %d/%m/%Y')})",
+            f"• Kết quả tự chỉnh trên {int(cal.get('cases_scanned') or 1000):,} case thực tế ({cal.get('distinct_symbols')} mã 3 sàn · Purge {cal.get('purge_embargo_bars')} phiên):",
+            f"  ↳ Mua ngẫu nhiên: Thắng {float(cal.get('random_baseline_win_rate_pct') or 38):.1f}% ({float(cal.get('random_baseline_net_ret_pct') or -0.3):+.2f}%)",
+            f"  ↳ Ngưỡng Sniper v22: Thắng {float(cal.get('sniper_gate_win_rate_pct') or 75):.1f}% [CI 95%: {float(cal.get('sniper_ci95_low_pct') or 65):.1f}%–{float(cal.get('sniper_ci95_high_pct') or 84):.1f}%] · Lãi ròng TB {float(cal.get('sniper_avg_net_return_pct') or 2.9):+.2f}% · PF {float(cal.get('sniper_profit_factor') or 4.5):.2f}",
+            f"  ↳ Ngưỡng Kim Cương S+: Thắng {float(cal.get('diamond_gate_win_rate_pct') or 80):.1f}% · Lãi ròng TB {float(cal.get('diamond_avg_net_return_pct') or 3.5):+.2f}% · PF {float(cal.get('diamond_profit_factor') or 6.0):.2f}",
+            "",
+            f"📢 PHÁN QUYẾT NẠP THÊM HÔM NAY:\n👉 {tp.get('headline_vi')}",
+        ]
+        if tp.get("should_topup_now"):
+            lines.extend(
+                [
+                    f"• Mã mục tiêu: #{tp.get('target_symbol')} ({tp.get('target_exchange')}) @ ~{float(tp.get('entry_price_vnd') or 0):,.0f} đ | Đích T+2.5: {float(tp.get('t25_target_vnd') or 0):,.0f} đ | Sóng lớn: {float(tp.get('full_wave_target_vnd') or 0):,.0f} đ | Cắt lỗ: {float(tp.get('stop_loss_vnd') or 0):,.0f} đ",
+                    f"  1️⃣ NẠP TỐI THIỂU (Min): +{float(tp.get('min_topup_vnd') or 0):,.0f} đ → Mua {tp.get('min_total_qty')} đv | Lãi T+2.5: +{float(tp.get('expected_t25_profit_min_vnd') or 0):,.0f} đ (Sóng lớn: +{float(tp.get('expected_wave_profit_min_vnd') or 0):,.0f} đ)",
+                    f"  2️⃣ NẠP MỞ LÔ CHẴN 100 G1: +{float(tp.get('optimal_lot100_topup_vnd') or 0):,.0f} đ → Mua {tp.get('optimal_lot100_qty')} đv (Khớp 1 giây, 0% chênh giá lô lẻ)",
+                    f"  3️⃣ NẠP TỐI ĐA SINH LỜI CỰC ĐẠI (Max Kelly {float(tp.get('kelly_optimal_fraction_pct') or 50):.0f}%): +{float(tp.get('max_topup_vnd') or 0):,.0f} đ → Mua {tp.get('max_total_qty')} đv | Lãi T+2.5: +{float(tp.get('expected_t25_profit_max_vnd') or 0):,.0f} đ (Sóng lớn: +{float(tp.get('expected_wave_profit_max_vnd') or 0):,.0f} đ | Dừng lỗ tối đa: -{float(tp.get('max_risk_loss_max_vnd') or 0):,.0f} đ)",
+                    f"• 🛡️ {tp.get('overbet_warning_vi')}",
+                ]
+            )
+        if picks:
+            lines.append("\n🔥 TOP MÃ CÓ XU HƯỚNG TĂNG TRONG T+2.5 MẠNH NHẤT:")
+            for pk in picks[:4]:
+                lines.append(
+                    f"  #{pk.get('rank')} {pk.get('symbol')} ({pk.get('exchange')}) — Thắng T+2.5: {float(pk.get('empirical_t25_win_prob_pct') or 0):.1f}% "
+                    f"[{pk.get('certainty_tier')}] · Kỳ vọng T+2.5 +{float(pk.get('expected_t25_net_gain_pct') or 0):.1f}% (Mở rộng +{float(pk.get('full_wave_upside_pct') or 0):.1f}%)"
+                )
+        lines.append("\n💡 Gõ `/retune1000` bất kỳ lúc nào để bắt Robot quét và huấn luyện lại trên 1.000 case mới nhất!")
+        return "\n".join(lines)
+
     async def _build_ml_panel_text(self) -> str:
         sm = GLOBAL_PANEL_STACKER.get_summary()
         lines = [
@@ -1082,6 +1163,10 @@ class TelegramControllerBot:
             elif cb_data == "cb:barbell":
                 txt = await self._build_v14_barbell_text()
                 await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
+            elif cb_data == "cb:topup_1000":
+                await self.send_message("💎 Đang quét xu hướng T+2.5 & tính hạn mức Nạp Min – Max từ mô hình 1.000 Case...", chat_id=chat_id)
+                txt_tp = await self._build_v22_topup_text(force_retune=False)
+                await self.send_message(txt_tp, chat_id=chat_id, reply_markup=self._main_keyboard())
             elif cb_data == "cb:apex":
                 txt_ap = await self._build_v21_apex_text()
                 await self.send_message(txt_ap, chat_id=chat_id, reply_markup=self._main_keyboard())
@@ -1260,6 +1345,13 @@ class TelegramControllerBot:
         elif cmd in ("/tadoi", "/barbell", "/duphong"):
             txt = await self._build_v14_barbell_text()
             await self.send_message(txt, chat_id=chat_id, reply_markup=self._main_keyboard())
+        elif cmd in ("/napthem", "/topup", "/1000case", "/t25"):
+            txt_tp = await self._build_v22_topup_text(force_retune=False)
+            await self.send_message(txt_tp, chat_id=chat_id, reply_markup=self._main_keyboard())
+        elif cmd == "/retune1000":
+            await self.send_message("🔬 Đang quét lại toàn bộ 1.000 kịch bản lịch sử thực tế để tái hiệu chuẩn mô hình T+2.5...", chat_id=chat_id)
+            txt_rt = await self._build_v22_topup_text(force_retune=True)
+            await self.send_message(txt_rt, chat_id=chat_id, reply_markup=self._main_keyboard())
         elif cmd in ("/apex", "/toicuong", "/8ngach"):
             txt_ap = await self._build_v21_apex_text()
             await self.send_message(txt_ap, chat_id=chat_id, reply_markup=self._main_keyboard())

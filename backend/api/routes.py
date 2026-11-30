@@ -58,6 +58,7 @@ from backend.quant.features import compute_causal_indicators
 from backend.quant.million_vnd_campaign import build_million_vnd_campaign_plan
 from backend.quant.panel_ml_engine import GLOBAL_PANEL_STACKER
 from backend.quant.signals import AlphaSignal, EnsembleSignalEngine
+from backend.quant.t25_thousand_case_advisor import GLOBAL_T25_TOPUP_ADVISOR
 from backend.quant.world_knowledge import evaluate_when_to_sell_position
 from backend.risk.manager import HardRiskManager, RiskConfig
 
@@ -532,6 +533,89 @@ def build_api_router(container: TerminalContainer) -> APIRouter:
             "autobot": container.auto_bot.status().model_dump(mode="json"),
             "apex_telemetry": tel,
         }
+
+    @router.get("/api/v22/topup-advisor")
+    async def get_v22_topup_advisor() -> dict[str, Any]:
+        st = container.auto_bot.status()
+        if st.t25_topup_bundle is not None:
+            return {
+                "autobot": st.model_dump(mode="json"),
+                "bundle": st.t25_topup_bundle,
+            }
+        port = await container.get_active_portfolio()
+        bulk = container.duckdb_store.load_all_bars_by_symbol(timeframe="1D", limit_per_symbol=320, min_bars=40)
+        bars_map = {k: v for k, v in bulk.items() if k != "VNINDEX"}
+        for u_sym in container.settings.default_universe:
+            if u_sym != "VNINDEX" and u_sym not in bars_map:
+                df_u = container.data_service.ensure_symbol_history(u_sym, timeframe="1D", min_bars=60)
+                if len(df_u) >= 40:
+                    bars_map[u_sym] = df_u
+        vni_df = bulk.get("VNINDEX")
+        if vni_df is None or len(vni_df) < 40:
+            vni_df = container.data_service.ensure_symbol_history("VNINDEX", timeframe="1D", min_bars=60)
+        ex_map = {k: resolve_symbol_exchange(k) for k in bars_map}
+        meta_map = {k: get_symbol_metadata(k) for k in bars_map}
+        eff_b = max(200_000.0, port.cash_vnd)
+        plan = await asyncio.to_thread(
+            container.deep_brain.build_beginner_autopilot_plan,
+            eff_b,
+            bars_map,
+            meta_map,
+            vni_df,
+            port.holdings,
+            "SAN_SONG_MANH_BAO",
+            True,
+            container.market_intel if container.is_live_broker_active() else None,
+            container.is_live_broker_active(),
+            "Quét 1.000 Case T+2.5 & Cố Vấn Nạp Thêm",
+        )
+        from backend.quant.autonomous_wealth_maximizer import build_autonomous_execution_queue
+        held_s = {h.symbol.upper() for h in port.holdings if h.total_qty > 0}
+        auto_rep = await asyncio.to_thread(
+            build_autonomous_execution_queue,
+            port.cash_vnd,
+            port.nav_vnd,
+            st.goal_mode,
+            plan.campaign_1m,
+            plan.barbell_plan,
+            plan.best_pick,
+            held_s,
+            bars_map,
+            vni_df,
+            None,
+            container.state_store,
+            port.holdings,
+            0.0,
+            False,
+        )
+        b_dump = (
+            auto_rep.t25_topup_bundle.model_dump(mode="json")
+            if auto_rep.t25_topup_bundle is not None
+            else GLOBAL_T25_TOPUP_ADVISOR.build_topup_bundle(
+                port.cash_vnd, port.nav_vnd, [], bars_map, ex_map, vni_df, container.state_store
+            ).model_dump(mode="json")
+        )
+        container.auto_bot._last_topup_bundle = b_dump
+        return {
+            "autobot": container.auto_bot.status().model_dump(mode="json"),
+            "bundle": b_dump,
+        }
+
+    @router.post("/api/v22/retune-1000-cases")
+    async def retune_v22_thousand_cases() -> dict[str, Any]:
+        bulk = container.duckdb_store.load_all_bars_by_symbol(timeframe="1D", limit_per_symbol=520, min_bars=55)
+        bars_map = {k: v for k, v in bulk.items() if k != "VNINDEX"}
+        vni_df = bulk.get("VNINDEX")
+        ex_map = {k: resolve_symbol_exchange(k) for k in bars_map}
+        rep = await asyncio.to_thread(
+            GLOBAL_T25_TOPUP_ADVISOR.run_1000_case_autotune,
+            bars_map,
+            ex_map,
+            vni_df,
+            container.state_store,
+        )
+        container.auto_bot._last_topup_bundle = None
+        return {"calibration_1000": rep.model_dump(mode="json")}
 
     @router.get("/api/dnse/stop-orders")
     async def list_dnse_stop_orders() -> dict[str, Any]:

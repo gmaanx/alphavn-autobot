@@ -61,6 +61,12 @@ PANEL_FEATURE_COLS: list[str] = [
     "cs_rank_money_flow",
     "cs_rank_squeeze",
     "cs_rank_rs_vni",
+    "rsi_2_norm",
+    "dist_ema100",
+    "anti_chase_score",
+    "mkt_breadth_ema20",
+    "mkt_avg_rsi2",
+    "mkt_breadth_chg3",
 ]
 
 
@@ -216,6 +222,15 @@ def _extract_single_symbol_frame(
     rsi14 = 100.0 - (100.0 / (1.0 + gain / loss))
     rsi_14_centered = (rsi14 - 50.0) / 50.0
 
+    gain2 = delta.clip(lower=0.0).ewm(alpha=0.5, min_periods=2, adjust=False).mean()
+    loss2 = (-delta).clip(lower=0.0).ewm(alpha=0.5, min_periods=2, adjust=False).mean() + eps
+    rsi2 = 100.0 - (100.0 / (1.0 + gain2 / loss2))
+    rsi_2_norm = (rsi2 - 50.0) / 50.0
+
+    ema100 = pd.Series(_ema_vec(c.to_numpy(dtype=float), 100), index=wdf.index)
+    dist_ema100 = ((c - ema100) / (ema100 + eps)).clip(-0.5, 0.8)
+    anti_chase_score = (-ret_3d).clip(-0.25, 0.15)
+
     net_14 = (c - c.shift(14)).abs()
     path_14 = c.diff().abs().rolling(14, min_periods=7).sum() + eps
     efficiency_14 = (net_14 / path_14).clip(0.0, 1.0) * np.sign(c - c.shift(14))
@@ -282,6 +297,9 @@ def _extract_single_symbol_frame(
             "excess_vni_20d": excess_vni_20d,
             "vni_ret_5d": vni_r5,
             "vni_above_ema20": vni_abv,
+            "rsi_2_norm": rsi_2_norm,
+            "dist_ema100": dist_ema100,
+            "anti_chase_score": anti_chase_score,
             "money_flow_raw": clv_5d * rel_vol_20,
         }
     )
@@ -382,6 +400,9 @@ def _attach_cross_sectional_ranks(panel: pd.DataFrame) -> pd.DataFrame:
     panel["cs_rank_money_flow"] = grp["money_flow_raw"].rank(pct=True).fillna(0.5)
     panel["cs_rank_squeeze"] = (1.0 - grp["gk_squeeze_5_25"].rank(pct=True)).fillna(0.5)
     panel["cs_rank_rs_vni"] = grp["excess_vni_20d"].rank(pct=True).fillna(0.5)
+    panel["mkt_breadth_ema20"] = grp["ema20_dist_atr"].transform(lambda s: (s > 0).mean()).fillna(0.5)
+    panel["mkt_avg_rsi2"] = grp["rsi_2_norm"].transform("mean").fillna(0.0)
+    panel["mkt_breadth_chg3"] = panel.groupby("symbol")["mkt_breadth_ema20"].diff(3).fillna(0.0)
     return panel
 
 
@@ -389,7 +410,7 @@ class CrossSectionalPanelStacker:
     def __init__(self, artifact_path: Path | None = None) -> None:
         default_dir = Path(__file__).resolve().parent.parent.parent / "storage"
         default_dir.mkdir(parents=True, exist_ok=True)
-        self.artifact_path = artifact_path or (default_dir / "alphavn_panel_qlib_v12.joblib")
+        self.artifact_path = artifact_path or (default_dir / "alphavn_panel_qlib_v22.joblib")
         self._lock = threading.Lock()
         self._bundle: dict[str, Any] | None = None
         self._summary: PanelMLTrainingSummary = PanelMLTrainingSummary(artifact_path=str(self.artifact_path))
@@ -520,35 +541,38 @@ class CrossSectionalPanelStacker:
         te_moon_mask = te_df["y_moonshot_50pct"].notna().to_numpy()
         y_te_moon = te_df.loc[te_moon_mask, "y_moonshot_50pct"].astype(int).to_numpy() if int(np.sum(te_moon_mask)) >= 20 else y_te_sup10
 
-        log_clf = LogisticRegression(C=0.4, class_weight="balanced", max_iter=300, random_state=42)
+        leaf_sz = min(45, max(15, len(tr_df) // 30))
+        lgb_child = min(130, max(20, len(tr_df) // 25))
+        log_clf = LogisticRegression(C=0.20, class_weight="balanced", max_iter=300, random_state=42)
         lgbm_clf = LGBMClassifier(
-            n_estimators=160,
-            learning_rate=0.045,
-            num_leaves=23,
-            max_depth=5,
-            min_child_samples=35,
-            subsample=0.80,
+            n_estimators=105,
+            learning_rate=0.035,
+            num_leaves=9,
+            max_depth=4,
+            min_child_samples=lgb_child,
+            subsample=0.78,
             subsample_freq=1,
-            colsample_bytree=0.75,
-            reg_alpha=1.0,
-            reg_lambda=2.0,
+            colsample_bytree=0.70,
+            reg_alpha=2.2,
+            reg_lambda=4.0,
             class_weight="balanced",
             random_state=42,
             n_jobs=2,
             verbosity=-1,
         )
         hgb_clf = HistGradientBoostingClassifier(
-            max_iter=140,
-            learning_rate=0.045,
-            max_leaf_nodes=23,
-            min_samples_leaf=35,
-            l2_regularization=2.0,
+            max_iter=105,
+            learning_rate=0.035,
+            max_leaf_nodes=11,
+            min_samples_leaf=lgb_child,
+            l2_regularization=3.5,
             random_state=42,
         )
         et_clf = ExtraTreesClassifier(
-            n_estimators=110,
-            max_depth=9,
-            min_samples_leaf=25,
+            n_estimators=150,
+            max_depth=8,
+            min_samples_leaf=leaf_sz,
+            max_features="sqrt",
             class_weight="balanced",
             random_state=42,
             n_jobs=2,
@@ -640,7 +664,7 @@ class CrossSectionalPanelStacker:
         p_cal_spr = spr_lgbm.predict_proba(x_cal)[:, 1]
 
         base_cal_list = [p_cal_log, p_cal_lgb, p_cal_hgb, p_cal_et, p_cal_exp, p_cal_spr]
-        prior_weights = np.array([0.06, 0.34, 0.32, 0.12, 0.10, 0.06], dtype=float)
+        prior_weights = np.array([0.12, 0.16, 0.16, 0.38, 0.10, 0.08], dtype=float)
         if len(np.unique(y_cal_win)) >= 2:
             skill_scores = []
             for idx_m, cand_p in enumerate(base_cal_list):
@@ -841,6 +865,9 @@ class CrossSectionalPanelStacker:
         snap_df["cs_rank_money_flow"] = snap_df["money_flow_raw"].rank(pct=True).fillna(0.5)
         snap_df["cs_rank_squeeze"] = (1.0 - snap_df["gk_squeeze_5_25"].rank(pct=True)).fillna(0.5)
         snap_df["cs_rank_rs_vni"] = snap_df["excess_vni_20d"].rank(pct=True).fillna(0.5)
+        snap_df["mkt_breadth_ema20"] = float((snap_df["ema20_dist_atr"] > 0).mean())
+        snap_df["mkt_avg_rsi2"] = float(snap_df["rsi_2_norm"].mean())
+        snap_df["mkt_breadth_chg3"] = 0.0
 
         out: dict[str, PanelMLStockPrediction] = {}
         bundle = self._bundle

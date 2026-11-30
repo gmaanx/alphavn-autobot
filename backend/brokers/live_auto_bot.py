@@ -40,6 +40,7 @@ from backend.quant.barbell_65_35_engine import SleeveCode, load_holding_sleeve_m
 from backend.quant.deep_brain import DeepMarketBrain, RiskProfileType
 from backend.quant.panel_ml_engine import GLOBAL_PANEL_STACKER
 from backend.quant.signals import EnsembleSignalEngine
+from backend.quant.t25_thousand_case_advisor import GLOBAL_T25_TOPUP_ADVISOR
 from backend.risk.manager import HardRiskManager
 
 SESSION_LABELS_VI: dict[MarketSession, str] = {
@@ -73,6 +74,7 @@ class LiveAutoBotStatus(BaseModel):
     last_action_vi: str = "Robot AI đã sẵn sàng trực chiến 24/7."
     autonomous_queue_preview: list[dict[str, Any]] = []
     apex_telemetry: dict[str, Any] | None = None
+    t25_topup_bundle: dict[str, Any] | None = None
 
 
 class LiveAutoTradingBot:
@@ -121,8 +123,9 @@ class LiveAutoTradingBot:
         self._last_market_badge_vi: str = ""
         self._last_queue_preview: list[dict[str, Any]] = []
         self._last_apex_telemetry: dict[str, Any] | None = None
+        self._last_topup_bundle: dict[str, Any] | None = None
         self._last_action_vi: str = (
-            f"Đang bật Siêu Lõi Tối Giản Tối Cường v21.0 [{GOAL_LABELS_VI[self._goal_mode]}] — Keep-Alive 15s + 8 Ngách Tinh Hoa tự trị 100%."
+            f"Đang bật Siêu Lõi Tối Giản Tối Cường v22.0 [{GOAL_LABELS_VI[self._goal_mode]}] — Hiệu chuẩn 1.000 Case T+2.5 + Cố Vấn Nạp Min/Max!"
             if default_on
             else "Robot tự động đang tắt."
         )
@@ -180,6 +183,7 @@ class LiveAutoTradingBot:
             last_action_vi=self._last_action_vi,
             autonomous_queue_preview=self._last_queue_preview,
             apex_telemetry=self._last_apex_telemetry,
+            t25_topup_bundle=self._last_topup_bundle,
         )
 
     async def set_goal_mode(self, goal_mode: AutonomousGoalMode) -> LiveAutoBotStatus:
@@ -351,6 +355,8 @@ class LiveAutoTradingBot:
             if sess == MarketSession.POST_CLOSE and now_ict.hour >= 15 and GLOBAL_PANEL_STACKER.needs_daily_retrain():
                 ex_map = {k: meta_by_sym.get(k, (resolve_symbol_exchange(k), k, ""))[0] for k in bars_by_sym}
                 await asyncio.to_thread(GLOBAL_PANEL_STACKER.train_on_panel, bars_by_sym, ex_map, vni_df)
+                if GLOBAL_T25_TOPUP_ADVISOR.needs_recalibration():
+                    await asyncio.to_thread(GLOBAL_T25_TOPUP_ADVISOR.run_1000_case_autotune, bars_by_sym, ex_map, vni_df, self.state_store)
 
             seen_today_ids: set[str] = set()
             today_bought_vnd = 0.0
@@ -411,6 +417,34 @@ class LiveAutoTradingBot:
             )
             self._last_queue_preview = [c.model_dump(mode="json") for c in auto_rep.execution_queue[:4]]
             self._last_apex_telemetry = auto_rep.apex_telemetry.model_dump(mode="json") if auto_rep.apex_telemetry else None
+            self._last_topup_bundle = auto_rep.t25_topup_bundle.model_dump(mode="json") if auto_rep.t25_topup_bundle else None
+
+            if (
+                self.settings.live_trading_enabled
+                and auto_rep.t25_topup_bundle is not None
+                and auto_rep.t25_topup_bundle.topup_plan.should_topup_now
+                and auto_rep.t25_topup_bundle.topup_plan.urgency_code == "DIAMOND_TOPUP_NOW"
+                and sess in (MarketSession.PRE_OPEN, MarketSession.ATO, MarketSession.MORNING_CONTINUOUS, MarketSession.LUNCH_BREAK, MarketSession.AFTERNOON_CONTINUOUS)
+            ):
+                tp_pl = auto_rep.t25_topup_bundle.topup_plan
+                kv_alert_k = f"v22_topup_alert_{tp_pl.target_symbol}"
+                last_alert_raw = self.state_store.get_kv(kv_alert_k)
+                last_alert_ts = float(last_alert_raw) if (last_alert_raw and last_alert_raw.replace(".", "", 1).isdigit()) else 0.0
+                if (now_ict.timestamp() - last_alert_ts) >= 14_400.0:
+                    self.state_store.set_kv(kv_alert_k, str(round(now_ict.timestamp(), 1)))
+                    await self.alert_client.send_raw(
+                        title=f"💎 TÍN HIỆU NẠP ĐÁNH LỚN T+2.5: #{tp_pl.target_symbol} ({tp_pl.empirical_t25_win_prob_pct:.1f}%)",
+                        body=(
+                            f"• Mã chuẩn KIM CƯƠNG S+ (đối chứng 1.000 case thực tế): {tp_pl.target_symbol} ({tp_pl.target_exchange}) @ {tp_pl.entry_price_vnd:,.0f} đ\n"
+                            f"• Tiền mặt sẵn có: {tp_pl.current_cash_vnd:,.0f} đ (Chưa đủ mở trọn lô tối ưu)\n"
+                            f"• NẠP TỐI THIỂU (Min): +{tp_pl.min_topup_vnd:,.0f} đ → Mua {tp_pl.min_total_qty} đv (Lãi T+2.5 kỳ vọng +{tp_pl.expected_t25_profit_min_vnd:,.0f} đ | Sóng lớn +{tp_pl.expected_wave_profit_min_vnd:,.0f} đ)\n"
+                            f"• NẠP MỞ LÔ CHẴN 100 G1: +{tp_pl.optimal_lot100_topup_vnd:,.0f} đ (Khớp 1 giây bảng chính)\n"
+                            f"• NẠP TỐI ĐA SINH LỜI CỰC ĐẠI (Max Kelly): +{tp_pl.max_topup_vnd:,.0f} đ → Mua {tp_pl.max_total_qty} đv (Lãi T+2.5 kỳ vọng +{tp_pl.expected_t25_profit_max_vnd:,.0f} đ | Sóng lớn +{tp_pl.expected_wave_profit_max_vnd:,.0f} đ | Dừng lỗ bảo vệ tối đa -{tp_pl.max_risk_loss_max_vnd:,.0f} đ)"
+                        ),
+                        priority="high",
+                        tags=["gem", tp_pl.target_symbol.lower()],
+                        category="SMART_TOPUP_ADVISOR",
+                    )
 
             self._scan_count += 1
             self._last_scan_at = now_ict
@@ -679,6 +713,7 @@ class LiveAutoTradingBot:
                 )
                 self._last_queue_preview = [c.model_dump(mode="json") for c in auto_rep.execution_queue[:4]]
                 self._last_apex_telemetry = auto_rep.apex_telemetry.model_dump(mode="json") if auto_rep.apex_telemetry else None
+                self._last_topup_bundle = auto_rep.t25_topup_bundle.model_dump(mode="json") if auto_rep.t25_topup_bundle else None
 
                 has_pending_buy = any(
                     o.status == OrderStatus.PENDING and o.side == OrderSide.BUY for o in live_orders

@@ -84,6 +84,127 @@ export interface ApexOmniscientTelemetry {
   summary_vi: string;
 }
 
+export interface HistoricalCaseSample {
+  symbol: string;
+  exchange: string;
+  trade_date: string;
+  entry_price_vnd: number;
+  predicted_t25_prob_pct: number;
+  realized_t25_net_pct: number;
+  peak_t25_pct: number;
+  won_t25: boolean;
+}
+
+export interface SlicePerformanceItem {
+  slice_name: string;
+  sample_count: number;
+  sniper_win_rate_pct: number;
+  avg_net_return_pct: number;
+  profit_factor: number;
+}
+
+export interface ThousandCaseCalibrationReport {
+  calibrated_at_iso: string;
+  cases_scanned: number;
+  total_oos_pool_rows: number;
+  distinct_symbols: number;
+  missing_feature_rate_pct: number;
+  purge_embargo_bars: number;
+  random_baseline_win_rate_pct: number;
+  random_baseline_net_ret_pct: number;
+  logistic_baseline_auc: number;
+  ensemble_oos_auc: number;
+  ensemble_oos_pr_auc: number;
+  ensemble_oos_f1: number;
+  ensemble_oos_brier: number;
+  sniper_gate_win_rate_pct: number;
+  sniper_ci95_low_pct: number;
+  sniper_ci95_high_pct: number;
+  sniper_avg_net_return_pct: number;
+  sniper_profit_factor: number;
+  diamond_gate_win_rate_pct: number;
+  diamond_avg_net_return_pct: number;
+  diamond_profit_factor: number;
+  confusion_tp: number;
+  confusion_fp: number;
+  confusion_tn: number;
+  confusion_fn: number;
+  learned_ensemble_weights: Record<string, number>;
+  learned_sniper_raw_threshold: number;
+  learned_diamond_raw_threshold: number;
+  learned_tp_atr_mult: number;
+  learned_sl_atr_mult: number;
+  learned_anti_chase_3d_max_pct: number;
+  slice_metrics: SlicePerformanceItem[];
+  verified_case_samples: HistoricalCaseSample[];
+  summary_vi: string;
+}
+
+export interface T25HighConvictionPick {
+  rank: number;
+  symbol: string;
+  underlying_symbol: string;
+  asset_kind: "EQUITY" | "COVERED_WARRANT";
+  exchange: string;
+  certainty_tier: "DIAMOND_S_PLUS" | "GOLD_A_PLUS" | "WATCH_ONLY";
+  certainty_badge_vi: string;
+  empirical_t25_win_prob_pct: number;
+  conformal_lower_90_pct: number;
+  expected_t25_net_gain_pct: number;
+  full_wave_upside_pct: number;
+  stop_loss_risk_pct: number;
+  entry_price_vnd: number;
+  t25_target_price_vnd: number;
+  full_wave_target_vnd: number;
+  stop_loss_vnd: number;
+  bullish_legends_count: number;
+  total_legends: number;
+  bullish_math_count: number;
+  total_math_formulas: number;
+  kelly_log_growth_g_star_pct: number;
+  chase_3d_pct: number;
+  adtv_20d_billion_vnd: number;
+  rationale_vi: string;
+}
+
+export interface SmartTopUpRecommendation {
+  should_topup_now: boolean;
+  urgency_code: "DIAMOND_TOPUP_NOW" | "GOLD_OPTIONAL_TOPUP" | "HOLD_NO_TOPUP";
+  headline_vi: string;
+  target_symbol: string;
+  target_asset_kind: "EQUITY" | "COVERED_WARRANT";
+  target_exchange: string;
+  empirical_t25_win_prob_pct: number;
+  current_cash_vnd: number;
+  current_nav_vnd: number;
+  entry_price_vnd: number;
+  stop_loss_vnd: number;
+  t25_target_vnd: number;
+  full_wave_target_vnd: number;
+  min_topup_vnd: number;
+  min_total_qty: number;
+  expected_t25_profit_min_vnd: number;
+  expected_wave_profit_min_vnd: number;
+  max_risk_loss_min_vnd: number;
+  optimal_lot100_topup_vnd: number;
+  optimal_lot100_qty: number;
+  expected_t25_profit_lot100_vnd: number;
+  max_topup_vnd: number;
+  max_total_qty: number;
+  expected_t25_profit_max_vnd: number;
+  expected_wave_profit_max_vnd: number;
+  max_risk_loss_max_vnd: number;
+  kelly_optimal_fraction_pct: number;
+  overbet_warning_vi: string;
+  action_guide_vi: string;
+}
+
+export interface ThousandCaseAndTopUpBundle {
+  calibration_1000: ThousandCaseCalibrationReport;
+  top_t25_picks: T25HighConvictionPick[];
+  topup_plan: SmartTopUpRecommendation;
+}
+
 export interface AutonomousExecutionCandidate {
   rank: number;
   symbol: string;
@@ -115,6 +236,8 @@ export interface AutonomousExecutionCandidate {
   odd_lot_discount_pct?: number;
   cw_iv_edge_pct?: number;
   meta_rl_weight?: number;
+  empirical_1000case_t25_win_pct?: number;
+  t25_certainty_tier?: string;
   smart_money_phase_vi?: string;
   synced_at_hms?: string;
   rationale_vi: string;
@@ -139,6 +262,7 @@ export interface LiveAutoBotStatus {
   last_action_vi: string;
   autonomous_queue_preview?: AutonomousExecutionCandidate[];
   apex_telemetry?: ApexOmniscientTelemetry | null;
+  t25_topup_bundle?: ThousandCaseAndTopUpBundle | null;
 }
 
 export interface DNSEStopOrderRecord {

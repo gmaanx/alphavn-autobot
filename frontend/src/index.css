@@ -366,3 +366,19 @@ dialog::backdrop {
     transition-behavior: allow-discrete;
   }
 }
+
+.topup-advisor-card {
+  container-type: inline-size;
+}
+
+.topup-tier-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.5rem;
+}
+
+@container (inline-size >= 42rem) {
+  .topup-tier-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

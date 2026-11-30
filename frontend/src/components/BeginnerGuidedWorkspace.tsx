@@ -37,6 +37,7 @@ import type {
   RiskProfileCode,
   SymbolMeta,
   ThompsonBanditSnapshot,
+  ThousandCaseAndTopUpBundle,
 } from "../types/terminal";
 import { formatCompactVnd, formatInt, formatPct, formatVnd } from "../utils/format";
 
@@ -137,6 +138,40 @@ export function BeginnerGuidedWorkspace({
   const [macroCompass, setMacroCompass] = useState<InterMarketMacroCompass | null>(null);
   const [banditSnap, setBanditSnap] = useState<ThompsonBanditSnapshot | null>(null);
   const [fallbackApex, setFallbackApex] = useState<ApexOmniscientTelemetry | null>(null);
+  const [fallbackTopup, setFallbackTopup] = useState<ThousandCaseAndTopUpBundle | null>(null);
+  const [retuning1000, setRetuning1000] = useState(false);
+
+  const loadTopupAdvisor = async () => {
+    try {
+      const rt = await fetch("/api/v22/topup-advisor", { credentials: "include" });
+      if (rt.ok) {
+        const dt = (await rt.json()) as { bundle?: ThousandCaseAndTopUpBundle };
+        if (dt.bundle) {
+          setFallbackTopup(dt.bundle);
+        }
+      }
+    } catch {
+      setFallbackTopup((prev) => prev);
+    }
+  };
+
+  const handleRetune1000 = async () => {
+    setRetuning1000(true);
+    try {
+      const rr = await fetch("/api/v22/retune-1000-cases", {
+        method: "POST",
+        credentials: "include",
+      });
+      if (rr.ok) {
+        await loadTopupAdvisor();
+        onRefreshLiveAccount();
+      }
+    } catch {
+      setFallbackTopup((prev) => prev);
+    } finally {
+      setRetuning1000(false);
+    }
+  };
 
   const loadFuturesSignal = async (forceRefresh = false) => {
     setFuturesLoading(true);
@@ -157,6 +192,7 @@ export function BeginnerGuidedWorkspace({
 
   useEffect(() => {
     void loadFuturesSignal();
+    void loadTopupAdvisor();
     void (async () => {
       try {
         const ra = await fetch("/api/apex/telemetry?allow_network=true", { credentials: "include" });
@@ -206,6 +242,7 @@ export function BeginnerGuidedWorkspace({
   const liveCashVnd = dnseStatus?.available_cash_vnd ?? portfolio?.cash_vnd ?? 0;
   const liveNavVnd = portfolio?.nav_vnd ?? dnseStatus?.nav_vnd ?? 0;
   const apexTel = autoBotStatus?.apex_telemetry ?? fallbackApex;
+  const topupBundle = autoBotStatus?.t25_topup_bundle ?? fallbackTopup;
 
   const best = plan?.best_pick ?? null;
   const world = best?.world_knowledge ?? null;
@@ -261,7 +298,7 @@ export function BeginnerGuidedWorkspace({
                 {inPracticeReplay
                   ? `CHẾ ĐỘ TẬP SÓNG LỊCH SỬ (${replay?.symbol} · Ngày ${replay?.current_timestamp?.slice(0, 10) ?? ""})`
                   : isLiveMode
-                    ? "BUỒNG LÁI TỐI GIẢN TỐI CƯỜNG v21.0 — KẾT NỐI TRỰC TIẾP ENTRADE X (GÓI TIỀN MẶT 100%)"
+                    ? "BUỒNG LÁI TỐI GIẢN TỐI CƯỜNG v22.0 — 1.000 CASE T+2.5 & KẾT NỐI ENTRADE X (100% TIỀN MẶT)"
                     : "CHẾ ĐỘ TẬP GIẢ LẬP (BẤM NÚT BÊN PHẢI ĐỂ QUAY LẠI TIỀN THẬT DNSE)"}
               </h2>
               {isLiveMode && dnseStatus?.connected ? (
@@ -274,7 +311,7 @@ export function BeginnerGuidedWorkspace({
               {inPracticeReplay
                 ? "Đang tua nhanh dữ liệu lịch sử bằng ví ảo. Bấm 'Quay Về Tài Khoản Thật' khi muốn giao dịch thật."
                 : isLiveMode
-                  ? "Tự động phân tích 8 Ngách Tinh Hoa, tự mua bán & gài lệnh STOP khóa lãi 24/7 trên máy chủ DNSE — tuyệt đối không vay nợ Margin."
+                  ? "Tự động kiểm chuẩn 1.000 case thực tế, dự báo xu hướng T+2.5, gợi ý nạp thêm Min–Max Kelly & gài STOP khóa lãi 24/7 trên DNSE."
                   : "Đang ở chế độ ví tập thử nghiệm."}
             </p>
           </div>
@@ -695,10 +732,10 @@ export function BeginnerGuidedWorkspace({
                 <div className="mt-3 border border-gain/40 bg-panel p-2.5 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] font-bold text-gain">
                     <span>
-                      HÀNG ĐỢI THỰC THI KELLY g* THỜI GIAN THỰC (160 HUYỀN THOẠI + 148 TOÁN + 8 NGÁCH TINH HOA):
+                      HÀNG ĐỢI THỰC THI KELLY g* THỜI GIAN THỰC (1.000 CASE T+2.5 + 160 HUYỀN THOẠI + 148 TOÁN):
                     </span>
                     <span className="text-[10px] text-ink tabular-nums">
-                      LIVE {autoBotStatus.autonomous_queue_preview[0]?.synced_at_hms ?? "Tức thời"} · Chống mua đuổi &gt;+3.2% · Lọc tương quan ρ
+                      LIVE {autoBotStatus.autonomous_queue_preview[0]?.synced_at_hms ?? "Tức thời"} · Chống mua đuổi &gt;+{topupBundle?.calibration_1000.learned_anti_chase_3d_max_pct.toFixed(1) ?? "3.2"}% · Lọc tương quan ρ
                     </span>
                   </div>
                   <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
@@ -707,17 +744,17 @@ export function BeginnerGuidedWorkspace({
                         key={qc.symbol}
                         className="[container-type:inline-size] flex flex-col justify-between border border-hairline bg-canvas p-2.5 font-mono text-[11px] tabular-nums"
                       >
-                        <div>
-                          <header className="flex items-center justify-between gap-1">
-                            <strong className="text-ink">
-                              #{qc.rank} {qc.symbol} ({qc.asset_kind === "COVERED_WARRANT" ? `100 CW · ${qc.underlying_symbol ?? ""}` : qc.exchange})
-                            </strong>
-                            <span className="font-bold text-gain">g* +{qc.kelly_log_growth_g_star_pct.toFixed(2)}%</span>
-                          </header>
-                          <p className="mt-1 text-[10px] text-gain">
-                            {qc.bullish_legends_count ?? 96}/{qc.total_legends ?? 160} Huyền thoại · {qc.bullish_math_count ?? 88}/{qc.total_math_formulas ?? 148} Toán · Alpha {(qc.alpha_500_score ?? 65).toFixed(0)}đ
+                        <header className="flex items-center justify-between gap-1">
+                          <strong className="text-ink">
+                            #{qc.rank} {qc.symbol} ({qc.asset_kind === "COVERED_WARRANT" ? `100 CW · ${qc.underlying_symbol ?? ""}` : qc.exchange})
+                          </strong>
+                          <span className="font-bold text-gain">g* +{qc.kelly_log_growth_g_star_pct.toFixed(2)}%</span>
+                        </header>
+                        <div className="mt-1 space-y-0.5">
+                          <p className="text-[10px] text-gain">
+                            Thắng T+2.5 (1.000c): {(qc.empirical_1000case_t25_win_pct ?? qc.win_prob_pct).toFixed(1)}% · {qc.bullish_legends_count ?? 96}/{qc.total_legends ?? 160} HT · {qc.bullish_math_count ?? 88}/{qc.total_math_formulas ?? 148} Toán
                           </p>
-                          <p className="mt-0.5 text-[10px] text-ink">
+                          <p className="text-[10px] text-ink">
                             {qc.affordable_now
                               ? `Múc ngay ${qc.recommended_qty} đv @ ${formatVnd(qc.entry_price_vnd)}đ`
                               : `Cần ~${formatVnd(qc.estimated_cost_vnd)}đ (${qc.preview_qty} đv @ ${formatVnd(qc.entry_price_vnd)}đ)`}
@@ -746,6 +783,130 @@ export function BeginnerGuidedWorkspace({
                     ))}
                   </div>
                 </div>
+              ) : null}
+
+              {topupBundle ? (
+                <article
+                  className={`topup-advisor-card mt-3 border p-3 text-xs ${
+                    topupBundle.topup_plan.urgency_code === "DIAMOND_TOPUP_NOW"
+                      ? "border-gain bg-gain/10"
+                      : topupBundle.topup_plan.urgency_code === "GOLD_OPTIONAL_TOPUP"
+                        ? "border-warn/60 bg-warn/5"
+                        : "border-hairline bg-panel"
+                  }`}
+                >
+                  <header className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-gain">
+                        CỐ VẤN NẠP THÊM T+2.5 (MIN – LÔ 100 G1 – MAX KELLY) · KIỂM CHUẨN {formatInt(topupBundle.calibration_1000.cases_scanned)} CASE THỰC TẾ
+                      </span>
+                      <span
+                        className={`border px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                          topupBundle.topup_plan.should_topup_now
+                            ? "border-gain bg-gain/20 text-gain"
+                            : "border-hairline bg-canvas text-muted"
+                        }`}
+                      >
+                        {topupBundle.topup_plan.urgency_code === "DIAMOND_TOPUP_NOW"
+                          ? "KIM CƯƠNG S+ — NÊN NẠP NGAY"
+                          : topupBundle.topup_plan.urgency_code === "GOLD_OPTIONAL_TOPUP"
+                            ? "VÀNG A+ — NẠP TÙY CHỌN"
+                            : "CHƯA CẦN NẠP THÊM"}
+                      </span>
+                    </div>
+                    <span className="font-mono text-[11px] text-ink tabular-nums">
+                      Diamond S+ OOS: <strong className="text-gain">{topupBundle.calibration_1000.diamond_gate_win_rate_pct.toFixed(1)}%</strong> · PF {topupBundle.calibration_1000.diamond_profit_factor.toFixed(2)}
+                    </span>
+                  </header>
+
+                  <div className="mt-2.5 space-y-2.5">
+                    <p className="font-bold text-ink">{topupBundle.topup_plan.headline_vi}</p>
+                    <p className="text-[11px] text-muted">{topupBundle.topup_plan.action_guide_vi}</p>
+
+                    {topupBundle.topup_plan.should_topup_now ? (
+                      <div className="topup-tier-grid font-mono text-[11px] tabular-nums">
+                        <div className="border border-hairline bg-canvas p-2.5">
+                          <div className="text-[10px] font-bold uppercase text-muted">1. Nạp Tối Thiểu (Min Đủ Phí)</div>
+                          <div className="mt-1 text-sm font-bold text-ink">
+                            +{formatVnd(topupBundle.topup_plan.min_topup_vnd)} đ
+                          </div>
+                          <div className="mt-1 text-[10px] text-gain">
+                            Mua {topupBundle.topup_plan.min_total_qty} đv {topupBundle.topup_plan.target_symbol} · Kỳ vọng T+2.5 +{formatVnd(topupBundle.topup_plan.expected_t25_profit_min_vnd)} đ (Sóng +{formatVnd(topupBundle.topup_plan.expected_wave_profit_min_vnd)} đ)
+                          </div>
+                          <div className="mt-0.5 text-[10px] text-loss">
+                            Rủi ro cắt lỗ tối đa: -{formatVnd(topupBundle.topup_plan.max_risk_loss_min_vnd)} đ
+                          </div>
+                        </div>
+
+                        <div className="border border-gain/50 bg-canvas p-2.5">
+                          <div className="text-[10px] font-bold uppercase text-gain">2. Nạp Lô Chẵn 100 G1 (0% Vênh Lẻ)</div>
+                          <div className="mt-1 text-sm font-bold text-gain">
+                            +{formatVnd(topupBundle.topup_plan.optimal_lot100_topup_vnd)} đ
+                          </div>
+                          <div className="mt-1 text-[10px] text-ink">
+                            Mở khóa {topupBundle.topup_plan.optimal_lot100_qty} đv bảng chính G1 · Khớp &lt;1 giây
+                          </div>
+                          <div className="mt-0.5 text-[10px] text-gain">
+                            Lãi T+2.5 kỳ vọng: +{formatVnd(topupBundle.topup_plan.expected_t25_profit_lot100_vnd)} đ
+                          </div>
+                        </div>
+
+                        <div className="border border-warn/50 bg-canvas p-2.5">
+                          <div className="text-[10px] font-bold uppercase text-warn">
+                            3. Nạp Tối Đa Sinh Lời Tối Đại (Max Kelly {topupBundle.topup_plan.kelly_optimal_fraction_pct.toFixed(1)}%)
+                          </div>
+                          <div className="mt-1 text-sm font-bold text-warn">
+                            +{formatVnd(topupBundle.topup_plan.max_topup_vnd)} đ
+                          </div>
+                          <div className="mt-1 text-[10px] text-gain">
+                            Tối đa {topupBundle.topup_plan.max_total_qty} đv · Lãi T+2.5 +{formatVnd(topupBundle.topup_plan.expected_t25_profit_max_vnd)} đ (Sóng +{formatVnd(topupBundle.topup_plan.expected_wave_profit_max_vnd)} đ)
+                          </div>
+                          <div className="mt-0.5 text-[10px] text-loss">
+                            Rủi ro cắt lỗ tối đa: -{formatVnd(topupBundle.topup_plan.max_risk_loss_max_vnd)} đ
+                          </div>
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {topupBundle.topup_plan.overbet_warning_vi ? (
+                      <p className="border border-hairline bg-canvas px-2.5 py-1.5 text-[11px] text-muted">
+                        {topupBundle.topup_plan.overbet_warning_vi}
+                      </p>
+                    ) : null}
+                  </div>
+
+                  <footer className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-2 font-mono text-[11px] tabular-nums">
+                    <span className="text-muted">
+                      Top T+2.5:{" "}
+                      {topupBundle.top_t25_picks.length > 0
+                        ? topupBundle.top_t25_picks
+                            .slice(0, 3)
+                            .map((pk) => `${pk.symbol} (${pk.empirical_t25_win_prob_pct.toFixed(1)}% · +${pk.expected_t25_net_gain_pct.toFixed(1)}%)`)
+                            .join(" · ")
+                        : "Đang quét tín hiệu T+2.5..."}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {topupBundle.topup_plan.target_symbol && topupBundle.topup_plan.target_symbol !== "NONE" ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenProChart(topupBundle.topup_plan.target_symbol)}
+                          className="border border-hairline bg-canvas px-2.5 py-1 text-[11px] text-ink hover:border-gain hover:text-gain"
+                        >
+                          Soi Nến {topupBundle.topup_plan.target_symbol}
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        disabled={retuning1000}
+                        onClick={() => void handleRetune1000()}
+                        className="flex items-center gap-1 border border-gain/50 bg-gain/15 px-2.5 py-1 text-[11px] font-bold text-gain hover:bg-gain/25 disabled:opacity-50"
+                      >
+                        <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                        <span>{retuning1000 ? "Đang quét 1.000 case..." : "Quét & Chỉnh Lại 1.000 Case"}</span>
+                      </button>
+                    </div>
+                  </footer>
+                </article>
               ) : null}
             </div>
           </div>
@@ -870,6 +1031,128 @@ export function BeginnerGuidedWorkspace({
             KHO PHÂN TÍCH CHUYÊN SÂU THEO YÊU CẦU (BẤM VÀO TỪNG NGĂN ĐỂ MỞ — GIỮ MÀN HÌNH CHÍNH TỐI GIẢN &amp; SIÊU MƯỢT)
           </h2>
         </div>
+
+        {topupBundle ? (
+          <details>
+            <summary className="text-xs font-semibold text-ink">
+              <span className="font-bold text-ink">
+                Kiểm Định {formatInt(topupBundle.calibration_1000.cases_scanned)} Case Lịch Sử Thực Tế (Out-of-Sample T+2.5) &amp; Siêu Tham Số Tự Chỉnh
+              </span>
+              <span className="ml-auto font-mono text-[11px] text-gain tabular-nums">
+                Sniper {topupBundle.calibration_1000.sniper_gate_win_rate_pct.toFixed(1)}% (CI95 {topupBundle.calibration_1000.sniper_ci95_low_pct.toFixed(1)}%–{topupBundle.calibration_1000.sniper_ci95_high_pct.toFixed(1)}%) · Diamond {topupBundle.calibration_1000.diamond_gate_win_rate_pct.toFixed(1)}%
+              </span>
+            </summary>
+
+            <div className="space-y-3 p-4 text-xs">
+              <p className="border border-gain/40 bg-canvas p-2.5 text-ink">
+                {topupBundle.calibration_1000.summary_vi}
+              </p>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4 font-mono text-[11px] tabular-nums">
+                <div className="border border-hairline bg-canvas p-2.5">
+                  <div className="text-[10px] uppercase text-muted">Baseline Ngẫu Nhiên OOS</div>
+                  <div className="mt-1 font-bold text-ink">
+                    Thắng {topupBundle.calibration_1000.random_baseline_win_rate_pct.toFixed(2)}% ({formatPct(topupBundle.calibration_1000.random_baseline_net_ret_pct, 2, true)})
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-subtle">
+                    {topupBundle.calibration_1000.distinct_symbols} mã · Embargo {topupBundle.calibration_1000.purge_embargo_bars} phiên
+                  </div>
+                </div>
+
+                <div className="border border-gain/50 bg-canvas p-2.5">
+                  <div className="text-[10px] uppercase text-gain">Cổng Sniper T+2.5 (Top 8%)</div>
+                  <div className="mt-1 font-bold text-gain">
+                    Thắng {topupBundle.calibration_1000.sniper_gate_win_rate_pct.toFixed(2)}% · PF {topupBundle.calibration_1000.sniper_profit_factor.toFixed(2)}
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-ink">
+                    Lãi ròng TB: {formatPct(topupBundle.calibration_1000.sniper_avg_net_return_pct, 2, true)}
+                  </div>
+                </div>
+
+                <div className="border border-gain bg-gain/10 p-2.5">
+                  <div className="text-[10px] uppercase text-gain">Cổng Kim Cương S+ (Top 3%)</div>
+                  <div className="mt-1 font-bold text-gain">
+                    Thắng {topupBundle.calibration_1000.diamond_gate_win_rate_pct.toFixed(2)}% · PF {topupBundle.calibration_1000.diamond_profit_factor.toFixed(2)}
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-ink">
+                    Lãi ròng TB: {formatPct(topupBundle.calibration_1000.diamond_avg_net_return_pct, 2, true)}
+                  </div>
+                </div>
+
+                <div className="border border-hairline bg-canvas p-2.5">
+                  <div className="text-[10px] uppercase text-muted">Ma Trận Nhầm Lẫn &amp; Tự Chỉnh</div>
+                  <div className="mt-1 font-bold text-ink">
+                    TP {topupBundle.calibration_1000.confusion_tp} · FP {topupBundle.calibration_1000.confusion_fp} · TN {topupBundle.calibration_1000.confusion_tn} · FN {topupBundle.calibration_1000.confusion_fn}
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-gain">
+                    Chặn mua đuổi &gt;+{topupBundle.calibration_1000.learned_anti_chase_3d_max_pct.toFixed(1)}% · TP {topupBundle.calibration_1000.learned_tp_atr_mult.toFixed(1)}x ATR
+                  </div>
+                </div>
+              </div>
+
+              {topupBundle.calibration_1000.slice_metrics.length > 0 ? (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 lg:grid-cols-5 font-mono text-[11px] tabular-nums">
+                  {topupBundle.calibration_1000.slice_metrics.map((sl) => (
+                    <div key={sl.slice_name} className="border border-hairline bg-canvas p-2">
+                      <div className="font-bold text-ink">{sl.slice_name} (n={sl.sample_count})</div>
+                      <div className="mt-0.5 text-gain">
+                        Thắng {sl.sniper_win_rate_pct.toFixed(1)}% · PF {sl.profit_factor.toFixed(2)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+
+              {topupBundle.calibration_1000.verified_case_samples.length > 0 ? (
+                <div
+                  tabIndex={0}
+                  role="region"
+                  aria-labelledby="verified-1000-cases-caption"
+                  className="table-wrapper"
+                >
+                  <table className="w-full border-separate border-spacing-0 text-left font-mono text-[11px] tabular-nums">
+                    <caption
+                      id="verified-1000-cases-caption"
+                      className="border-b border-hairline bg-canvas px-2.5 py-1.5 text-left font-sans text-xs font-bold uppercase tracking-wider text-gain"
+                    >
+                      Mẫu Case Lịch Sử Độc Lập Điển Hình Đã Kiểm Chứng (Sau Phí &amp; Thuế 0.20% T+2.5)
+                    </caption>
+                    <thead>
+                      <tr className="text-[10px] uppercase text-subtle">
+                        <th scope="col" className="border-b border-hairline px-2.5 py-1.5">Mã &amp; Sàn</th>
+                        <th scope="col" className="border-b border-hairline px-2.5 py-1.5">Ngày Mua T+0</th>
+                        <th scope="col" className="border-b border-hairline px-2.5 py-1.5">Giá Mua</th>
+                        <th scope="col" className="border-b border-hairline px-2.5 py-1.5">Xác Suất Dự Báo</th>
+                        <th scope="col" className="border-b border-hairline px-2.5 py-1.5">Đỉnh T+2.5..T+7</th>
+                        <th scope="col" className="border-b border-hairline px-2.5 py-1.5">Lãi/Lỗ Ròng Thực Tế</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {topupBundle.calibration_1000.verified_case_samples.map((cs, idxCs) => (
+                        <tr key={`${cs.symbol}-${cs.trade_date}-${idxCs}`} className="odd:bg-panel even:bg-canvas/70">
+                          <th scope="row" className="border-b border-hairline px-2.5 py-1.5 font-bold text-ink">
+                            {cs.symbol} ({cs.exchange})
+                          </th>
+                          <td className="border-b border-hairline px-2.5 py-1.5 text-muted">{cs.trade_date}</td>
+                          <td className="border-b border-hairline px-2.5 py-1.5 text-ink">{formatVnd(cs.entry_price_vnd)} đ</td>
+                          <td className="border-b border-hairline px-2.5 py-1.5 text-gain">{cs.predicted_t25_prob_pct.toFixed(1)}%</td>
+                          <td className="border-b border-hairline px-2.5 py-1.5 text-ink">+{cs.peak_t25_pct.toFixed(2)}%</td>
+                          <td
+                            className={`border-b border-hairline px-2.5 py-1.5 font-bold ${
+                              cs.won_t25 ? "text-gain" : "text-loss"
+                            }`}
+                          >
+                            {formatPct(cs.realized_t25_net_pct, 2, true)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+            </div>
+          </details>
+        ) : null}
 
         {plan?.campaign_1m ? (
           <details>

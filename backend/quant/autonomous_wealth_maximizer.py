@@ -19,6 +19,10 @@ from backend.quant.deep_brain import FinalOrderDecision
 from backend.quant.math_formulas import evaluate_108_math_formulas
 from backend.quant.million_vnd_campaign import MillionVndCampaignPlan
 from backend.quant.panel_ml_engine import GLOBAL_PANEL_STACKER
+from backend.quant.t25_thousand_case_advisor import (
+    GLOBAL_T25_TOPUP_ADVISOR,
+    ThousandCaseAndTopUpBundle,
+)
 from backend.quant.world_knowledge import evaluate_world_masters
 
 
@@ -68,6 +72,8 @@ class AutonomousExecutionCandidate(BaseModel):
     odd_lot_discount_pct: float = 0.0
     cw_iv_edge_pct: float = 0.0
     meta_rl_weight: float = 1.0
+    empirical_1000case_t25_win_pct: float = 55.0
+    t25_certainty_tier: str = "WATCH_ONLY"
     smart_money_phase_vi: str = ""
     synced_at_hms: str = ""
     rationale_vi: str
@@ -83,6 +89,7 @@ class AutonomousWealthReport(BaseModel):
     vetoed_by_legends_or_whales_count: int = 0
     synced_at_iso: str = ""
     apex_telemetry: ApexOmniscientTelemetry | None = None
+    t25_topup_bundle: ThousandCaseAndTopUpBundle | None = None
     execution_queue: list[AutonomousExecutionCandidate]
     status_headline_vi: str
 
@@ -198,6 +205,12 @@ def build_autonomous_execution_queue(
 
     exch_for_ml = {k: Exchange.HOSE for k in bars_map if k != "VNINDEX"}
     ml_preds = GLOBAL_PANEL_STACKER.predict_universe_batch(bars_map, exch_for_ml, vnindex_df=vnindex_df) if bars_map else {}
+    t25_1000_scores = (
+        GLOBAL_T25_TOPUP_ADVISOR.score_live_universe_t25(bars_map, exch_for_ml, vnindex_df=vnindex_df, state_store=state_store)
+        if bars_map
+        else {}
+    )
+    learned_chase_cap = GLOBAL_T25_TOPUP_ADVISOR.get_report().learned_anti_chase_3d_max_pct
 
     pillar_cache: dict[str, tuple[bool, float, int, int, int, int, float, str]] = {}
     vetoed_count = 0
@@ -207,7 +220,7 @@ def build_autonomous_execution_queue(
         u_key = under_sym.upper()
         if u_key in pillar_cache:
             ok_c, p_base_c, b_l, t_l, b_m, t_m, a_sc, sm_vi = pillar_cache[u_key]
-            return ok_c, float(np.clip(0.85 * p_base_c + 0.15 * setup_base_prob, 0.35, 0.82)), b_l, t_l, b_m, t_m, a_sc, sm_vi
+            return ok_c, float(np.clip(0.85 * p_base_c + 0.15 * setup_base_prob, 0.35, 0.84)), b_l, t_l, b_m, t_m, a_sc, sm_vi
 
         insider_adj = GLOBAL_APEX_ENGINE.check_insider_filing_adjustment(u_key, allow_network=False)
         if insider_adj < -0.5:
@@ -262,17 +275,24 @@ def build_autonomous_execution_queue(
         if float(sn_u.get("whale_order_conc") or 1.0) >= 1.30 and float(sn_u.get("price_vnd") or 0.0) >= float(sn_u.get("vwap_vnd") or 0.0):
             flow_bonus += 0.018
 
+        t25_tup = t25_1000_scores.get(u_key)
+        emp_1000_p = (t25_tup[1] / 100.0) if t25_tup is not None else setup_base_prob
+        chase_3d_u = t25_tup[2] if t25_tup is not None else 0.0
+        chase_pen = -0.055 if chase_3d_u > learned_chase_cap + 2.0 else (0.012 if chase_3d_u <= 2.5 else 0.0)
+
         ml_p = (p_ml.calibrated_win_prob_pct / 100.0) if (p_ml is not None and p_ml.panel_trained) else setup_base_prob
         fused_p = (
-            0.28 * ml_p
-            + 0.24 * float(np.clip(0.32 + leg_ratio * 0.55, 0.35, 0.78))
-            + 0.20 * float(np.clip(m_rep.composite_math_score / 100.0, 0.35, 0.78))
-            + 0.16 * float(np.clip(a_rep.orthogonal_alpha_score / 100.0, 0.35, 0.80))
-            + 0.12 * setup_base_prob
+            0.30 * emp_1000_p
+            + 0.18 * ml_p
+            + 0.20 * float(np.clip(0.32 + leg_ratio * 0.55, 0.35, 0.78))
+            + 0.16 * float(np.clip(m_rep.composite_math_score / 100.0, 0.35, 0.78))
+            + 0.10 * float(np.clip(a_rep.orthogonal_alpha_score / 100.0, 0.35, 0.80))
+            + 0.06 * setup_base_prob
             + flow_bonus
+            + chase_pen
             + max(0.0, insider_adj)
         )
-        fused_p = float(np.clip(fused_p, 0.38, 0.82))
+        fused_p = float(np.clip(fused_p, 0.38, 0.84))
         res_ok = (True, fused_p, w_rep.bullish_masters_count, tot_l, m_rep.bullish_formulas_count, tot_m, round(a_rep.orthogonal_alpha_score, 1), a_rep.smart_money_phase_vi)
         pillar_cache[u_key] = res_ok
         return res_ok
@@ -665,22 +685,43 @@ def build_autonomous_execution_queue(
                 item_c.rank = idx_c
             vetoed_count += 1
 
+    topup_bundle = GLOBAL_T25_TOPUP_ADVISOR.build_topup_bundle(
+        available_cash_vnd=deployable_cash_vnd,
+        current_nav_vnd=eff_nav,
+        execution_queue=sorted_cands,
+        bars_by_symbol=bars_map,
+        exchange_by_symbol=exch_for_ml,
+        vnindex_df=vnindex_df,
+        state_store=state_store,
+    )
+    t25_pick_by_sym = {p.symbol.upper(): p for p in topup_bundle.top_t25_picks}
+    for cand_item in sorted_cands:
+        matched_t25 = t25_pick_by_sym.get(cand_item.symbol.upper())
+        if matched_t25 is not None:
+            cand_item.empirical_1000case_t25_win_pct = matched_t25.empirical_t25_win_prob_pct
+            cand_item.t25_certainty_tier = matched_t25.certainty_tier
+
     affordable_hits = [c for c in sorted_cands if c.affordable_now]
     if affordable_hits:
         top1 = affordable_hits[0]
         headline = (
-            f"[APEX {hms_now} · {apex_tel.computed_in_ms:.0f}ms] Đã lọc {vetoed_count} bẫy → Múc #{top1.symbol} "
+            f"[APEX v22 · {hms_now}] 1.000-Case T+2.5 ({top1.empirical_1000case_t25_win_pct:.1f}%) → Múc #{top1.symbol} "
             f"({top1.bullish_legends_count}/{top1.total_legends} Huyền thoại · Kelly g* = +{top1.kelly_log_growth_g_star_pct:.2f}%/vòng)!"
         )
     elif sorted_cands:
         top1 = sorted_cands[0]
+        tp_note = (
+            f" · Gợi ý Nạp Min {topup_bundle.topup_plan.min_topup_vnd:,.0f}đ – Max {topup_bundle.topup_plan.max_topup_vnd:,.0f}đ"
+            if topup_bundle.topup_plan.should_topup_now
+            else ""
+        )
         headline = (
-            f"[APEX {hms_now} · Keep-Alive {apex_tel.board_keepalive_latency_ms:.0f}ms · Chặn {vetoed_count} bẫy] "
-            f"Tiền mặt lẻ {deployable_cash_vnd:,.0f}đ — Hàng đợi #1: #{top1.symbol} ({top1.bullish_legends_count}/{top1.total_legends} Huyền thoại · "
-            f"cần ~{top1.estimated_cost_vnd:,.0f}đ · Kelly g* = +{top1.kelly_log_growth_g_star_pct:.2f}%/vòng)."
+            f"[APEX v22 · {hms_now} · Keep-Alive {apex_tel.board_keepalive_latency_ms:.0f}ms] "
+            f"Hàng đợi #1: #{top1.symbol} (Thắng T+2.5 1.000-case: {top1.empirical_1000case_t25_win_pct:.1f}% · "
+            f"Kelly g* = +{top1.kelly_log_growth_g_star_pct:.2f}%/vòng{tp_note})."
         )
     else:
-        headline = f"[APEX {hms_now}] Đang trực chiến 15s tìm cơ hội hội tụ 8 Ngách Tinh Hoa."
+        headline = f"[APEX v22 · {hms_now}] Đang trực chiến 15s tìm cơ hội hội tụ 1.000-Case T+2.5 & 8 Ngách Tinh Hoa."
 
     return AutonomousWealthReport(
         goal_mode=goal_mode,
@@ -692,6 +733,7 @@ def build_autonomous_execution_queue(
         vetoed_by_legends_or_whales_count=vetoed_count,
         synced_at_iso=now_ict.isoformat(),
         apex_telemetry=apex_tel,
+        t25_topup_bundle=topup_bundle,
         execution_queue=sorted_cands,
         status_headline_vi=headline,
     )
