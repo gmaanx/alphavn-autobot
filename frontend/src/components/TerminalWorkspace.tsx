@@ -124,12 +124,10 @@ export function TerminalWorkspace({
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
         <div className="flex flex-col gap-3 lg:col-span-8 xl:col-span-9">
-          <section className="border border-hairline bg-panel">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline px-3 py-2">
+          <section className="overflow-hidden border border-hairline bg-panel">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-4 py-3">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold uppercase tracking-wider text-muted">
-                  2. Biểu Đồ Nến:
-                </span>
+                <h2 className="text-sm font-semibold text-ink">Biểu đồ nến</h2>
                 <label htmlFor="terminal-symbol-select" className="sr-only">
                   Chọn mã cổ phiếu
                 </label>

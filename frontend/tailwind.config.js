@@ -3,19 +3,19 @@ export default {
   theme: {
     extend: {
       colors: {
-        canvas: "#0a0c10",
-        panel: "#10141b",
-        elevated: "#161b24",
-        hairline: "#1f2735",
-        ink: "#e6edf5",
-        muted: "#8b98ab",
-        subtle: "#596577",
-        gain: "#10b981",
-        loss: "#ef4444",
-        warn: "#f59e0b"
+        canvas: "rgb(var(--canvas) / <alpha-value>)",
+        panel: "rgb(var(--panel) / <alpha-value>)",
+        elevated: "rgb(var(--elevated) / <alpha-value>)",
+        hairline: "rgb(var(--hairline) / <alpha-value>)",
+        ink: "rgb(var(--ink) / <alpha-value>)",
+        muted: "rgb(var(--muted) / <alpha-value>)",
+        subtle: "rgb(var(--subtle) / <alpha-value>)",
+        gain: "rgb(var(--gain) / <alpha-value>)",
+        loss: "rgb(var(--loss) / <alpha-value>)",
+        warn: "rgb(var(--warn) / <alpha-value>)"
       },
       fontFamily: {
-        sans: ["Inter", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "Roboto", "sans-serif"],
+        sans: ["Geist", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "sans-serif"],
         mono: ["JetBrains Mono", "SFMono-Regular", "Consolas", "Liberation Mono", "monospace"]
       }
     }

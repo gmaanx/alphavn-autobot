@@ -44,38 +44,38 @@ export function CandlestickChart({
       width: el.clientWidth,
       height: el.clientHeight || 430,
       layout: {
-        background: { type: ColorType.Solid, color: "#10141b" },
-        textColor: "#8b98ab",
+        background: { type: ColorType.Solid, color: "#fffef9" },
+        textColor: "#49594c",
         fontFamily: "JetBrains Mono, SFMono-Regular, Consolas, monospace",
         fontSize: 11,
       },
       grid: {
-        vertLines: { color: "#181f2c" },
-        horzLines: { color: "#181f2c" },
+        vertLines: { color: "#eceee5" },
+        horzLines: { color: "#e4e8dd" },
       },
       crosshair: {
         mode: CrosshairMode.Normal,
-        vertLine: { color: "#364359", width: 1, style: LineStyle.Dashed },
-        horzLine: { color: "#364359", width: 1, style: LineStyle.Dashed },
+        vertLine: { color: "#838f80", width: 1, style: LineStyle.Dashed },
+        horzLine: { color: "#838f80", width: 1, style: LineStyle.Dashed },
       },
       rightPriceScale: {
-        borderColor: "#1f2735",
+        borderColor: "#dadfd3",
         scaleMargins: { top: 0.08, bottom: 0.25 },
       },
       timeScale: {
-        borderColor: "#1f2735",
+        borderColor: "#dadfd3",
         timeVisible: true,
         secondsVisible: false,
       },
     });
 
     const candleSeries = chart.addCandlestickSeries({
-      upColor: "#10b981",
-      downColor: "#ef4444",
-      borderUpColor: "#10b981",
-      borderDownColor: "#ef4444",
-      wickUpColor: "#10b981",
-      wickDownColor: "#ef4444",
+      upColor: "#38754a",
+      downColor: "#b44346",
+      borderUpColor: "#38754a",
+      borderDownColor: "#b44346",
+      wickUpColor: "#38754a",
+      wickDownColor: "#b44346",
       priceFormat: { type: "price", precision: 0, minMove: 10 },
     });
 
@@ -88,21 +88,21 @@ export function CandlestickChart({
     });
 
     const ema20Series = chart.addLineSeries({
-      color: "#38bdf8",
+      color: "#246d82",
       lineWidth: 1,
       priceLineVisible: false,
       lastValueVisible: false,
     });
 
     const ema50Series = chart.addLineSeries({
-      color: "#a78bfa",
+      color: "#785b98",
       lineWidth: 1,
       priceLineVisible: false,
       lastValueVisible: false,
     });
 
     const atrStopSeries = chart.addLineSeries({
-      color: "#f59e0b",
+      color: "#946317",
       lineWidth: 1,
       lineStyle: LineStyle.Dashed,
       priceLineVisible: false,
@@ -156,7 +156,7 @@ export function CandlestickChart({
     const volData = candles.map((c) => ({
       time: c.time as Time,
       value: c.volume,
-      color: c.close >= c.open ? "rgba(16, 185, 129, 0.32)" : "rgba(239, 68, 68, 0.32)",
+      color: c.close >= c.open ? "rgba(56, 117, 74, 0.32)" : "rgba(180, 67, 70, 0.32)",
     }));
     volumeSeries.setData(volData);
 

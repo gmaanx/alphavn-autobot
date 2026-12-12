@@ -1,5 +1,9 @@
 # AlphaVN Terminal — Rolling Engineering Log
 
+## Frontend design
+
+- **2026-12-12** · Restyled the terminal as a portfolio report with paper surfaces, a forest-green cover, lime NAV, and Vietnamese Geist. Adapted KnapSpot’s rising-water hover for buttons with reduced-motion support and updated chart colors, tables, dialogs, and the login screen.
+
 ## Architecture Decisions
 - **Runtime & Dual-Engine Persistence**: Python 3.12 (`venv` + `requirements.txt`), FastAPI + Asyncio WebSocket hub (`/ws/stream`), DuckDB (`storage/alphavn_ohlcv.duckdb`) pre-seeded with 509–510 daily bars across 18 liquid Vietnamese tickers + `VNINDEX`, paired with WAL-mode SQLite (`storage/alphavn_state.sqlite3`).
 - **Live DNSE OpenAPI V2, Server-Side `STOP` Orders & Autonomous Bot (`backend/brokers/dnse_adapter.py`, `backend/brokers/live_auto_bot.py`)**:

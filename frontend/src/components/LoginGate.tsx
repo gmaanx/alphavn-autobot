@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from "react";
-import { Eye, EyeOff, Lock, ShieldCheck } from "lucide-react";
+import { ChartNoAxesCombined, Eye, EyeOff, Lock, ShieldCheck } from "lucide-react";
 
 interface LoginGateProps {
   onLogin: (password: string) => Promise<void>;
@@ -32,19 +32,13 @@ export function LoginGate({ onLogin }: LoginGateProps) {
 
   return (
     <div className="flex min-h-dvh items-center justify-center bg-canvas p-4 text-ink">
-      <section className="w-full max-w-md border border-hairline bg-panel p-6">
-        <div className="flex items-center gap-2.5 border-b border-hairline pb-4">
-          <div className="flex h-9 w-9 items-center justify-center border border-gain/50 bg-gain/15 font-mono text-sm font-bold text-gain">
-            AVN
-          </div>
-          <div>
-            <h1 id="cloud-login-heading" className="text-base font-bold text-ink">
-              AlphaVN Cloud — Bảo Vệ Tài Khoản Thật
-            </h1>
-            <p className="text-xs text-muted">
-              Nhập mật khẩu riêng của bạn để truy cập Robot AI &amp; DNSE Entrade X
-            </p>
-          </div>
+      <section className="login-panel border border-hairline bg-panel">
+        <div className="portfolio-cover login-cover">
+          <span className="terminal-mark">
+            <ChartNoAxesCombined aria-hidden="true" />
+          </span>
+          <h1 id="cloud-login-heading">Đăng nhập AlphaVN</h1>
+          <p>Truy cập tài khoản DNSE Entrade X</p>
         </div>
 
         <form
@@ -52,14 +46,14 @@ export function LoginGate({ onLogin }: LoginGateProps) {
           action="/api/auth/login"
           aria-labelledby="cloud-login-heading"
           onSubmit={(ev) => void handleSubmit(ev)}
-          className="mt-4 space-y-4"
+          className="space-y-5 p-6 sm:p-8"
         >
           <div>
             <label htmlFor="cloud-access-password" className="block text-xs font-semibold text-ink">
-              Mật khẩu truy cập (`APP_ACCESS_PASSWORD`) <span aria-hidden="true" className="text-warn">*</span>
+              Mật khẩu truy cập <span aria-hidden="true" className="text-warn">*</span>
             </label>
             <p id="cloud-login-hint" className="mt-0.5 text-[11px] text-muted">
-              Mật khẩu bạn đã cài trong phần Secrets trên Hugging Face Spaces hoặc Render.
+              Dùng mật khẩu `APP_ACCESS_PASSWORD` đã đặt trong phần Secrets.
             </p>
             <div className="mt-2 flex gap-1.5">
               <input
@@ -104,16 +98,16 @@ export function LoginGate({ onLogin }: LoginGateProps) {
           <button
             type="submit"
             disabled={submitting}
-            className="flex w-full items-center justify-center gap-2 border border-gain bg-gain/25 py-2.5 font-mono text-xs font-bold text-gain hover:bg-gain/35 disabled:opacity-50"
+            className="report-action action-button w-full px-4 py-3 text-sm disabled:opacity-50"
           >
             <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{submitting ? "Đang mở khóa..." : "Đăng Nhập Vào Hệ Thống Giao Dịch"}</span>
+            <span>{submitting ? "Đang đăng nhập…" : "Đăng nhập"}</span>
           </button>
 
           <div className="flex items-start gap-2 border-t border-hairline pt-3 text-[11px] text-subtle">
             <ShieldCheck className="mt-0.5 h-4 w-4 flex-none text-gain" aria-hidden="true" />
             <span>
-              Phiên đăng nhập được mã hóa ký số an toàn 24 tiếng. Ngay cả trên Cloud miễn phí, không ai khác có thể xem số dư hay bấm lệnh tài khoản của bạn.
+              Phiên đăng nhập có hiệu lực trong 24 giờ.
             </span>
           </div>
         </form>

@@ -282,9 +282,9 @@ export function BeginnerGuidedWorkspace({
   return (
     <div className="mx-auto max-w-6xl space-y-4">
       <section
-        className={`border p-4 ${
+        className={`border p-4 sm:p-6 ${
           isLiveMode
-            ? "border-gain/60 bg-panel"
+            ? "border-hairline bg-panel"
             : inPracticeReplay
               ? "border-warn/50 bg-panel"
               : "border-hairline bg-panel"
@@ -294,12 +294,12 @@ export function BeginnerGuidedWorkspace({
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-gain" aria-hidden="true" />
-              <h2 className="text-sm font-bold text-ink">
+              <h2 className="text-lg font-semibold text-ink">
                 {inPracticeReplay
-                  ? `CHẾ ĐỘ TẬP SÓNG LỊCH SỬ (${replay?.symbol} · Ngày ${replay?.current_timestamp?.slice(0, 10) ?? ""})`
+                  ? `Mô phỏng lịch sử (${replay?.symbol} · ${replay?.current_timestamp?.slice(0, 10) ?? ""})`
                   : isLiveMode
-                    ? "BUỒNG LÁI TỐI GIẢN TỐI CƯỜNG v22.0 — 1.000 CASE T+2.5 & KẾT NỐI ENTRADE X (100% TIỀN MẶT)"
-                    : "CHẾ ĐỘ TẬP GIẢ LẬP (BẤM NÚT BÊN PHẢI ĐỂ QUAY LẠI TIỀN THẬT DNSE)"}
+                    ? "Điều khiển giao dịch"
+                    : "Giao dịch mô phỏng"}
               </h2>
               {isLiveMode && dnseStatus?.connected ? (
                 <span className="border border-gain/50 bg-gain/15 px-2 py-0.5 font-mono text-[11px] font-bold text-gain tabular-nums">
@@ -344,7 +344,7 @@ export function BeginnerGuidedWorkspace({
                   className="flex items-center gap-1.5 border border-gain/40 bg-gain/10 px-3 py-1.5 text-xs font-semibold text-gain hover:bg-gain/20"
                 >
                   <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Đồng Bộ Số Dư</span>
+                  <span>Đồng bộ số dư</span>
                 </button>
                 <button
                   type="button"
@@ -352,7 +352,7 @@ export function BeginnerGuidedWorkspace({
                   className="flex items-center gap-1.5 border border-hairline bg-elevated px-3 py-1.5 text-xs text-muted hover:text-ink"
                 >
                   <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Tập Sóng Ngoài Giờ</span>
+                  <span>Mô phỏng ngoài giờ</span>
                 </button>
               </>
             ) : (
@@ -380,7 +380,7 @@ export function BeginnerGuidedWorkspace({
               <div className="flex items-center gap-2 text-gain">
                 <KeyRound className="h-4 w-4 flex-none" aria-hidden="true" />
                 <span className="font-semibold">
-                  ĐÃ MỞ KHÓA PHIÊN ĐẶT LỆNH THẬT 8 TIẾNG — Robot tự động thực thi tức thì (Còn {dnseStatus?.trading_token_minutes_left ?? 0} phút).
+                  Phiên đặt lệnh thật đã mở, còn {dnseStatus?.trading_token_minutes_left ?? 0} phút
                 </span>
               </div>
               <button
@@ -402,8 +402,8 @@ export function BeginnerGuidedWorkspace({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <KeyRound className="h-4 w-4 text-warn" aria-hidden="true" />
-                  <h3 id="dnse-otp-heading" className="text-xs font-bold uppercase tracking-wider text-warn">
-                    MỞ KHÓA PHIÊN ĐẶT LỆNH THẬT 8 TIẾNG (NHẬP 6 SỐ OTP 1 LẦN DUY NHẤT ĐẦU NGÀY)
+                  <h3 id="dnse-otp-heading" className="text-sm font-semibold text-warn">
+                    Mở khóa đặt lệnh thật trong 8 giờ
                   </h3>
                 </div>
                 {otpUnlocked ? (
@@ -492,7 +492,7 @@ export function BeginnerGuidedWorkspace({
                       disabled={otpBusy}
                       className="border border-gain bg-gain/25 px-4 py-2.5 font-mono text-xs font-bold text-gain hover:bg-gain/35 disabled:opacity-50"
                     >
-                      {otpBusy ? "Đang xác thực..." : "Mở Khóa 8 Tiếng"}
+                      {otpBusy ? "Đang xác thực…" : "Xác thực OTP"}
                     </button>
                   </div>
                   {otpFieldError ? (
@@ -511,7 +511,7 @@ export function BeginnerGuidedWorkspace({
                       className="flex items-center justify-center gap-1.5 border border-hairline bg-panel px-3 py-2 text-xs font-medium text-ink hover:border-gain hover:text-gain"
                     >
                       <Smartphone className="h-3.5 w-3.5 text-gain" aria-hidden="true" />
-                      <span>Đẩy Popup Lên App Entrade X</span>
+                      <span>Gửi yêu cầu đến app Entrade X</span>
                     </button>
                   ) : (
                     <button
@@ -551,9 +551,7 @@ export function BeginnerGuidedWorkspace({
                 />
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-ink">
-                      SIÊU LÕI TỰ TRỊ 8 NGÁCH TINH HOA — PHẢN XẠ KEEP-ALIVE {autoBotStatus?.interval_seconds ?? 15} GIÂY
-                    </h3>
+                    <h3 className="text-sm font-semibold text-ink">Robot giao dịch</h3>
                     <span
                       className={`border px-2 py-0.5 font-mono text-[10px] font-bold ${
                         autoBotStatus?.enabled
@@ -561,12 +559,12 @@ export function BeginnerGuidedWorkspace({
                           : "border-hairline bg-panel text-muted"
                       }`}
                     >
-                      {autoBotStatus?.enabled ? "TỰ TRỊ KHÉP KÍN 100%" : "ĐANG TẠM DỪNG"}
+                      {autoBotStatus?.enabled ? "Đang chạy" : "Tạm dừng"}
                     </span>
                   </div>
                   <p className="mt-1 text-xs text-ink">
                     {autoBotStatus?.last_action_vi ??
-                      "Đang trực chiến 15s trên 482 Chứng quyền CW + 3 Sàn HOSE/HNX/UPCOM bằng 160 Huyền thoại + 148 Toán + 8 Ngách Tinh Hoa."}
+                      "Đang chờ dữ liệu từ robot."}
                   </p>
                   <div className="mt-1.5 flex flex-wrap gap-3 font-mono text-[11px] text-muted tabular-nums">
                     <span>{autoBotStatus?.session_label_vi ?? "—"}</span>
@@ -594,10 +592,10 @@ export function BeginnerGuidedWorkspace({
                   type="button"
                   disabled={autoBotScanning}
                   onClick={onRunAutoBotNow}
-                  className="flex items-center gap-1.5 border border-gain/50 bg-gain/15 px-3 py-1.5 font-mono text-xs font-semibold text-gain hover:bg-gain/25 disabled:opacity-50"
+                  className="report-action action-button px-3 py-2 text-xs disabled:opacity-50"
                 >
                   <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{autoBotScanning ? "Đang quét 8 Ngách..." : "Quét & Thực Thi Ngay"}</span>
+                  <span>{autoBotScanning ? "Đang quét…" : "Quét và thực thi ngay"}</span>
                 </button>
 
                 <button
@@ -606,15 +604,14 @@ export function BeginnerGuidedWorkspace({
                   className="flex items-center gap-1.5 border border-hairline bg-panel px-3 py-1.5 text-xs text-ink hover:border-gain hover:text-gain"
                 >
                   <Bell className="h-3.5 w-3.5 text-gain" aria-hidden="true" />
-                  <span>Test Báo Điện Thoại</span>
+                  <span>Gửi thông báo thử</span>
                 </button>
               </div>
             </div>
 
             <div className="mt-3 border-t border-hairline pt-3">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-gain">
-                CHỌN MỤC TIÊU TỰ TRỊ (BẤM LÀ ĐỔI THUẬT TOÁN MUA BÁN THẬT NGAY):
-              </div>
+              <h3 className="text-sm font-semibold text-ink">Mục tiêu giao dịch tự động</h3>
+              <p className="mt-1 text-xs text-muted">Chọn mục tiêu để áp dụng ngay cho giao dịch thật.</p>
               <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
                 {(
                   [
