@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from backend.api.routes import TerminalContainer, build_api_router
 from backend.config import Settings, get_settings
-from backend.core.auth import extract_request_token, verify_session_token
+from backend.core.auth import extract_request_token, verify_session_token, verify_sovereign_hmac
 
 PUBLIC_API_PATHS: frozenset[str] = frozenset(
     {
@@ -107,12 +107,13 @@ def create_app(custom_settings: Settings | None = None, seed_on_startup: bool = 
         pwd = settings.app_access_password.strip()
         path = request.url.path
         if pwd and path.startswith("/api/") and path not in PUBLIC_API_PATHS and request.method != "OPTIONS":
-            token = extract_request_token(request)
-            if not verify_session_token(token, pwd):
-                return JSONResponse(
-                    status_code=401,
-                    content={"detail": "Yêu cầu đăng nhập mật khẩu bảo vệ tài khoản AlphaVN."},
-                )
+            if not verify_sovereign_hmac(request, settings.dnse_api_secret):
+                token = extract_request_token(request)
+                if not verify_session_token(token, pwd):
+                    return JSONResponse(
+                        status_code=401,
+                        content={"detail": "Yêu cầu đăng nhập mật khẩu bảo vệ tài khoản AlphaVN."},
+                    )
         return await call_next(request)
 
     app.include_router(build_api_router(container))

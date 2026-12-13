@@ -1,4 +1,4 @@
-name: AlphaVN Serverless Auto-Bot (Free 16GB RAM - No Visa)
+name: AlphaVN Serverless Guardian-Only Shield v23.0
 
 on:
   schedule:
@@ -7,19 +7,19 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "Chọn hành động: Gửi mã Email OTP trước (5 giây) HOẶC Chạy Robot & Mở khóa 8 tiếng"
+        description: "Chế độ Guardian-Only v23.0: Chỉ rà soát STOP bảo vệ lô chẵn G1 khi Laptop mất nhịp tim Upstash > 180s (Cấm mua mới)"
         required: true
-        default: "run_bot"
+        default: "guardian_check"
         type: choice
         options:
-          - run_bot
+          - guardian_check
           - send_email_otp
       dnse_otp_code:
-        description: "Nhập 6 số OTP Entrade X (Để trống nếu chỉ bấm gửi Email OTP hoặc chỉ muốn quét sàn)"
+        description: "Nhập 6 số OTP Entrade X (Tùy chọn khi cần cấp quyền gài STOP khẩn cấp)"
         required: false
         default: ""
       otp_type:
-        description: "Loại OTP bạn dùng trên tài khoản Entrade X"
+        description: "Loại OTP trên tài khoản Entrade X"
         required: false
         default: "email_otp"
         type: choice
@@ -27,24 +27,25 @@ on:
           - email_otp
           - smart_otp
       notify_summary:
-        description: "Gửi báo cáo kết quả quét ngay về điện thoại (ntfy)"
+        description: "Gửi cảnh báo kết quả rà soát Guardian về Telegram / ntfy"
         required: false
         default: true
         type: boolean
 
 jobs:
-  quant-autobot:
+  guardian-shield:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Check DNSE Secret Configured
+      - name: Check DNSE & Upstash Distributed Lock Configured
         id: check_cfg
         env:
           DNSE_API_KEY: ${{ secrets.DNSE_API_KEY }}
+          UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
         run: |
-          if [ -z "$DNSE_API_KEY" ]; then
+          if [ -z "$DNSE_API_KEY" ] || [ -z "$UPSTASH_REDIS_REST_URL" ]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "Chưa nạp DNSE_API_KEY trong GitHub Secrets — bỏ qua chu kỳ Serverless."
+            echo "SPLIT_BRAIN_GUARD_STANDBY: Thiếu DNSE_API_KEY hoặc UPSTASH_REDIS_REST_URL — hủy thực thi để chống Split-Brain."
           else
             echo "configured=true" >> "$GITHUB_OUTPUT"
           fi
@@ -53,7 +54,7 @@ jobs:
         if: steps.check_cfg.outputs.configured == 'true'
         uses: actions/checkout@v4
 
-      - name: Send Email OTP Immediately (3s Fast Path)
+      - name: Send Email OTP Immediately
         if: steps.check_cfg.outputs.configured == 'true' && inputs.action == 'send_email_otp'
         env:
           DNSE_API_BASE_URL: "https://openapi.dnse.com.vn"
@@ -69,47 +70,33 @@ jobs:
           python-version: "3.12"
           cache: "pip"
 
-      - name: Restore Persistent 8-Hour Token & Market DB Cache
-        if: steps.check_cfg.outputs.configured == 'true' && inputs.action != 'send_email_otp'
-        uses: actions/cache@v4
-        with:
-          path: storage
-          key: alphavn-state-${{ github.run_id }}
-          restore-keys: |
-            alphavn-state-
-
-      - name: Exchange OTP For 8-Hour Token Before Pip Install (Prevents OTP Expiry)
-        if: steps.check_cfg.outputs.configured == 'true' && inputs.action != 'send_email_otp' && inputs.dnse_otp_code != ''
-        env:
-          DNSE_API_BASE_URL: "https://openapi.dnse.com.vn"
-          DNSE_API_KEY: ${{ secrets.DNSE_API_KEY }}
-          DNSE_API_SECRET: ${{ secrets.DNSE_API_SECRET }}
-          NTFY_TOPIC_URL: ${{ secrets.NTFY_TOPIC_URL }}
-          INPUT_OTP: ${{ inputs.dnse_otp_code }}
-          INPUT_OTP_TYPE: ${{ inputs.otp_type || 'email_otp' }}
-        run: python -m backend.dnse_otp_cli verify --otp "$INPUT_OTP" --otp-type "$INPUT_OTP_TYPE" --sqlite-path storage/alphavn_state.sqlite3
-
       - name: Install Dependencies
         if: steps.check_cfg.outputs.configured == 'true' && inputs.action != 'send_email_otp'
         run: pip install -r requirements.txt
 
-      - name: Run 104-Legend + 108-Formula Live Auto-Bot Cycle
+      - name: Run Guardian-Only Position Stop Verification (Zero New Buys)
         if: steps.check_cfg.outputs.configured == 'true' && inputs.action != 'send_email_otp'
         env:
           LIVE_TRADING_ENABLED: "true"
-          EXECUTION_MODE: "FULL_AUTO"
+          EXECUTION_MODE: "SEMI_AUTO"
+          ALLOW_ODD_LOT_NEW_BUY: "false"
           DNSE_API_BASE_URL: "https://openapi.dnse.com.vn"
           DNSE_API_KEY: ${{ secrets.DNSE_API_KEY }}
           DNSE_API_SECRET: ${{ secrets.DNSE_API_SECRET }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+          UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ALLOWED_CHAT_ID: ${{ secrets.TELEGRAM_ALLOWED_CHAT_ID }}
           NTFY_TOPIC_URL: ${{ secrets.NTFY_TOPIC_URL }}
+          INPUT_OTP: ${{ inputs.dnse_otp_code }}
+          INPUT_OTP_TYPE: ${{ inputs.otp_type || 'email_otp' }}
           INPUT_NOTIFY: ${{ inputs.notify_summary }}
         run: |
           EXTRA_FLAGS=""
           if [ "$INPUT_NOTIFY" = "true" ]; then
             EXTRA_FLAGS="--notify-summary"
+          fi
+          if [ -n "$INPUT_OTP" ]; then
+            EXTRA_FLAGS="$EXTRA_FLAGS --otp $INPUT_OTP --otp-type $INPUT_OTP_TYPE"
           fi
           python -m backend.cloud_runner $EXTRA_FLAGS

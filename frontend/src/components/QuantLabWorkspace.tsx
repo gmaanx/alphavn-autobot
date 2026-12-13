@@ -29,25 +29,27 @@ function EquityAndDrawdownCharts({ curve }: { curve: EquityCurvePoint[] }) {
 
     const eqChart: IChartApi = createChart(eqEl, {
       width: eqEl.clientWidth,
-      height: 250,
+      height: 260,
       layout: {
-        background: { type: ColorType.Solid, color: "#10141b" },
-        textColor: "#8b98ab",
-        fontFamily: "JetBrains Mono, monospace",
+        background: { type: ColorType.Solid, color: "#ffffff" },
+        textColor: "#536056",
+        fontFamily: "Geist, -apple-system, BlinkMacSystemFont, sans-serif",
         fontSize: 11,
       },
-      grid: { vertLines: { color: "#181f2c" }, horzLines: { color: "#181f2c" } },
-      rightPriceScale: { borderColor: "#1f2735" },
-      timeScale: { borderColor: "#1f2735" },
+      grid: { vertLines: { color: "#eef2ea" }, horzLines: { color: "#e8ede3" } },
+      rightPriceScale: { borderColor: "#e0e5dc" },
+      timeScale: { borderColor: "#e0e5dc" },
     });
 
-    const stratSeries = eqChart.addLineSeries({
-      color: "#10b981",
+    const stratSeries = eqChart.addAreaSeries({
+      lineColor: "#2f4f35",
+      topColor: "rgba(165, 214, 114, 0.42)",
+      bottomColor: "rgba(165, 214, 114, 0.02)",
       lineWidth: 2,
       title: "Chiến thuật AlphaVN",
     });
     const benchSeries = eqChart.addLineSeries({
-      color: "#64748b",
+      color: "#8b988b",
       lineWidth: 1,
       title: "VN-Index",
     });
@@ -60,21 +62,21 @@ function EquityAndDrawdownCharts({ curve }: { curve: EquityCurvePoint[] }) {
       width: ddEl.clientWidth,
       height: 150,
       layout: {
-        background: { type: ColorType.Solid, color: "#10141b" },
-        textColor: "#8b98ab",
-        fontFamily: "JetBrains Mono, monospace",
+        background: { type: ColorType.Solid, color: "#ffffff" },
+        textColor: "#536056",
+        fontFamily: "Geist, -apple-system, BlinkMacSystemFont, sans-serif",
         fontSize: 11,
       },
-      grid: { vertLines: { color: "#181f2c" }, horzLines: { color: "#181f2c" } },
-      rightPriceScale: { borderColor: "#1f2735" },
-      timeScale: { borderColor: "#1f2735" },
+      grid: { vertLines: { color: "#eef2ea" }, horzLines: { color: "#e8ede3" } },
+      rightPriceScale: { borderColor: "#e0e5dc" },
+      timeScale: { borderColor: "#e0e5dc" },
     });
 
     const ddSeries = ddChart.addAreaSeries({
-      lineColor: "#ef4444",
-      topColor: "rgba(239, 68, 68, 0.04)",
-      bottomColor: "rgba(239, 68, 68, 0.30)",
-      lineWidth: 1,
+      lineColor: "#b84a42",
+      topColor: "rgba(184, 74, 66, 0.04)",
+      bottomColor: "rgba(184, 74, 66, 0.24)",
+      lineWidth: 2,
       title: "Sụt giảm %",
     });
     ddSeries.setData(curve.map((pt) => ({ time: pt.date as Time, value: pt.drawdown_pct })));
@@ -174,14 +176,9 @@ export function QuantLabWorkspace({ report, loading, onRunBacktest }: QuantLabWo
     <div className="space-y-3">
       <section className="border border-hairline bg-panel p-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-3">
-          <div>
-            <h2 className="text-sm font-semibold uppercase tracking-wider text-ink">
-              Phòng Kiểm Định Chiến Thuật Quá Khứ (Walk-Forward Backtest)
-            </h2>
-            <p className="text-xs text-muted">
-              Mô phỏng trung thực 100% luật chứng khoán Việt Nam: Khóa hàng T+2.5, trừ đủ phí sở 0.06% + thuế bán 0.10% + độ trượt giá, không nhìn trộm dữ liệu tương lai.
-            </p>
-          </div>
+          <h2 className="text-sm font-bold text-ink">
+            Kiểm định chiến thuật (Walk-Forward)
+          </h2>
           <div className="flex flex-wrap gap-1.5">
             {PRESET_BASKETS.map((preset) => (
               <button

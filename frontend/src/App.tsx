@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { HeaderBar } from "./components/HeaderBar";
-import { BeginnerGuidedWorkspace } from "./components/BeginnerGuidedWorkspace";
-import { TerminalWorkspace } from "./components/TerminalWorkspace";
-import { QuantLabWorkspace } from "./components/QuantLabWorkspace";
-import { ExecutionRiskWorkspace } from "./components/ExecutionRiskWorkspace";
 import { LoginGate } from "./components/LoginGate";
+import { WorkspaceTabPanels } from "./components/cockpit/WorkspaceTabPanels";
 import { terminalApi } from "./services/api";
-import { TerminalStreamClient, type StreamEnvelope } from "./services/ws";
+import { AppConfirmDialog, type ConfirmModalKind, type StagedLiveOrder } from "./components/cockpit/AppConfirmDialog";
+import { useTerminalStreamEffect } from "./components/cockpit/useTerminalStreamEffect";
 import { formatVnd } from "./utils/format";
 import type {
   AIAnalysisEnvelope,
@@ -24,7 +22,6 @@ import type {
   FinalOrderDecision,
   LiveAutoBotStatus,
   OrderRecord,
-  OrderSide,
   PortfolioSummary,
   PositionExitAdvice,
   ReplayStatus,
@@ -36,17 +33,6 @@ import type {
   WorkspaceId,
 } from "./types/terminal";
 
-type ConfirmModalKind = "kill" | "reset" | "live_order" | null;
-
-interface StagedLiveOrder {
-  symbol: string;
-  side: OrderSide;
-  quantity: number;
-  priceVnd: number;
-  stopLossVnd?: number;
-  takeProfitVnd?: number;
-  allowOddLot: boolean;
-}
 
 function readInitialBudget(): number {
   try {
@@ -291,136 +277,30 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [authChecked, authenticated, selectedSymbol, timeframe, budgetVnd, riskProfile, allowOddLot, aiAnalysis, refreshBudgetAdvisor]);
 
-  useEffect(() => {
-    if (!authChecked || !authenticated) {
-      return;
-    }
-    const handleStreamMessage = (envelope: StreamEnvelope) => {
-      if (envelope.type === "snapshot") {
-        const snapMode = envelope.data["broker_mode"] as BrokerMode | undefined;
-        const snapDnse = envelope.data["dnse"] as DNSEConnectionStatus | undefined;
-        const snapBot = envelope.data["autobot"] as LiveAutoBotStatus | undefined;
-        const snapPort = envelope.data["portfolio"] as PortfolioSummary | undefined;
-        const snapReplay = envelope.data["replay"] as ReplayStatus | undefined;
-        const snapProps = envelope.data["proposals"] as TradeProposal[] | undefined;
-        if (snapMode) setBrokerMode(snapMode);
-        if (snapDnse) setDnseStatus(snapDnse);
-        if (snapBot) setAutoBotStatus(snapBot);
-        if (snapPort) setPortfolio(snapPort);
-        if (snapReplay) setReplay(snapReplay);
-        if (snapProps) setProposals(snapProps);
-        return;
-      }
 
-      if (envelope.type === "dnse_status") {
-        setDnseStatus(envelope.data as unknown as DNSEConnectionStatus);
-        return;
-      }
-
-      if (envelope.type === "autobot_status") {
-        setAutoBotStatus(envelope.data as unknown as LiveAutoBotStatus);
-        return;
-      }
-
-      if (envelope.type === "replay_status") {
-        setReplay(envelope.data as unknown as ReplayStatus);
-        return;
-      }
-
-      if (envelope.type === "portfolio_update") {
-        setPortfolio(envelope.data as unknown as PortfolioSummary);
-        return;
-      }
-
-      if (envelope.type === "ai_verdict") {
-        const env = envelope.data as unknown as AIAnalysisEnvelope;
-        if (env.symbol === selectedSymbolRef.current) {
-          setAiAnalysis(env);
-        }
-        return;
-      }
-
-      if (envelope.type === "proposal_event" || envelope.type === "order_event") {
-        void refreshDeskData(false);
-        void refreshChartAndSignal(selectedSymbolRef.current, timeframeRef.current);
-        return;
-      }
-
-      if (envelope.type === "kill_switch") {
-        void refreshDeskData(false);
-        notifyBanner("Trạng thái Ngắt Khẩn Cấp đã được cập nhật", "warn");
-        return;
-      }
-
-      if (envelope.type === "replay_tick") {
-        const payload = envelope.data;
-        const repStatus = payload["replay_status"] as ReplayStatus | undefined;
-        const portAfter = payload["portfolio"] as PortfolioSummary | undefined;
-        const barObj = payload["bar"] as
-          | {
-              symbol: string;
-              timeframe: string;
-              ts: string;
-              time: number;
-              open: number;
-              high: number;
-              low: number;
-              close: number;
-              volume: number;
-              ema20: number;
-              ema50: number;
-              atrStop: number;
-            }
-          | undefined;
-        const sigObj = payload["signal"] as AlphaSignal | undefined;
-        const aiObj = payload["ai_analysis"] as AIAnalysisEnvelope | null | undefined;
-
-        if (repStatus) setReplay(repStatus);
-        if (portAfter) setPortfolio(portAfter);
-
-        if (barObj && barObj.symbol === selectedSymbolRef.current && barObj.timeframe === timeframeRef.current) {
-          const pointTime: string | number =
-            barObj.timeframe === "1D" ? barObj.ts.slice(0, 10) : barObj.time;
-          const nextCandle: ChartCandlePoint = {
-            time: pointTime,
-            open: barObj.open,
-            high: barObj.high,
-            low: barObj.low,
-            close: barObj.close,
-            volume: barObj.volume,
-            ema20: barObj.ema20,
-            ema50: barObj.ema50,
-            atrStopBand: barObj.atrStop,
-            atrUpperBand: null,
-          };
-          setCandles((prev) => {
-            const last = prev[prev.length - 1];
-            if (last && String(last.time) === String(nextCandle.time)) {
-              return [...prev.slice(0, -1), nextCandle];
-            }
-            return [...prev, nextCandle];
-          });
-          if (sigObj) setSignal(sigObj);
-          if (aiObj !== undefined) setAiAnalysis(aiObj);
-          void refreshBudgetAdvisor(
-            selectedSymbolRef.current,
-            timeframeRef.current,
-            budgetRef.current,
-            profileRef.current,
-            oddLotRef.current,
-          );
-        }
-
-        if (payload["proposal"] || payload["auto_order"] || payload["protective_order"]) {
-          void refreshDeskData(false);
-        }
-      }
-    };
-
-    const stream = new TerminalStreamClient(handleStreamMessage, setWsConnected);
-    stream.connect();
-    return () => stream.disconnect();
-  }, [authChecked, authenticated, notifyBanner, refreshBudgetAdvisor, refreshChartAndSignal, refreshDeskData]);
+  useTerminalStreamEffect({
+    authChecked,
+    authenticated,
+    selectedSymbolRef,
+    timeframeRef,
+    budgetRef,
+    profileRef,
+    oddLotRef,
+    setBrokerMode,
+    setDnseStatus,
+    setAutoBotStatus,
+    setPortfolio,
+    setReplay,
+    setProposals,
+    setAiAnalysis,
+    setCandles,
+    setSignal,
+    setWsConnected,
+    refreshDeskData,
+    refreshChartAndSignal,
+    refreshBudgetAdvisor,
+    notifyBanner,
+  });
 
   const openModal = (kind: ConfirmModalKind) => {
     setModalKind(kind);
@@ -993,234 +873,95 @@ export function App() {
         </div>
       ) : null}
 
-      <main className="mx-auto max-w-[1920px] p-3">
-        <div
-          role="tabpanel"
-          aria-labelledby="tab-beginner"
-          hidden={activeWorkspace !== "beginner"}
-        >
-          {activeWorkspace === "beginner" ? (
-            <BeginnerGuidedWorkspace
-              plan={autopilotPlan}
-              loading={decisionLoading}
-              brokerMode={brokerMode}
-              dnseStatus={dnseStatus}
-              autoBotStatus={autoBotStatus}
-              autoBotScanning={autoBotScanning}
-              otpBusy={otpBusy}
-              budgetVnd={budgetVnd}
-              riskProfile={riskProfile}
-              portfolio={portfolio}
-              replay={replay}
-              symbols={symbols}
-              manualExitAdvice={manualExitAdvice}
-              exitLoading={exitLoading}
-              onChangeBudget={handleBudgetChange}
-              onChangeRiskProfile={setRiskProfile}
-              onSyncPaperWallet={() => void handleSyncPaperWallet()}
-              onRefreshLiveAccount={() => void handleRefreshLiveAccount()}
-              onToggleAutoBot={(en) => void handleToggleAutoBot(en)}
-              onRunAutoBotNow={() => void handleRunAutoBotNow()}
-              onSendSampleNtfy={() => void handleSendSampleNtfy()}
-              onVerifyDnseOtp={handleVerifyDnseOtp}
-              onRequestEmailOtp={handleRequestEmailOtp}
-              onRequestSmartOtpHandoff={handleRequestSmartOtpHandoff}
-              onSwitchBrokerMode={(m) => void handleSwitchBrokerMode(m)}
-              onBuyRecommended={handleBuyDirect}
-              onSellPosition={(sym, qty, px) => handleSellHolding(sym, qty, px, true)}
-              onCheckManualSell={(sym, bpx, qty, days) =>
-                void handleCheckManualSell(sym, bpx, qty, days)
-              }
-              onJumpPracticeWave={(sym) => void handleJumpPracticeWave(sym)}
-              onStepPracticeDay={() => void handleReplayAction("step")}
-              onExitPracticeMode={() => void handleExitPracticeMode()}
-              onOpenProChart={(sym) => {
-                setSelectedSymbol(sym);
-                setActiveWorkspace("terminal");
-              }}
-            />
-          ) : null}
-        </div>
+      <WorkspaceTabPanels
+        activeWorkspace={activeWorkspace}
+        setActiveWorkspace={setActiveWorkspace}
+        symbols={symbols}
+        selectedSymbol={selectedSymbol}
+        setSelectedSymbol={setSelectedSymbol}
+        timeframe={timeframe}
+        setTimeframe={setTimeframe}
+        brokerMode={brokerMode}
+        dnseStatus={dnseStatus}
+        autoBotStatus={autoBotStatus}
+        autoBotScanning={autoBotScanning}
+        otpBusy={otpBusy}
+        budgetVnd={budgetVnd}
+        riskProfile={riskProfile}
+        setRiskProfile={setRiskProfile}
+        allowOddLot={allowOddLot}
+        setAllowOddLot={setAllowOddLot}
+        isLiveMode={isLiveMode}
+        budgetDecision={budgetDecision}
+        autopilotPlan={autopilotPlan}
+        decisionLoading={decisionLoading}
+        manualExitAdvice={manualExitAdvice}
+        exitLoading={exitLoading}
+        candles={candles}
+        markers={markers}
+        signal={signal}
+        aiAnalysis={aiAnalysis}
+        aiLoading={aiLoading}
+        opportunities={opportunities}
+        scannerLoading={scannerLoading}
+        portfolio={portfolio}
+        riskConfig={riskConfig}
+        ntfyTopicUrl={ntfyTopicUrl}
+        proposals={proposals}
+        orders={orders}
+        stopOrders={stopOrders}
+        auditLogs={auditLogs}
+        replay={replay}
+        backtestReport={backtestReport}
+        backtestLoading={backtestLoading}
+        showEma={showEma}
+        setShowEma={setShowEma}
+        showAtrStop={showAtrStop}
+        setShowAtrStop={setShowAtrStop}
+        showMarkers={showMarkers}
+        setShowMarkers={setShowMarkers}
+        handleBudgetChange={handleBudgetChange}
+        handleSyncPaperWallet={handleSyncPaperWallet}
+        handleRefreshLiveAccount={handleRefreshLiveAccount}
+        handleToggleAutoBot={handleToggleAutoBot}
+        handleRunAutoBotNow={handleRunAutoBotNow}
+        handleSendSampleNtfy={handleSendSampleNtfy}
+        handleVerifyDnseOtp={handleVerifyDnseOtp}
+        handleRequestEmailOtp={handleRequestEmailOtp}
+        handleRequestSmartOtpHandoff={handleRequestSmartOtpHandoff}
+        handleSwitchBrokerMode={handleSwitchBrokerMode}
+        handleBuyDirect={handleBuyDirect}
+        handleSellHolding={handleSellHolding}
+        handleCheckManualSell={handleCheckManualSell}
+        handleJumpPracticeWave={handleJumpPracticeWave}
+        handleReplayAction={handleReplayAction}
+        handleExitPracticeMode={handleExitPracticeMode}
+        handleExecuteRecommendedOrder={handleExecuteRecommendedOrder}
+        refreshScanner={refreshScanner}
+        handleRunDeepAi={handleRunDeepAi}
+        handleStageProposal={handleStageProposal}
+        handleApproveProposal={handleApproveProposal}
+        handleRejectProposal={handleRejectProposal}
+        handleRunBacktest={handleRunBacktest}
+        handleCancelLiveOrder={handleCancelLiveOrder}
+        handleArmServerStopLoss={handleArmServerStopLoss}
+        handleCancelStopOrder={handleCancelStopOrder}
+        handleUpdateRisk={handleUpdateRisk}
+        handleTestNtfy={handleTestNtfy}
+        openKillModal={() => openModal("kill")}
+        openResetModal={() => openModal("reset")}
+      />
 
-        <div
-          role="tabpanel"
-          aria-labelledby="tab-terminal"
-          hidden={activeWorkspace !== "terminal"}
-        >
-          {activeWorkspace === "terminal" ? (
-            <TerminalWorkspace
-              symbols={symbols}
-              selectedSymbol={selectedSymbol}
-              timeframe={timeframe}
-              candles={candles}
-              markers={markers}
-              signal={signal}
-              aiAnalysis={aiAnalysis}
-              aiLoading={aiLoading}
-              opportunities={opportunities}
-              scannerLoading={scannerLoading}
-              proposals={proposals}
-              replay={replay}
-              showEma={showEma}
-              showAtrStop={showAtrStop}
-              showMarkers={showMarkers}
-              budgetVnd={budgetVnd}
-              riskProfile={riskProfile}
-              allowOddLot={allowOddLot}
-              isLiveMode={isLiveMode}
-              budgetDecision={budgetDecision}
-              decisionLoading={decisionLoading}
-              paperCashVnd={portfolio?.cash_vnd ?? null}
-              onChangeBudget={handleBudgetChange}
-              onChangeRiskProfile={setRiskProfile}
-              onToggleOddLot={setAllowOddLot}
-              onSyncPaperWallet={() => void handleSyncPaperWallet()}
-              onExecuteRecommendedOrder={handleExecuteRecommendedOrder}
-              onSelectSymbol={setSelectedSymbol}
-              onSelectTimeframe={setTimeframe}
-              onToggleEma={() => setShowEma((v) => !v)}
-              onToggleAtrStop={() => setShowAtrStop((v) => !v)}
-              onToggleMarkers={() => setShowMarkers((v) => !v)}
-              onRefreshScanner={() => void refreshScanner()}
-              onRunDeepAi={(force) => void handleRunDeepAi(force)}
-              onStageProposal={() => void handleStageProposal()}
-              onApproveProposal={(id) => void handleApproveProposal(id)}
-              onRejectProposal={(id) => void handleRejectProposal(id)}
-              onReplayAction={(action, speed) =>
-                void handleReplayAction(action, speed !== undefined ? { speed } : undefined)
-              }
-            />
-          ) : null}
-        </div>
-
-        <div
-          role="tabpanel"
-          aria-labelledby="tab-quantlab"
-          hidden={activeWorkspace !== "quantlab"}
-        >
-          {activeWorkspace === "quantlab" ? (
-            <QuantLabWorkspace
-              report={backtestReport}
-              loading={backtestLoading}
-              onRunBacktest={(cfg) => void handleRunBacktest(cfg)}
-            />
-          ) : null}
-        </div>
-
-        <div
-          role="tabpanel"
-          aria-labelledby="tab-execution"
-          hidden={activeWorkspace !== "execution"}
-        >
-          {activeWorkspace === "execution" ? (
-            <ExecutionRiskWorkspace
-              brokerMode={brokerMode}
-              dnseStatus={dnseStatus}
-              portfolio={portfolio}
-              riskConfig={riskConfig}
-              orders={orders}
-              stopOrders={stopOrders}
-              auditLogs={auditLogs}
-              replay={replay}
-              ntfyTopicUrl={ntfyTopicUrl}
-              onSwitchBrokerMode={(m) => void handleSwitchBrokerMode(m)}
-              onRefreshLiveAccount={() => void handleRefreshLiveAccount()}
-              onCancelLiveOrder={(id) => void handleCancelLiveOrder(id)}
-              onArmServerStopLoss={(sym, qty, px) => void handleArmServerStopLoss(sym, qty, px)}
-              onCancelStopOrder={(id) => void handleCancelStopOrder(id)}
-              onUpdateRisk={(patch) => void handleUpdateRisk(patch)}
-              onTestNtfy={(url) => void handleTestNtfy(url)}
-              onOpenKillDialog={() => openModal("kill")}
-              onOpenResetDialog={() => openModal("reset")}
-              onSellHolding={handleSellHolding}
-              onReplayControl={(action, opts) => void handleReplayAction(action, opts)}
-            />
-          ) : null}
-        </div>
-      </main>
-
-      <dialog
-        ref={confirmDialogRef}
-        aria-labelledby="confirm-dialog-heading"
-        onClose={() => void handleDialogClose()}
-      >
-        <div className="p-5">
-          <h1 id="confirm-dialog-heading" className="text-sm font-bold uppercase tracking-wider text-ink">
-            {modalKind === "live_order" && stagedLiveOrder
-              ? `XÁC NHẬN ĐẶT LỆNH TIỀN THẬT TRÊN ENTRADE X (${stagedLiveOrder.side === "BUY" ? "MUA" : "BÁN"} ${stagedLiveOrder.symbol})`
-              : modalKind === "kill"
-                ? portfolio?.kill_switch_active
-                  ? "Mở Khóa Lại Hệ Thống Đặt Lệnh?"
-                  : "Kích Hoạt Khóa Dừng Khẩn Cấp?"
-                : `Làm Mới Ví Tập Về ${formatVnd(budgetVnd)} đ?`}
-          </h1>
-
-          {modalKind === "live_order" && stagedLiveOrder ? (
-            <div className="mt-3 space-y-2 border border-hairline bg-canvas p-3 text-xs">
-              <div className="flex justify-between">
-                <span className="text-muted">Tài khoản thực thi:</span>
-                <span className="font-mono font-bold text-gain">
-                  DNSE Entrade X ({dnseStatus?.account_no || "Tiền thật"})
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-muted">Lệnh &amp; Mã cổ phiếu:</span>
-                <span className="font-mono font-bold text-ink">
-                  {stagedLiveOrder.side === "BUY" ? "MUA (LO)" : "BÁN (LO)"} · {stagedLiveOrder.symbol}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-muted">Số lượng đặt:</span>
-                <span className="font-mono font-bold text-ink tabular-nums">
-                  {stagedLiveOrder.quantity} cổ phiếu ({stagedLiveOrder.quantity < 100 ? "Lô lẻ" : "Lô chẵn"})
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-muted">Giá đặt LO:</span>
-                <span className="font-mono font-bold text-ink tabular-nums">
-                  {formatVnd(stagedLiveOrder.priceVnd)} đ / cổ phiếu
-                </span>
-              </div>
-              <div className="flex justify-between border-t border-hairline pt-2">
-                <span className="text-muted">Ước tính tổng giá trị lệnh:</span>
-                <span className="font-mono text-sm font-bold text-warn tabular-nums">
-                  ~{formatVnd(estOrderValueVnd)} đ (Gói Tiền Mặt 100% · Không Vay Nợ)
-                </span>
-              </div>
-            </div>
-          ) : (
-            <p className="mt-2 text-xs leading-relaxed text-muted">
-              {modalKind === "kill"
-                ? portfolio?.kill_switch_active
-                  ? "Sau khi mở khóa, bạn có thể tiếp tục tạo đề xuất và đặt lệnh trong giới hạn an toàn vốn."
-                  : "Kích hoạt sẽ lập tức chặn mọi lệnh MUA mới, tạm dừng bộ phát lại và gửi cảnh báo khẩn qua ntfy."
-                : `Hệ thống sẽ xóa các lệnh thử nghiệm cũ và nạp lại đúng ${formatVnd(budgetVnd)} đ vào Ví Tập.`}
-            </p>
-          )}
-
-          <form method="dialog" className="mt-4 flex justify-end gap-2">
-            <button
-              value="cancel"
-              autoFocus
-              className="border border-hairline bg-elevated px-3.5 py-1.5 font-mono text-xs text-ink hover:border-subtle"
-            >
-              Hủy
-            </button>
-            <button
-              value="confirm"
-              className={`border px-3.5 py-1.5 font-mono text-xs font-semibold ${
-                modalKind === "live_order"
-                  ? "border-gain bg-gain/25 text-gain hover:bg-gain/35"
-                  : "border-loss bg-loss/20 text-loss hover:bg-loss/30"
-              }`}
-            >
-              {modalKind === "live_order" && stagedLiveOrder
-                ? `Gửi Lệnh ${stagedLiveOrder.side === "BUY" ? "MUA" : "BÁN"} Thật (${formatVnd(estOrderValueVnd)} đ)`
-                : "Xác Nhận"}
-            </button>
-          </form>
-        </div>
-      </dialog>
+      <AppConfirmDialog
+        confirmDialogRef={confirmDialogRef}
+        modalKind={modalKind}
+        stagedLiveOrder={stagedLiveOrder}
+        portfolio={portfolio}
+        dnseStatus={dnseStatus}
+        budgetVnd={budgetVnd}
+        estOrderValueVnd={estOrderValueVnd}
+        onDialogClose={handleDialogClose}
+      />
     </div>
   );
 }

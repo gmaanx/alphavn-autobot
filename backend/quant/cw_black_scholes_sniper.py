@@ -9,7 +9,7 @@ import pandas as pd
 from pydantic import BaseModel
 
 from backend.core.models import Exchange
-from backend.core.vn_rules import BOARD_LOT_SIZE, ICT_TZ
+from backend.core.vn_rules import BOARD_LOT_SIZE, ICT_TZ, calculate_cw_price_limits
 from backend.quant.all_weather_4season_engine import compute_rsi_fast
 from backend.quant.panel_ml_engine import GLOBAL_PANEL_STACKER
 
@@ -20,6 +20,44 @@ def _norm_cdf(x: float) -> float:
 
 def _norm_pdf(x: float) -> float:
     return math.exp(-0.5 * x * x) / math.sqrt(2.0 * math.pi)
+
+
+def discount_cash_dividends_from_spot(
+    spot_s: float,
+    dividends: list[tuple[float, float]] | None = None,
+    rate_r: float = 0.045,
+) -> float:
+    base_s = max(10.0, float(spot_s))
+    if not dividends:
+        return base_s
+    pv_div = 0.0
+    for div_vnd, t_years in dividends:
+        if div_vnd > 0.0 and t_years > 0.0:
+            pv_div += float(div_vnd) * math.exp(-float(rate_r) * float(t_years))
+    return max(10.0, base_s - pv_div)
+
+
+def passes_cw_v23_microstructure_gate(
+    cw_price_vnd: float,
+    bid1_vnd: float,
+    ask1_vnd: float,
+    bid1_vol: float,
+    avg_5d_turnover_vnd: float,
+    days_to_last_trading: int,
+) -> tuple[bool, str]:
+    if cw_price_vnd < 1_000.0:
+        return False, "CW_PRICE_BELOW_1000"
+    if bid1_vnd <= 0.0 or ask1_vnd <= 0.0 or ask1_vnd < bid1_vnd:
+        return False, "CW_EMPTY_BOOK"
+    if (ask1_vnd - bid1_vnd) / bid1_vnd > 0.015:
+        return False, "CW_SPREAD_ABOVE_1_5PCT"
+    if avg_5d_turnover_vnd < 500_000_000.0:
+        return False, "CW_5D_TURNOVER_BELOW_500M"
+    if (bid1_vnd * bid1_vol) < 15_000_000.0:
+        return False, "CW_BID1_DEPTH_BELOW_15M"
+    if days_to_last_trading < 45:
+        return False, "CW_DAYS_BELOW_45"
+    return True, "CW_MICROSTRUCTURE_OK"
 
 
 def _bs_call_warrant_fair(
@@ -217,17 +255,20 @@ class BlackScholesCWSniperEngine:
         bars_by_symbol: dict[str, pd.DataFrame],
         vnindex_df: pd.DataFrame | None = None,
         allow_network: bool = True,
+        expected_dividends_by_symbol: dict[str, list[tuple[float, float]]] | None = None,
+        override_cw_rows: list[dict[str, Any]] | None = None,
     ) -> CoveredWarrantSniperReport:
         today_d = datetime.now(tz=ICT_TZ).date()
         exch_map = {k: Exchange.HOSE for k in bars_by_symbol if k != "VNINDEX"}
         preds = GLOBAL_PANEL_STACKER.predict_universe_batch(bars_by_symbol, exch_map, vnindex_df=vnindex_df)
 
-        mother_stats: dict[str, tuple[float, float, bool, float, float, float]] = {}
+        mother_stats: dict[str, tuple[float, float, float, bool, float, float, float]] = {}
         for m_sym, m_df in bars_by_symbol.items():
             if m_sym == "VNINDEX" or len(m_df) < 35:
                 continue
             mc = m_df["close"].to_numpy(dtype=float)
             s_px = float(mc[-1])
+            u_ref_px = float(mc[-2]) if len(mc) >= 2 else s_px
             rets = np.diff(np.log(np.maximum(1.0, mc[-32:])))
             hv = float(np.clip(np.std(rets) * math.sqrt(252.0), 0.20, 0.72)) if len(rets) >= 10 else 0.32
             ema20 = float(pd.Series(mc).ewm(span=20, adjust=False).mean().iloc[-1])
@@ -237,29 +278,44 @@ class BlackScholesCWSniperEngine:
             p_m = preds.get(m_sym)
             m_win = p_m.calibrated_win_prob_pct if p_m else 54.0
             m_sup10 = p_m.super_surge_10pct_prob_pct if p_m else 28.0
-            mother_stats[m_sym.upper()] = (s_px, hv, trend_ok, m_win, m_sup10, m_rsi2)
+            mother_stats[m_sym.upper()] = (s_px, u_ref_px, hv, trend_ok, m_win, m_sup10, m_rsi2)
 
-        raw_rows = self._fetch_live_cw_rows() if allow_network else []
+        raw_rows = override_cw_rows if override_cw_rows is not None else (self._fetch_live_cw_rows() if allow_network else [])
         candidates: list[CoveredWarrantCandidate] = []
         scanned_total = len(raw_rows)
 
-        if not raw_rows and mother_stats:
+        if override_cw_rows is None and not raw_rows and mother_stats:
             scanned_total = min(12, len(mother_stats) * 3)
-            for idx_fb, (m_sym, (s_px, hv, trend_ok, m_win, m_sup10, _)) in enumerate(list(mother_stats.items())[:4]):
-                k_rat = 4.0 if s_px >= 25_000 else 2.0
-                strike = round(s_px * 0.98 / 100.0) * 100.0
+            for idx_fb, (m_sym, (s_px, u_ref_px, hv, trend_ok, m_win, m_sup10, _)) in enumerate(list(mother_stats.items())[:4]):
+                k_rat = max(1.0, round(s_px / 15_000.0, 1))
+                strike = round(s_px * 0.95 / 100.0) * 100.0
                 days_left = 95
-                fair_v, delta_v = _bs_call_warrant_fair(s_px, strike, days_left / 365.0, 0.045, hv, k_rat)
-                fair_next, _ = _bs_call_warrant_fair(s_px, strike, (days_left - 1) / 365.0, 0.045, hv, k_rat)
-                cw_px = max(350.0, round(fair_v * 0.96 / 10.0) * 10.0)
-                iv_sol, vega_1 = _solve_cw_implied_vol(cw_px, s_px, strike, days_left / 365.0, 0.045, k_rat, hv)
+                divs = expected_dividends_by_symbol.get(m_sym) if expected_dividends_by_symbol else None
+                s_adj = discount_cash_dividends_from_spot(s_px, divs, 0.045)
+                fair_v, delta_v = _bs_call_warrant_fair(s_adj, strike, days_left / 365.0, 0.045, hv, k_rat)
+                fair_next, _ = _bs_call_warrant_fair(s_adj, strike, (days_left - 1) / 365.0, 0.045, hv, k_rat)
+                cw_px = max(1_250.0, round(fair_v * 0.96 / 10.0) * 10.0)
+                bid1_fb = cw_px - 10.0
+                ask1_fb = cw_px
+                ok_gate, _ = passes_cw_v23_microstructure_gate(
+                    cw_price_vnd=cw_px,
+                    bid1_vnd=bid1_fb,
+                    ask1_vnd=ask1_fb,
+                    bid1_vol=30_000.0,
+                    avg_5d_turnover_vnd=850_000_000.0,
+                    days_to_last_trading=days_left,
+                )
+                if not ok_gate:
+                    continue
+                cw_lim = calculate_cw_price_limits(cw_px, u_ref_px, k_rat, Exchange.HOSE)
+                iv_sol, vega_1 = _solve_cw_implied_vol(cw_px, s_adj, strike, days_left / 365.0, 0.045, k_rat, hv)
                 iv_edge = (hv - iv_sol) * 100.0
-                e_gear = delta_v * (s_px / max(1.0, cw_px * k_rat))
+                e_gear = delta_v * (s_adj / max(1.0, cw_px * k_rat))
                 theta_pct = max(0.05, (fair_v - fair_next) / max(1.0, cw_px) * 100.0)
-                lots = max(1, int((max(cw_budget_vnd, 100_000.0) * 0.995) // (cw_px * 100.0 * 1.002)))
+                lots = max(1, int((max(cw_budget_vnd, 150_000.0) * 0.995) // (cw_px * 100.0 * 1.002)))
                 qty_cw = lots * BOARD_LOT_SIZE
                 tp_cw = round(cw_px * (1.0 + min(0.45, max(0.24, 0.065 * e_gear))) / 10.0) * 10.0
-                sl_cw = max(10.0, round(cw_px * 0.89 / 10.0) * 10.0)
+                sl_cw = max(cw_lim.floor_price, round(cw_px * 0.89 / 10.0) * 10.0)
                 gain_pct = (tp_cw - cw_px) / cw_px * 100.0
                 comp_sc = 62.0 + m_win * 0.25 + e_gear * 2.2 + max(0.0, iv_edge * 0.4) - idx_fb
                 candidates.append(
@@ -268,11 +324,11 @@ class BlackScholesCWSniperEngine:
                         underlying_symbol=m_sym,
                         issuer_name="SSI",
                         cw_price_vnd=cw_px,
-                        ceiling_price_vnd=round(cw_px * 1.45 / 10.0) * 10.0,
-                        floor_price_vnd=max(10.0, round(cw_px * 0.55 / 10.0) * 10.0),
-                        best_bid_vnd=cw_px - 10.0,
-                        best_ask_vnd=cw_px,
-                        spread_pct=round(10.0 / cw_px * 100.0, 2),
+                        ceiling_price_vnd=cw_lim.ceiling_price,
+                        floor_price_vnd=cw_lim.floor_price,
+                        best_bid_vnd=bid1_fb,
+                        best_ask_vnd=ask1_fb,
+                        spread_pct=round((ask1_fb - bid1_fb) / bid1_fb * 100.0, 2),
                         volume_today=85_000,
                         exercise_price_vnd=strike,
                         conversion_ratio=k_rat,
@@ -323,8 +379,6 @@ class BlackScholesCWSniperEngine:
             if last_td is None:
                 continue
             days_left = (last_td - today_d).days
-            if days_left < 40:
-                continue
 
             ref_px = float(li.get("refPrice") or mp.get("referencePrice") or 0.0)
             m_px = float(mp.get("matchPrice") or 0.0)
@@ -333,18 +387,27 @@ class BlackScholesCWSniperEngine:
             ask1 = float(asks[0].get("price") or 0.0) if asks and isinstance(asks[0], dict) else 0.0
             bid1 = float(bids[0].get("price") or 0.0) if bids and isinstance(bids[0], dict) else 0.0
             cw_px = ask1 if ask1 > 0 else (m_px if m_px > 0 else ref_px)
-            if cw_px < 260.0 or cw_px > 2_800.0:
+            if cw_px > 4_500.0:
                 continue
 
             vol_today = int(float(mp.get("accumulatedVolume") or 0))
-            ask1_v = int(float(asks[0].get("volume") or 0)) if asks and isinstance(asks[0], dict) else 0
-            bid1_v = int(float(bids[0].get("volume") or 0)) if bids and isinstance(bids[0], dict) else 0
-            if vol_today < 5_000 and (ask1_v + bid1_v) < 15_000:
+            val_today_raw = float(mp.get("accumulatedValue") or 0.0)
+            val_today_vnd = val_today_raw * 1_000_000.0 if 0.0 < val_today_raw < 100_000.0 else (val_today_raw if val_today_raw > 0 else vol_today * cw_px)
+            avg_5d_turn = float(mp.get("avg5dValueVnd") or li.get("avg5dValueVnd") or max(val_today_vnd, float(mp.get("avgVolume5d") or vol_today) * cw_px))
+            bid1_v = float(bids[0].get("volume") or 0.0) if bids and isinstance(bids[0], dict) else 0.0
+
+            ok_v23, _ = passes_cw_v23_microstructure_gate(
+                cw_price_vnd=cw_px,
+                bid1_vnd=bid1,
+                ask1_vnd=ask1,
+                bid1_vol=bid1_v,
+                avg_5d_turnover_vnd=avg_5d_turn,
+                days_to_last_trading=days_left,
+            )
+            if not ok_v23:
                 continue
 
-            spread_pct = ((ask1 - bid1) / ask1 * 100.0) if (ask1 > 0 and bid1 > 0 and ask1 >= bid1) else 2.2
-            if spread_pct > 5.2:
-                continue
+            spread_pct = (ask1 - bid1) / bid1 * 100.0
 
             strike = float(li.get("exercisePrice") or 0.0)
             k_rat = _parse_ratio(li.get("exerciseRatio"))
@@ -354,15 +417,18 @@ class BlackScholesCWSniperEngine:
             m_tup = mother_stats.get(u_sym)
             if m_tup is None:
                 continue
-            s_px, hv, trend_ok, m_win, m_sup10, m_rsi2 = m_tup
+            s_px, u_ref_px, hv, trend_ok, m_win, m_sup10, m_rsi2 = m_tup
+
+            divs = expected_dividends_by_symbol.get(u_sym) if expected_dividends_by_symbol else None
+            s_adj = discount_cash_dividends_from_spot(s_px, divs, 0.045)
 
             years_t = days_left / 365.0
-            fair_v, delta_v = _bs_call_warrant_fair(s_px, strike, years_t, 0.045, hv, k_rat)
-            fair_tom, _ = _bs_call_warrant_fair(s_px, strike, max(1, days_left - 1) / 365.0, 0.045, hv, k_rat)
+            fair_v, delta_v = _bs_call_warrant_fair(s_adj, strike, years_t, 0.045, hv, k_rat)
+            fair_tom, _ = _bs_call_warrant_fair(s_adj, strike, max(1, days_left - 1) / 365.0, 0.045, hv, k_rat)
             if delta_v < 0.34 or delta_v > 0.88:
                 continue
 
-            e_gear = delta_v * (s_px / max(1.0, cw_px * k_rat))
+            e_gear = delta_v * (s_adj / max(1.0, cw_px * k_rat))
             if e_gear < 2.6 or e_gear > 8.8:
                 continue
 
@@ -370,7 +436,7 @@ class BlackScholesCWSniperEngine:
             if theta_pct > 0.90:
                 continue
 
-            iv_sol, vega_1 = _solve_cw_implied_vol(cw_px, s_px, strike, years_t, 0.045, k_rat, hv)
+            iv_sol, vega_1 = _solve_cw_implied_vol(cw_px, s_adj, strike, years_t, 0.045, k_rat, hv)
             iv_edge = (hv - iv_sol) * 100.0
             if iv_edge <= -24.0:
                 continue
@@ -381,8 +447,9 @@ class BlackScholesCWSniperEngine:
             if prem_pct > 18.0:
                 continue
 
-            ceil_px = float(li.get("ceiling") or mp.get("ceilingPrice") or round(cw_px * 1.45 / 10.0) * 10.0)
-            flr_px = float(li.get("floor") or mp.get("floorPrice") or 10.0)
+            cw_lim = calculate_cw_price_limits(ref_px if ref_px > 0 else cw_px, u_ref_px, k_rat, Exchange.HOSE)
+            ceil_px = float(li.get("ceiling") or mp.get("ceilingPrice") or cw_lim.ceiling_price)
+            flr_px = float(li.get("floor") or mp.get("floorPrice") or cw_lim.floor_price)
             issuer = str(li.get("issuerName") or "CTCK").upper()
 
             lot_cost_100 = cw_px * 100.0 * 1.0015

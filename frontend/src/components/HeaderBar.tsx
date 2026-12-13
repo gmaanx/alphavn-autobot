@@ -1,4 +1,14 @@
-import { Activity, Bot, ChartNoAxesCombined, KeyRound, ShieldAlert, ShieldCheck, Wallet } from "lucide-react";
+import {
+  Activity,
+  Bot,
+  ChartNoAxesCombined,
+  Clock,
+  KeyRound,
+  Layers,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+} from "lucide-react";
 import type {
   BrokerMode,
   DNSEConnectionStatus,
@@ -8,6 +18,7 @@ import type {
   WorkspaceId,
 } from "../types/terminal";
 import { formatCompactVnd, formatPct, formatVnd } from "../utils/format";
+import { CornerArrowBadge, DonutRingGauge } from "./ui/BotanicalViz";
 
 interface HeaderBarProps {
   activeWorkspace: WorkspaceId;
@@ -25,7 +36,7 @@ interface HeaderBarProps {
 
 const WORKSPACE_TABS: Array<{ id: WorkspaceId; label: string }> = [
   { id: "beginner", label: "Tổng quan" },
-  { id: "terminal", label: "Biểu đồ" },
+  { id: "terminal", label: "Biểu đồ & Săn kèo" },
   { id: "quantlab", label: "Kiểm định" },
   { id: "execution", label: "Tài khoản & lệnh" },
 ];
@@ -52,7 +63,30 @@ export function HeaderBar({
   const pnlTone = pnlVnd > 0 ? "text-gain" : pnlVnd < 0 ? "text-loss" : "text-muted";
   const cash = portfolio ? `${formatVnd(portfolio.cash_vnd)} ₫` : "—";
   const nav = portfolio ? `${formatVnd(portfolio.nav_vnd)} ₫` : "—";
-  const pnl = portfolio ? formatPct(portfolio.unrealized_pnl_pct, 2, true) : "—";
+  const pnlPctText = portfolio ? formatPct(portfolio.unrealized_pnl_pct, 2, true) : "—";
+  const pnlVndText = portfolio
+    ? `${pnlVnd >= 0 ? "+" : ""}${formatVnd(pnlVnd)} ₫`
+    : "—";
+
+  const exposurePct = Math.min(100, Math.max(0, portfolio?.total_exposure_pct ?? 0));
+  const cashPct = Math.max(0, 100 - exposurePct);
+  const topHolding = portfolio?.holdings?.[0];
+  const allocationSegments = [
+    {
+      id: "equity",
+      label: topHolding ? `Cổ phiếu ${topHolding.symbol}` : "Cổ phiếu nắm giữ",
+      value: Math.max(0.5, exposurePct),
+      color: "#2f4f35",
+      detail: `${exposurePct.toFixed(1)}%`,
+    },
+    {
+      id: "cash",
+      label: "Tiền mặt khả dụng",
+      value: Math.max(0.5, cashPct),
+      color: "#a5d672",
+      detail: `${cashPct.toFixed(1)}%`,
+    },
+  ];
 
   return (
     <>
@@ -143,7 +177,7 @@ export function HeaderBar({
               <dl className="terminal-quick-balances">
                 <div><dt>Tiền mặt</dt><dd>{cash}</dd></div>
                 <div><dt>NAV</dt><dd>{portfolio ? formatCompactVnd(portfolio.nav_vnd) : "—"}</dd></div>
-                <div><dt>Lãi/lỗ</dt><dd className={pnlTone}>{pnl}</dd></div>
+                <div><dt>Lãi/lỗ</dt><dd className={pnlTone}>{pnlPctText}</dd></div>
               </dl>
             )}
           </div>
@@ -153,24 +187,82 @@ export function HeaderBar({
       {overviewActive ? (
         <section className="portfolio-overview terminal-frame" aria-labelledby="portfolio-overview-title">
           <div className="portfolio-cover">
-            <h1 id="portfolio-overview-title">Tổng quan<br />danh mục</h1>
-            <p>{isLiveMode ? "Tài khoản tiền mặt" : inReplay ? "Phiên mô phỏng lịch sử" : "Tài khoản mô phỏng"}</p>
+            <div>
+              <h1 id="portfolio-overview-title">
+                Tổng quan <span className="hero-lime-accent">danh mục</span>
+              </h1>
+              <p className="mt-2.5 text-xs text-[#d3e0d0] sm:text-sm">
+                {isLiveMode
+                  ? `Tiểu khoản ${dnseStatus?.account_no || "Entrade X"} · Tiền mặt 0% Margin`
+                  : inReplay
+                    ? "Chế độ mô phỏng lịch sử"
+                    : "Tài khoản mô phỏng"}
+              </p>
+            </div>
+
+            <div className="portfolio-cover-pillars">
+              <div className="hero-pillar-chip">
+                <ShieldCheck aria-hidden="true" />
+                <span>0% Margin</span>
+              </div>
+              <div className="hero-pillar-chip">
+                <Layers aria-hidden="true" />
+                <span>Lô chẵn G1</span>
+              </div>
+              <div className="hero-pillar-chip">
+                <Clock aria-hidden="true" />
+                <span>Luật T+2.5</span>
+              </div>
+              <div className="hero-pillar-chip">
+                <Sparkles aria-hidden="true" />
+                <span>STOP 24/7</span>
+              </div>
+            </div>
           </div>
-          <dl className="portfolio-balances">
-            <div className="portfolio-nav">
-              <dt>Tổng tài sản (NAV)</dt>
-              <dd>{nav}</dd>
-              <Wallet className="portfolio-nav-icon" aria-hidden="true" />
+
+          <div className="bento-card flex flex-col justify-between gap-4 p-4 sm:p-5">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="bento-kpi-tile">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-xs font-medium text-muted">Tổng tài sản (NAV)</span>
+                  <CornerArrowBadge variant="forest" />
+                </div>
+                <div className="mt-3">
+                  <div className="font-mono text-2xl font-bold tracking-tight text-ink tabular-nums sm:text-[1.7rem]">
+                    {nav}
+                  </div>
+                  <p className="mt-1 text-[11px] text-muted">
+                    Tiền mặt sẵn: <strong className="font-mono text-ink">{cash}</strong>
+                  </p>
+                </div>
+              </div>
+
+              <div className="bento-forest-tile">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="tile-muted text-xs font-medium">Lãi / lỗ tạm tính</span>
+                  <CornerArrowBadge variant="lime" />
+                </div>
+                <div className="mt-3">
+                  <div className="font-mono text-2xl font-bold tracking-tight text-white tabular-nums sm:text-[1.7rem]">
+                    {pnlPctText}
+                  </div>
+                  <p className="tile-muted mt-1 font-mono text-[11px] tabular-nums">
+                    {pnlVndText} · {portfolio?.holdings.length ?? 0} vị thế đang giữ
+                  </p>
+                </div>
+              </div>
             </div>
-            <div className="portfolio-cash">
-              <dt>Tiền mặt</dt>
-              <dd>{cash}</dd>
+
+            <div className="bento-inner p-3.5">
+              <DonutRingGauge
+                segments={allocationSegments}
+                centerValue={`${exposurePct.toFixed(0)}%`}
+                centerLabel="Tỷ trọng CP"
+                size={96}
+                strokeWidth={11}
+              />
             </div>
-            <div className="portfolio-pnl">
-              <dt>Lãi/lỗ chưa thực hiện</dt>
-              <dd className={pnlTone}>{pnl}</dd>
-            </div>
-          </dl>
+          </div>
         </section>
       ) : null}
     </>

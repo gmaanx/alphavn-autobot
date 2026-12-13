@@ -103,8 +103,38 @@ def _map_raw_exchange(raw_ex: Any) -> Exchange:
     return Exchange.HOSE
 
 
-def get_symbol_metadata(symbol: str) -> tuple[Exchange, str, str]:
+def hydrate_dynamic_metadata_from_bars(bars_by_symbol: dict[str, pd.DataFrame] | None) -> None:
+    if not bars_by_symbol:
+        return
+    for raw_sym, df in bars_by_symbol.items():
+        sym = str(raw_sym or "").upper().strip()
+        if not sym or sym in INDEX_SYMBOLS or df is None or df.empty or "exchange" not in df.columns:
+            continue
+        raw_ex = df["exchange"].iloc[-1]
+        if pd.isna(raw_ex) or not str(raw_ex).strip():
+            continue
+        mapped_ex = _map_raw_exchange(raw_ex)
+        if sym in KNOWN_SYMBOL_METADATA:
+            continue
+        prev = DYNAMIC_SYMBOL_METADATA.get(sym)
+        if prev is not None:
+            DYNAMIC_SYMBOL_METADATA[sym] = (mapped_ex, prev[1], prev[2])
+        else:
+            DYNAMIC_SYMBOL_METADATA[sym] = (mapped_ex, sym, "Cổ phiếu Việt Nam")
+
+
+def get_symbol_metadata(symbol: str, df: pd.DataFrame | None = None) -> tuple[Exchange, str, str]:
     sym = symbol.upper().strip()
+    if df is not None and not df.empty and "exchange" in df.columns and sym not in KNOWN_SYMBOL_METADATA:
+        raw_ex = df["exchange"].iloc[-1]
+        if not pd.isna(raw_ex) and str(raw_ex).strip():
+            mapped_ex = _map_raw_exchange(raw_ex)
+            prev = DYNAMIC_SYMBOL_METADATA.get(sym)
+            DYNAMIC_SYMBOL_METADATA[sym] = (
+                mapped_ex,
+                prev[1] if prev else sym,
+                prev[2] if prev else "Cổ phiếu Việt Nam",
+            )
     if sym in DYNAMIC_SYMBOL_METADATA:
         return DYNAMIC_SYMBOL_METADATA[sym]
     if sym in KNOWN_SYMBOL_METADATA:
@@ -112,8 +142,8 @@ def get_symbol_metadata(symbol: str) -> tuple[Exchange, str, str]:
     return (Exchange.HOSE, sym, "Cổ phiếu Việt Nam")
 
 
-def resolve_symbol_exchange(symbol: str) -> Exchange:
-    return get_symbol_metadata(symbol)[0]
+def resolve_symbol_exchange(symbol: str, df: pd.DataFrame | None = None) -> Exchange:
+    return get_symbol_metadata(symbol, df=df)[0]
 
 
 def normalize_ohlcv_prices(df: pd.DataFrame, symbol: str) -> pd.DataFrame:
@@ -484,6 +514,105 @@ class VNStockDataService:
             self.duckdb_store.upsert_many_dataframes(batch_items, timeframe="1D", source="dnse_live_fast")
         return len(batch_items)
 
+    async def backfill_intraday_15m_panel(
+        self,
+        symbols: list[str],
+        trading_sessions: int = 180,
+    ) -> int:
+        targets = [s.upper().strip() for s in dict.fromkeys(symbols) if s.strip() and s.upper().strip() != "VNINDEX"]
+        if not targets:
+            return 0
+        now_ep = int(time.time()) + 3600
+        calendar_days = max(270, int(trading_sessions * 1.55))
+        from_ep = now_ep - calendar_days * 86400
+        sem = asyncio.Semaphore(24)
+        headers = {"Accept": "application/json", "User-Agent": "AlphaVN-MarketWide/2.0"}
+        batch_items: list[tuple[str, Exchange, pd.DataFrame, str, str]] = []
+
+        async def _pull_15m(client: httpx.AsyncClient, sym: str) -> tuple[str, pd.DataFrame]:
+            url = f"{self.dnse_chart_base_url}/stock"
+            async with sem:
+                try:
+                    resp = await client.get(
+                        url,
+                        params={
+                            "from": from_ep,
+                            "to": now_ep,
+                            "symbol": sym,
+                            "resolution": "15",
+                        },
+                    )
+                    if resp.status_code != 200:
+                        return sym, pd.DataFrame()
+                    payload = resp.json()
+                    ts_arr = payload.get("t") or []
+                    if len(ts_arr) < 10:
+                        return sym, pd.DataFrame()
+                    raw_15 = pd.DataFrame(
+                        {
+                            "ts": [
+                                datetime.fromtimestamp(int(ep), tz=ICT_TZ).replace(tzinfo=None)
+                                for ep in ts_arr
+                            ],
+                            "open": payload.get("o", []),
+                            "high": payload.get("h", []),
+                            "low": payload.get("l", []),
+                            "close": payload.get("c", []),
+                            "volume": payload.get("v", []),
+                        }
+                    )
+                    return sym, normalize_ohlcv_prices(raw_15, sym)
+                except Exception:
+                    return sym, pd.DataFrame()
+
+        async with httpx.AsyncClient(timeout=10.0, headers=headers) as client:
+            fetched = await asyncio.gather(*(_pull_15m(client, s) for s in targets))
+
+        for sym, df_15 in fetched:
+            if not df_15.empty:
+                meta = get_symbol_metadata(sym)
+                batch_items.append((sym, meta[0], df_15, meta[1], meta[2]))
+        if batch_items:
+            self.duckdb_store.upsert_many_dataframes(batch_items, timeframe="15m", source="dnse_chart_15m_v23")
+        return len(batch_items)
+
+    async def reconcile_corporate_actions_and_reload_history(
+        self,
+        symbols: list[str],
+        live_ref_prices: dict[str, float] | None = None,
+    ) -> list[str]:
+        reloaded: list[str] = []
+        ref_map = {k.upper(): float(v) for k, v in (live_ref_prices or {}).items() if v and float(v) > 0}
+        clean_syms = [s.upper().strip() for s in dict.fromkeys(symbols) if s.strip() and s.upper().strip() != "VNINDEX"]
+        for sym in clean_syms:
+            needs_reload = False
+            existing_1d = self.duckdb_store.load_bars_df(sym, timeframe="1D")
+            if not existing_1d.empty:
+                last_close = float(existing_1d["close"].iloc[-1])
+                live_ref = ref_map.get(sym, 0.0)
+                if live_ref > 0.0 and last_close > 0.0:
+                    if abs(live_ref - last_close) / last_close > 0.015:
+                        needs_reload = True
+            if not needs_reload:
+                try:
+                    from backend.data.macro_event_tape_service import GLOBAL_MACRO_EVENT_TAPE
+                    ev_shield, _ = await asyncio.to_thread(
+                        GLOBAL_MACRO_EVENT_TAPE.fetch_ticker_news_and_event_shield_sync,
+                        sym,
+                        sym,
+                    )
+                    if ev_shield.ex_rights_paper_trap:
+                        needs_reload = True
+                except Exception:
+                    pass
+            if needs_reload:
+                self.duckdb_store.delete_symbol_bars(sym, timeframe="1D")
+                self.duckdb_store.delete_symbol_bars(sym, timeframe="15m")
+                await asyncio.to_thread(self.ingest_symbol, sym, "1D", None, None, 480)
+                await self.backfill_intraday_15m_panel([sym], trading_sessions=180)
+                reloaded.append(sym)
+        return reloaded
+
     async def fetch_company_and_market_news(
         self,
         symbol: str,
@@ -572,7 +701,7 @@ def generate_deterministic_test_ohlcv(
         ret = float(np.clip(ret, -0.065, 0.065))
         open_px = round(price * (1.0 + float(rng.normal(0.0, 0.004))) / 100.0) * 100.0
         close_px = round(price * (1.0 + ret) / 100.0) * 100.0
-        span = max(200.0, round(abs(close_px - open_px) + price * abs(float(rng.normal(0.008, 0.004))) / 100.0) * 100.0)
+        span = max(200.0, round((abs(close_px - open_px) + price * abs(float(rng.normal(0.008, 0.004)))) / 100.0) * 100.0)
         high_px = max(open_px, close_px) + round((span * 0.5) / 100.0) * 100.0
         low_px = max(1_000.0, min(open_px, close_px) - round((span * 0.5) / 100.0) * 100.0)
         vol_spike = 2.2 if ret > 0.022 else 1.0

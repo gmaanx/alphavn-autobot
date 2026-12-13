@@ -35,6 +35,8 @@ class Settings(BaseSettings):
 
     execution_mode: Literal["SEMI_AUTO", "FULL_AUTO"] = "SEMI_AUTO"
     allow_ato_atc_automation: bool = False
+    allow_odd_lot_new_buy: bool = False
+    drain_legacy_odd_lots: bool = True
     live_trading_enabled: bool = False
 
     ai_conviction_threshold: float = Field(default=70.0, ge=0, le=100.0)
@@ -45,7 +47,7 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-4-hydrogen"
     groq_api_key: str = ""
     groq_base_url: str = "https://api.groq.com/openai/v1"
-    groq_model: str = "llama-3.3-70b-versatile"
+    groq_model: str = "openai/gpt-oss-120b"
     openrouter_api_key: str = ""
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     openrouter_model: str = "meta-llama/llama-3.3-70b-instruct:free"
@@ -56,9 +58,12 @@ class Settings(BaseSettings):
     ntfy_topic_url: str = ""
     telegram_bot_token: str = ""
     telegram_allowed_chat_id: str = ""
+    upstash_redis_rest_url: str = ""
+    upstash_redis_rest_token: str = ""
 
     dnse_api_base_url: str = "https://openapi.dnse.com.vn"
     dnse_ws_url: str = "wss://openapi.dnse.com.vn/ws"
+    dnse_krx_wss_url: str = "wss://datafeed-lts-krx.dnse.com.vn/wss"
     dnse_api_key: str = ""
     dnse_api_secret: str = ""
     dnse_account_no: str = ""

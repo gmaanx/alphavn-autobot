@@ -64,3 +64,26 @@ def extract_ws_token(websocket: WebSocket) -> str:
     if q_tok:
         return q_tok
     return websocket.cookies.get(SESSION_COOKIE_NAME, "").strip()
+
+
+def compute_sovereign_hmac(secret: str, ts_str: str, method: str, path: str) -> str:
+    msg = f"sovereign:{ts_str}:{method.upper()}:{path}"
+    return hmac.new(secret.strip().encode("utf-8"), msg.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def verify_sovereign_hmac(request: Request, dnse_secret: str, max_skew_seconds: int = 120) -> bool:
+    clean_secret = (dnse_secret or "").strip()
+    if not clean_secret:
+        return False
+    ts_hdr = request.headers.get("x-sovereign-ts", "").strip()
+    sig_hdr = request.headers.get("x-sovereign-sig", "").strip()
+    if not ts_hdr or not sig_hdr:
+        return False
+    try:
+        ts_val = int(ts_hdr)
+    except ValueError:
+        return False
+    if abs(int(time.time()) - ts_val) > max_skew_seconds:
+        return False
+    expected = compute_sovereign_hmac(clean_secret, ts_hdr, request.method, request.url.path)
+    return hmac.compare_digest(sig_hdr, expected)

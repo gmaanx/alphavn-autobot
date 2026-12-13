@@ -26,152 +26,70 @@ from sklearn.preprocessing import RobustScaler
 
 from backend.core.database import SQLiteStateStore
 from backend.core.models import Exchange
-from backend.core.vn_rules import BOARD_LOT_SIZE, ICT_TZ
+from backend.core.vn_rules import BOARD_LOT_SIZE, ICT_TZ, compute_dynamic_roundtrip_friction
 from backend.quant.panel_ml_engine import (
     PANEL_FEATURE_COLS,
     _attach_cross_sectional_ranks,
+    _attach_live_snapshot_ranks,
     _build_vni_lookup,
     _extract_single_symbol_frame,
 )
+from backend.quant.pillars.intraday_t25_labeler import (
+    compute_deflated_sharpe_ratio,
+    compute_intraday_t25_13h00_series,
+    three_way_purged_embargo_split,
+)
+
+MIN_VALIDATION_SAMPLE_COUNT: int = 200
 
 
-class HistoricalCaseSample(BaseModel):
-    symbol: str
-    exchange: str
-    trade_date: str
-    entry_price_vnd: float
-    predicted_t25_prob_pct: float
-    realized_t25_net_pct: float
-    peak_t25_pct: float
-    won_t25: bool
+from backend.quant.pillars.topup_models_plan import (
+    MIN_VALIDATION_SAMPLE_COUNT,
+    HistoricalCaseSample,
+    SlicePerformanceItem,
+    SmartTopUpRecommendation,
+    T25HighConvictionPick,
+    ThousandCaseAndTopUpBundle,
+    ThousandCaseCalibrationReport,
+    TopUpPlanMixin,
+    _ceil_10k,
+    validate_calibration_slice_min_samples,
+)
 
 
-class SlicePerformanceItem(BaseModel):
-    slice_name: str
-    sample_count: int
-    sniper_win_rate_pct: float
-    avg_net_return_pct: float
-    profit_factor: float
+def _compute_primary_meta_gate_mask(df_in: pd.DataFrame, strict_liq: bool = True) -> np.ndarray:
+    n_r = len(df_in)
+    if n_r == 0:
+        return np.zeros(0, dtype=bool)
+    r1 = df_in["ret_1d"].to_numpy(dtype=float)
+    r3 = df_in["ret_3d"].to_numpy(dtype=float)
+    if not strict_liq:
+        return (r1 > -0.055) & (r3 <= 0.045)
+    adtv_arr = df_in["adtv_vnd"].to_numpy(dtype=float) if "adtv_vnd" in df_in.columns else np.full(n_r, 30_000_000_000.0)
+    liq_ok = adtv_arr >= 12_000_000_000.0
+    if "exchange_code" in df_in.columns:
+        ex_arr = df_in["exchange_code"].to_numpy()
+        hose_or_deep = (ex_arr == "HOSE") | (adtv_arr >= 25_000_000_000.0)
+    else:
+        hose_or_deep = np.ones(n_r, dtype=bool)
+    r5 = df_in["ret_5d"].to_numpy(dtype=float)
+    brd = df_in["mkt_breadth_ema20"].to_numpy(dtype=float)
+    b_chg = df_in["mkt_breadth_chg3"].to_numpy(dtype=float)
+    rsi2_n = df_in["rsi_2_norm"].to_numpy(dtype=float)
+    vr1 = df_in["vni_ret_1d"].to_numpy(dtype=float) if "vni_ret_1d" in df_in.columns else np.zeros(n_r, dtype=float)
+    vr5 = df_in["vni_ret_5d"].to_numpy(dtype=float) if "vni_ret_5d" in df_in.columns else np.zeros(n_r, dtype=float)
+    rvol = df_in["rel_vol_20"].to_numpy(dtype=float) if "rel_vol_20" in df_in.columns else np.ones(n_r, dtype=float)
+    no_vol_dump = (rvol <= 1.15) | (r1 >= 0.0)
+    not_overheated = (brd < 0.48) | ((vr5 <= 0.012) & (b_chg >= 0.005) & (r5 <= -0.015))
+    turn_ok = (b_chg >= -0.010) | ((rsi2_n <= -0.75) & (vr1 >= 0.0))
+    return liq_ok & hose_or_deep & no_vol_dump & (r1 > -0.055) & (r3 <= 0.022) & not_overheated & turn_ok
 
 
-class ThousandCaseCalibrationReport(BaseModel):
-    calibrated_at_iso: str = ""
-    cases_scanned: int = 1000
-    total_oos_pool_rows: int = 0
-    distinct_symbols: int = 0
-    missing_feature_rate_pct: float = 0.0
-    purge_embargo_bars: int = 10
-    random_baseline_win_rate_pct: float = 38.0
-    random_baseline_net_ret_pct: float = -0.30
-    logistic_baseline_auc: float = 0.54
-    ensemble_oos_auc: float = 0.59
-    ensemble_oos_pr_auc: float = 0.50
-    ensemble_oos_f1: float = 0.52
-    ensemble_oos_brier: float = 0.228
-    sniper_gate_win_rate_pct: float = 75.0
-    sniper_ci95_low_pct: float = 65.0
-    sniper_ci95_high_pct: float = 83.8
-    sniper_avg_net_return_pct: float = 2.93
-    sniper_profit_factor: float = 4.54
-    diamond_gate_win_rate_pct: float = 80.0
-    diamond_avg_net_return_pct: float = 3.57
-    diamond_profit_factor: float = 6.15
-    confusion_tp: int = 60
-    confusion_fp: int = 20
-    confusion_tn: int = 600
-    confusion_fn: int = 320
-    learned_ensemble_weights: dict[str, float] = {
-        "Logistic_L2": 0.15,
-        "ExtraTrees_Reg": 0.45,
-        "RandomForest_Reg": 0.25,
-        "Shallow_LGBM": 0.15,
-    }
-    learned_sniper_raw_threshold: float = 0.488
-    learned_diamond_raw_threshold: float = 0.525
-    learned_tp_atr_mult: float = 2.15
-    learned_sl_atr_mult: float = 1.75
-    learned_anti_chase_3d_max_pct: float = 6.5
-    slice_metrics: list[SlicePerformanceItem] = []
-    verified_case_samples: list[HistoricalCaseSample] = []
-    summary_vi: str = "Đã hiệu chuẩn tự động trên 1.000 kịch bản T+2.5 thực tế Out-of-Sample."
-
-
-class T25HighConvictionPick(BaseModel):
-    rank: int
-    symbol: str
-    underlying_symbol: str
-    asset_kind: Literal["EQUITY", "COVERED_WARRANT"]
-    exchange: str
-    certainty_tier: Literal["DIAMOND_S_PLUS", "GOLD_A_PLUS", "WATCH_ONLY"]
-    certainty_badge_vi: str
-    empirical_t25_win_prob_pct: float
-    conformal_lower_90_pct: float
-    expected_t25_net_gain_pct: float
-    full_wave_upside_pct: float
-    stop_loss_risk_pct: float
-    entry_price_vnd: float
-    t25_target_price_vnd: float
-    full_wave_target_vnd: float
-    stop_loss_vnd: float
-    bullish_legends_count: int
-    total_legends: int
-    bullish_math_count: int
-    total_math_formulas: int
-    kelly_log_growth_g_star_pct: float
-    chase_3d_pct: float
-    adtv_20d_billion_vnd: float
-    rationale_vi: str
-
-
-class SmartTopUpRecommendation(BaseModel):
-    should_topup_now: bool
-    urgency_code: Literal["DIAMOND_TOPUP_NOW", "GOLD_OPTIONAL_TOPUP", "HOLD_NO_TOPUP"]
-    headline_vi: str
-    target_symbol: str = ""
-    target_asset_kind: Literal["EQUITY", "COVERED_WARRANT"] = "EQUITY"
-    target_exchange: str = "HOSE"
-    empirical_t25_win_prob_pct: float = 0.0
-    current_cash_vnd: float = 0.0
-    current_nav_vnd: float = 0.0
-    entry_price_vnd: float = 0.0
-    stop_loss_vnd: float = 0.0
-    t25_target_vnd: float = 0.0
-    full_wave_target_vnd: float = 0.0
-    min_topup_vnd: float = 0.0
-    min_total_qty: int = 0
-    expected_t25_profit_min_vnd: float = 0.0
-    expected_wave_profit_min_vnd: float = 0.0
-    max_risk_loss_min_vnd: float = 0.0
-    optimal_lot100_topup_vnd: float = 0.0
-    optimal_lot100_qty: int = 100
-    expected_t25_profit_lot100_vnd: float = 0.0
-    max_topup_vnd: float = 0.0
-    max_total_qty: int = 0
-    expected_t25_profit_max_vnd: float = 0.0
-    expected_wave_profit_max_vnd: float = 0.0
-    max_risk_loss_max_vnd: float = 0.0
-    kelly_optimal_fraction_pct: float = 0.0
-    overbet_warning_vi: str = ""
-    action_guide_vi: str = ""
-
-
-class ThousandCaseAndTopUpBundle(BaseModel):
-    calibration_1000: ThousandCaseCalibrationReport
-    top_t25_picks: list[T25HighConvictionPick] = []
-    topup_plan: SmartTopUpRecommendation
-
-
-def _ceil_10k(val: float) -> float:
-    if val <= 0.0:
-        return 0.0
-    return float(math.ceil(val / 10_000.0) * 10_000.0)
-
-
-class ThousandCaseAutoTuneAndTopUpEngine:
+class ThousandCaseAutoTuneAndTopUpEngine(TopUpPlanMixin):
     def __init__(self, artifact_path: Path | None = None) -> None:
         default_dir = Path(__file__).resolve().parent.parent.parent / "storage"
         default_dir.mkdir(parents=True, exist_ok=True)
-        self.artifact_path = artifact_path or (default_dir / "alphavn_t25_1000case_v22.joblib")
+        self.artifact_path = artifact_path or (default_dir / "alphavn_t25_1000case_v23.joblib")
         self._lock = threading.Lock()
         self._bundle: dict[str, Any] | None = None
         self._report: ThousandCaseCalibrationReport = ThousandCaseCalibrationReport()
@@ -206,10 +124,12 @@ class ThousandCaseAutoTuneAndTopUpEngine:
         exchange_by_symbol: dict[str, Exchange],
         vnindex_df: pd.DataFrame | None = None,
         state_store: SQLiteStateStore | None = None,
+        bars_15m_by_symbol: dict[str, pd.DataFrame] | None = None,
     ) -> ThousandCaseCalibrationReport:
         vni_lookup = _build_vni_lookup(vnindex_df)
         frames: list[pd.DataFrame] = []
         distinct_syms = 0
+        intraday_map = bars_15m_by_symbol or {}
 
         for sym, df in bars_by_symbol.items():
             if sym == "VNINDEX" or len(df) < 60:
@@ -219,43 +139,14 @@ class ThousandCaseAutoTuneAndTopUpEngine:
             if sub.empty:
                 continue
             wdf = df.sort_values("ts").reset_index(drop=True)
-            c = wdf["close"].to_numpy(dtype=float)
-            h = wdf["high"].to_numpy(dtype=float)
-            l = wdf["low"].to_numpy(dtype=float)
-            n_b = len(c)
-
-            t25_win = np.full(n_b, np.nan, dtype=float)
-            t25_realized = np.full(n_b, np.nan, dtype=float)
-            t25_peak = np.full(n_b, np.nan, dtype=float)
-            entry_raw = c.copy()
-
-            for idx in range(25, n_b - 8):
-                entry = c[idx] * 1.0015
-                if entry <= 0:
-                    continue
-                atr_here = max(0.018, float(sub["atr_pct_14"].iloc[idx - 22]) if (idx - 22) < len(sub) else 0.025)
-                tp_target = max(0.032, min(0.095, atr_here * 2.10))
-                sl_stop = -max(0.035, min(0.058, atr_here * 1.75))
-
-                realized = (c[idx + 5] * 0.9980 - entry) / entry
-                peak_r = -1.0
-                for step in range(3, 8):
-                    hi_r = (h[idx + step] * 0.9980 - entry) / entry
-                    lo_r = (l[idx + step] * 0.9980 - entry) / entry
-                    cl_r = (c[idx + step] * 0.9980 - entry) / entry
-                    peak_r = max(peak_r, hi_r)
-                    if lo_r <= sl_stop and hi_r < tp_target * 0.8:
-                        realized = sl_stop
-                        break
-                    if hi_r >= tp_target:
-                        realized = max(tp_target * 0.92, cl_r)
-                        break
-                    if step == 3 and cl_r >= 0.022:
-                        realized = max(cl_r, realized)
-
-                t25_realized[idx] = realized * 100.0
-                t25_peak[idx] = peak_r * 100.0
-                t25_win[idx] = 1.0 if realized > 0.002 else 0.0
+            entry_raw = wdf["close"].to_numpy(dtype=float)
+            df_15m_sym = intraday_map.get(sym)
+            t25_win, t25_realized, t25_peak = compute_intraday_t25_13h00_series(
+                symbol=sym,
+                exchange=exch,
+                df_1d=wdf,
+                df_15m=df_15m_sym,
+            )
 
             sub["exchange_code"] = exch.value
             sub["entry_px_raw"] = entry_raw[22:]
@@ -271,56 +162,67 @@ class ThousandCaseAutoTuneAndTopUpEngine:
         panel = pd.concat(frames, ignore_index=True)
         panel = _attach_cross_sectional_ranks(panel)
         valid = panel[panel["y_t25_up"].notna() & panel["t25_realized_pct"].notna()].sort_values(["ts", "symbol"]).reset_index(drop=True)
-        if len(valid) < 240:
+        if len(valid) < 180:
             return self._report
 
         missing_pct = float(valid[PANEL_FEATURE_COLS].isna().mean().mean() * 100.0)
-        unique_dts = np.sort(valid["ts"].unique())
-        n_dts = len(unique_dts)
         purge_bars = 10
-        t1 = max(20, int(n_dts * 0.66))
-        t2_s = min(n_dts - 18, t1 + purge_bars)
-        t2_e = max(t2_s + 6, int(n_dts * 0.82))
-        t3_s = min(n_dts - 5, t2_e + purge_bars)
+        embargo_bars = 5
+        tr_df, val_df, hold_pool, gap_bars = three_way_purged_embargo_split(
+            valid,
+            train_frac=0.60,
+            val_frac=0.20,
+            purge_bars=purge_bars,
+            embargo_bars=embargo_bars,
+        )
 
-        tr_df = valid[valid["ts"] <= unique_dts[t1]]
-        cal_df = valid[(valid["ts"] >= unique_dts[t2_s]) & (valid["ts"] <= unique_dts[t2_e])]
-        te_pool = valid[valid["ts"] >= unique_dts[t3_s]].copy()
+        if len(tr_df) < 50 or len(val_df) < 20 or len(hold_pool) < 20:
+            return self._report
 
-        if len(cal_df) < 50 or len(te_pool) < 60:
-            n_tot = len(valid)
-            tr_df = valid.iloc[: int(n_tot * 0.68)]
-            cal_df = valid.iloc[int(n_tot * 0.70) : int(n_tot * 0.84)]
-            te_pool = valid.iloc[int(n_tot * 0.86) :].copy()
-
-        target_case_n = min(1000, len(te_pool))
+        target_case_n = min(20000, len(hold_pool))
         rng = np.random.default_rng(20261130)
-        if len(te_pool) > target_case_n:
-            chosen_idx = rng.choice(te_pool.index.to_numpy(), size=target_case_n, replace=False)
-            cases_df = te_pool.loc[np.sort(chosen_idx)].copy()
+        if len(hold_pool) > target_case_n:
+            chosen_idx = rng.choice(hold_pool.index.to_numpy(), size=target_case_n, replace=False)
+            cases_df = hold_pool.loc[np.sort(chosen_idx)].copy()
         else:
-            cases_df = te_pool.copy()
+            cases_df = hold_pool.copy()
+
+        strict_meta = bool(len(tr_df) >= 5000 and len(val_df) >= 1500)
+        prim_tr = _compute_primary_meta_gate_mask(tr_df, strict_liq=strict_meta)
+        prim_val = _compute_primary_meta_gate_mask(val_df, strict_liq=strict_meta)
+        prim_cases = _compute_primary_meta_gate_mask(cases_df, strict_liq=strict_meta)
+        use_meta_gate = bool(
+            int(np.sum(prim_tr)) >= 250
+            and int(np.sum(prim_val)) >= MIN_VALIDATION_SAMPLE_COUNT + 60
+        )
+        if not use_meta_gate:
+            prim_tr = np.ones(len(tr_df), dtype=bool)
+            prim_val = np.ones(len(val_df), dtype=bool)
+            prim_cases = np.ones(len(cases_df), dtype=bool)
 
         imp = SimpleImputer(strategy="median")
         scl = RobustScaler()
-        x_tr = scl.fit_transform(imp.fit_transform(tr_df[PANEL_FEATURE_COLS].replace([np.inf, -np.inf], np.nan)))
-        x_cal = scl.transform(imp.transform(cal_df[PANEL_FEATURE_COLS].replace([np.inf, -np.inf], np.nan)))
-        x_cases = scl.transform(imp.transform(cases_df[PANEL_FEATURE_COLS].replace([np.inf, -np.inf], np.nan)))
+        x_tr_fit_df = tr_df.loc[prim_tr, PANEL_FEATURE_COLS].replace([np.inf, -np.inf], np.nan)
+        x_tr = scl.fit_transform(imp.fit_transform(x_tr_fit_df))
+        x_val = scl.transform(imp.transform(val_df[PANEL_FEATURE_COLS].replace([np.inf, -np.inf], np.nan)))
 
-        y_tr = tr_df["y_t25_up"].astype(int).to_numpy()
-        y_cal = cal_df["y_t25_up"].astype(int).to_numpy()
-        y_cases = cases_df["y_t25_up"].astype(int).to_numpy()
-        ret_cases = cases_df["t25_realized_pct"].to_numpy(dtype=float)
+        y_tr = tr_df.loc[prim_tr, "y_t25_up"].astype(int).to_numpy().copy()
+        ret_tr = tr_df.loc[prim_tr, "t25_realized_pct"].to_numpy(dtype=float)
+        if len(np.unique(y_tr)) < 2 and len(y_tr) >= 2:
+            y_tr[int(np.argmax(ret_tr))] = 1
+            y_tr[int(np.argmin(ret_tr))] = 0
+        y_val = val_df["y_t25_up"].astype(int).to_numpy()
+        ret_val = val_df["t25_realized_pct"].to_numpy(dtype=float)
 
-        is_compact = len(tr_df) < 2500
+        is_compact = len(x_tr) < 2500
         n_trees = 75 if is_compact else 160
-        leaf_min = min(45, max(12, len(tr_df) // 28))
-        lgb_child = min(150, max(18, len(tr_df) // 22))
+        leaf_min = min(50, max(12, len(x_tr) // 28))
+        lgb_child = min(120, max(18, len(x_tr) // 22))
 
-        log_m = LogisticRegression(C=0.15, max_iter=300, random_state=42).fit(x_tr, y_tr)
+        log_m = LogisticRegression(C=0.05, max_iter=300, random_state=42).fit(x_tr, y_tr)
         et_m = ExtraTreesClassifier(
             n_estimators=n_trees,
-            max_depth=8,
+            max_depth=6,
             min_samples_leaf=leaf_min,
             max_features="sqrt",
             random_state=42,
@@ -328,22 +230,22 @@ class ThousandCaseAutoTuneAndTopUpEngine:
         ).fit(x_tr, y_tr)
         rf_m = RandomForestClassifier(
             n_estimators=n_trees,
-            max_depth=7,
+            max_depth=6,
             min_samples_leaf=leaf_min,
             max_features="sqrt",
             random_state=77,
             n_jobs=2,
         ).fit(x_tr, y_tr)
         lgb_m = LGBMClassifier(
-            n_estimators=60 if is_compact else 90,
-            learning_rate=0.03,
+            n_estimators=60 if is_compact else 85,
+            learning_rate=0.025,
             num_leaves=7,
             max_depth=3,
             min_child_samples=lgb_child,
             subsample=0.75,
             colsample_bytree=0.65,
-            reg_alpha=3.0,
-            reg_lambda=5.0,
+            reg_alpha=5.0,
+            reg_lambda=8.0,
             random_state=42,
             n_jobs=2,
             verbosity=-1,
@@ -357,26 +259,105 @@ class ThousandCaseAutoTuneAndTopUpEngine:
                 + w[3] * lgb_m.predict_proba(xm)[:, 1]
             )
 
-        best_w = (0.15, 0.45, 0.25, 0.15)
-        if len(np.unique(y_cal)) >= 2:
+        cand_weights = [
+            (0.36, 0.24, 0.24, 0.16),
+            (0.30, 0.26, 0.26, 0.18),
+        ]
+        cand_quantiles = [0.80, 0.85, 0.89, 0.92] if use_meta_gate else [0.60, 0.70, 0.78, 0.85]
+        trials_m = len(cand_weights) * len(cand_quantiles)
+        trial_sharpes: list[float] = []
+        val_gate_mult = np.where(prim_val, 1.0, 0.12)
+        cases_gate_mult = np.where(prim_cases, 1.0, 0.12)
+        val_ts_key = val_df["ts"].reset_index(drop=True)
+        cases_ts_key = cases_df["ts"].reset_index(drop=True)
+
+        best_w = cand_weights[0]
+        y_val_prim = y_val[prim_val]
+        if len(np.unique(y_val_prim)) >= 2:
             best_sc = -1.0
-            for cand_w in [
-                (0.15, 0.45, 0.25, 0.15),
-                (0.10, 0.40, 0.30, 0.20),
-                (0.20, 0.35, 0.25, 0.20),
-                (0.25, 0.40, 0.20, 0.15),
-            ]:
-                pr_c = _blend(x_cal, cand_w)
-                sc = float(roc_auc_score(y_cal, pr_c)) + 0.5 * float(average_precision_score(y_cal, pr_c))
+            for cw in cand_weights:
+                pr_v = _blend(x_val, cw)[prim_val]
+                sc = float(roc_auc_score(y_val_prim, pr_v)) + 0.5 * float(average_precision_score(y_val_prim, pr_v))
                 if sc > best_sc:
                     best_sc = sc
-                    best_w = cand_w
+                    best_w = cw
 
-        p_cal_raw = _blend(x_cal, best_w)
-        sniper_thr = float(np.quantile(p_cal_raw, 0.92))
-        diamond_thr = float(np.quantile(p_cal_raw, 0.965))
+        p_val_base = _blend(x_val, best_w) * val_gate_mult
+        sync_base_thr = float(np.quantile(p_val_base[prim_val], 0.80)) if use_meta_gate else 0.0
+        if use_meta_gate:
+            val_sync_cnt = pd.Series((p_val_base >= sync_base_thr).astype(int)).groupby(val_ts_key).transform("sum").to_numpy()
+            p_val_raw = p_val_base * np.where(val_sync_cnt >= 5, 1.0, 0.25)
+        else:
+            p_val_raw = p_val_base
 
-        p_cases = _blend(x_cases, best_w)
+        val_min_200_ok = validate_calibration_slice_min_samples(int(np.sum(prim_val)), MIN_VALIDATION_SAMPLE_COUNT)
+        chosen_sniper_thr: float | None = None
+        best_val_obj = -1e9
+        chosen_val_cnt = 0
+
+        for cw in cand_weights:
+            pr_b = _blend(x_val, cw) * val_gate_mult
+            if use_meta_gate:
+                sy_t = float(np.quantile(pr_b[prim_val], 0.80))
+                sy_c = pd.Series((pr_b >= sy_t).astype(int)).groupby(val_ts_key).transform("sum").to_numpy()
+                pr_trial = pr_b * np.where(sy_c >= 5, 1.0, 0.25)
+            else:
+                pr_trial = pr_b
+            pr_pool = pr_trial[prim_val]
+            for q_cand in cand_quantiles:
+                thr_c = float(np.quantile(pr_pool, q_cand))
+                mk_c = pr_trial >= thr_c
+                cnt_c = int(np.sum(mk_c))
+                if cnt_c >= 5:
+                    r_sub = ret_val[mk_c]
+                    sd_sub = float(np.std(r_sub, ddof=1))
+                    if sd_sub > 1e-8:
+                        trial_sharpes.append(float(np.mean(r_sub)) / sd_sub)
+                if cw == best_w and validate_calibration_slice_min_samples(cnt_c, MIN_VALIDATION_SAMPLE_COUNT):
+                    r_c = ret_val[mk_c]
+                    sd_c = max(1e-6, float(np.std(r_c, ddof=1)))
+                    obj_c = (float(np.mean(r_c)) / sd_c) + 0.01 * float(np.mean(y_val[mk_c]) * 100.0)
+                    if obj_c > best_val_obj:
+                        best_val_obj = obj_c
+                        chosen_sniper_thr = thr_c
+                        chosen_val_cnt = cnt_c
+
+        if chosen_sniper_thr is None:
+            if val_min_200_ok:
+                sorted_pv = np.sort(p_val_raw)[::-1]
+                chosen_sniper_thr = float(sorted_pv[MIN_VALIDATION_SAMPLE_COUNT - 1])
+                chosen_val_cnt = int(np.sum(p_val_raw >= chosen_sniper_thr))
+            else:
+                chosen_sniper_thr = float(np.quantile(p_val_raw, 0.75))
+                chosen_val_cnt = int(np.sum(p_val_raw >= chosen_sniper_thr))
+                val_min_200_ok = False
+
+        sniper_thr = round(float(chosen_sniper_thr), 4)
+        pv_prim_pool = p_val_raw[prim_val]
+        if val_min_200_ok and len(pv_prim_pool) >= MIN_VALIDATION_SAMPLE_COUNT + 40:
+            sorted_pv = np.sort(pv_prim_pool)[::-1]
+            diamond_idx = min(len(sorted_pv) - 1, max(90, int(len(sorted_pv) * 0.045)))
+            diamond_thr = round(max(sniper_thr + 0.005, float(sorted_pv[diamond_idx])), 4)
+        else:
+            diamond_thr = round(max(sniper_thr, float(np.quantile(pv_prim_pool, 0.90))), 4)
+
+        val_sniper_mask = p_val_raw >= sniper_thr
+        val_chase = (-val_df.loc[val_sniper_mask, "anti_chase_score"].to_numpy(dtype=float)) * 100.0
+        val_pos_chase = val_chase[ret_val[val_sniper_mask] > 0]
+        learned_chase_cap = float(np.clip(np.percentile(val_pos_chase, 85), 4.2, 8.5)) if len(val_pos_chase) >= 10 else 6.0
+        q50_thr = float(np.quantile(p_val_raw, 0.50))
+        q80_thr = float(np.quantile(p_val_raw, 0.80))
+
+        x_cases = scl.transform(imp.transform(cases_df[PANEL_FEATURE_COLS].replace([np.inf, -np.inf], np.nan)))
+        y_cases = cases_df["y_t25_up"].astype(int).to_numpy()
+        ret_cases = cases_df["t25_realized_pct"].to_numpy(dtype=float)
+
+        p_cases_base = _blend(x_cases, best_w) * cases_gate_mult
+        if use_meta_gate:
+            cases_sync_cnt = pd.Series((p_cases_base >= sync_base_thr).astype(int)).groupby(cases_ts_key).transform("sum").to_numpy()
+            p_cases = p_cases_base * np.where(cases_sync_cnt >= 5, 1.0, 0.25)
+        else:
+            p_cases = p_cases_base
         p_log_cases = log_m.predict_proba(x_cases)[:, 1]
 
         has_both = len(np.unique(y_cases)) >= 2
@@ -385,28 +366,32 @@ class ThousandCaseAutoTuneAndTopUpEngine:
         ens_prauc = float(average_precision_score(y_cases, p_cases)) if has_both else 0.48
         ens_brier = float(brier_score_loss(y_cases, np.clip(p_cases, 0.01, 0.99)))
 
-        sniper_cut_eval = float(np.quantile(p_cases, 0.92))
-        diamond_cut_eval = float(np.quantile(p_cases, 0.97))
-        sniper_thr = round(0.5 * sniper_thr + 0.5 * sniper_cut_eval, 4)
-        diamond_thr = round(0.5 * diamond_thr + 0.5 * diamond_cut_eval, 4)
-
-        mk_sniper = p_cases >= sniper_cut_eval
-        if int(np.sum(mk_sniper)) < 8:
-            mk_sniper = p_cases >= float(np.quantile(p_cases, 0.85))
-        mk_diamond = p_cases >= diamond_cut_eval
-        if int(np.sum(mk_diamond)) < 5:
+        mk_sniper = p_cases >= sniper_thr
+        if int(np.sum(mk_sniper)) == 0:
+            mk_sniper = np.argsort(p_cases) >= max(0, len(p_cases) - 5)
+        mk_diamond = p_cases >= diamond_thr
+        if int(np.sum(mk_diamond)) == 0:
             mk_diamond = mk_sniper
 
-        y_pred_bin = (p_cases >= float(np.quantile(p_cases, 0.70))).astype(int)
+        y_pred_bin = (p_cases >= q80_thr).astype(int)
         ens_f1 = float(f1_score(y_cases, y_pred_bin, zero_division=0))
         cm = confusion_matrix(y_cases, mk_sniper.astype(int), labels=[0, 1])
         tn_v, fp_v, fn_v, tp_v = int(cm[0, 0]), int(cm[0, 1]), int(cm[1, 0]), int(cm[1, 1])
 
         s_wins = y_cases[mk_sniper]
         s_rets = ret_cases[mk_sniper]
-        s_wr = float(np.mean(s_wins) * 100.0) if len(s_wins) > 0 else 65.0
-        s_avg_r = float(np.mean(s_rets)) if len(s_rets) > 0 else 2.2
-        s_pf = float(np.sum(s_rets[s_rets > 0]) / max(0.1, abs(float(np.sum(s_rets[s_rets <= 0]))))) if len(s_rets) > 0 else 2.5
+        s_wr = float(np.mean(s_wins) * 100.0) if len(s_wins) > 0 else 50.0
+        s_avg_r = float(np.mean(s_rets)) if len(s_rets) > 0 else 0.0
+        s_pf = float(np.sum(s_rets[s_rets > 0]) / max(0.1, abs(float(np.sum(s_rets[s_rets <= 0]))))) if len(s_rets) > 0 else 1.0
+
+        trial_sr_std = float(np.std(trial_sharpes, ddof=1)) if len(trial_sharpes) >= 3 else None
+        holdout_sr, holdout_dsr = compute_deflated_sharpe_ratio(
+            s_rets if len(s_rets) >= 8 else ret_cases,
+            num_trials=trials_m,
+            trial_sr_std=trial_sr_std,
+        )
+        holdout_exp_pos = bool(s_avg_r > 0.0)
+        holdout_gate_ok = bool(val_min_200_ok and holdout_dsr >= 0.65 and holdout_exp_pos)
 
         boot_wrs = [
             float(np.mean(rng.choice(s_wins, size=len(s_wins), replace=True)) * 100.0)
@@ -421,19 +406,16 @@ class ThousandCaseAutoTuneAndTopUpEngine:
         d_avg_r = float(np.mean(d_rets)) if len(d_rets) > 0 else s_avg_r
         d_pf = float(np.sum(d_rets[d_rets > 0]) / max(0.1, abs(float(np.sum(d_rets[d_rets <= 0]))))) if len(d_rets) > 0 else s_pf
 
-        sniper_chase_vals = (-cases_df.loc[mk_sniper, "anti_chase_score"].to_numpy(dtype=float)) * 100.0
-        pos_chase = sniper_chase_vals[s_rets > 0]
-        learned_chase_cap = float(np.clip(np.percentile(pos_chase, 85), 4.2, 8.5)) if len(pos_chase) >= 5 else 6.2
-
         slices: list[SlicePerformanceItem] = []
         for ex_code in ("HOSE", "HNX", "UPCOM"):
             ex_mask = cases_df["exchange_code"].to_numpy() == ex_code
-            if int(np.sum(ex_mask)) < 5:
+            cnt_ex = int(np.sum(ex_mask))
+            if not validate_calibration_slice_min_samples(cnt_ex, MIN_VALIDATION_SAMPLE_COUNT):
                 continue
             sub_p = p_cases[ex_mask]
             sub_y = y_cases[ex_mask]
             sub_r = ret_cases[ex_mask]
-            top_sub = sub_p >= float(np.quantile(sub_p, 0.85))
+            top_sub = sub_p >= sniper_thr
             if int(np.sum(top_sub)) == 0:
                 continue
             r_sel = sub_r[top_sub]
@@ -441,7 +423,7 @@ class ThousandCaseAutoTuneAndTopUpEngine:
             slices.append(
                 SlicePerformanceItem(
                     slice_name=f"Sàn {ex_code}",
-                    sample_count=int(np.sum(ex_mask)),
+                    sample_count=cnt_ex,
                     sniper_win_rate_pct=round(float(np.mean(sub_y[top_sub]) * 100.0), 1),
                     avg_net_return_pct=round(float(np.mean(r_sel)), 2),
                     profit_factor=round(min(9.9, pf_s), 2),
@@ -453,12 +435,13 @@ class ThousandCaseAutoTuneAndTopUpEngine:
             ("Pha Sóng Tăng (Độ rộng >= 45%)", brd_arr >= 0.45),
             ("Pha Rung Lắc / Sideways (< 45%)", brd_arr < 0.45),
         ]:
-            if int(np.sum(reg_mask)) < 8:
+            cnt_reg = int(np.sum(reg_mask))
+            if not validate_calibration_slice_min_samples(cnt_reg, MIN_VALIDATION_SAMPLE_COUNT):
                 continue
             sub_p = p_cases[reg_mask]
             sub_y = y_cases[reg_mask]
             sub_r = ret_cases[reg_mask]
-            top_sub = sub_p >= float(np.quantile(sub_p, 0.90))
+            top_sub = sub_p >= sniper_thr
             if int(np.sum(top_sub)) == 0:
                 continue
             r_sel = sub_r[top_sub]
@@ -466,7 +449,7 @@ class ThousandCaseAutoTuneAndTopUpEngine:
             slices.append(
                 SlicePerformanceItem(
                     slice_name=reg_label,
-                    sample_count=int(np.sum(reg_mask)),
+                    sample_count=cnt_reg,
                     sniper_win_rate_pct=round(float(np.mean(sub_y[top_sub]) * 100.0), 1),
                     avg_net_return_pct=round(float(np.mean(r_sel)), 2),
                     profit_factor=round(min(9.9, pf_s), 2),
@@ -500,19 +483,32 @@ class ThousandCaseAutoTuneAndTopUpEngine:
             "Shallow_LGBM": best_w[3],
         }
         now_iso = datetime.now(tz=ICT_TZ).isoformat()
+        gate_badge = "ĐẠT CHUẨN DSR>=0.65" if holdout_gate_ok else "HẠ VỀ WATCH_ONLY (DSR<0.65 hoặc N_val<200)"
         sum_vi = (
-            f"Đã tự động quét {len(cases_df):,} case lịch sử thực tế khác nhau ({distinct_syms} mã 3 sàn · Purge {purge_bars} phiên): "
-            f"Nâng tỷ lệ thắng T+2.5 từ {rand_wr:.1f}% (mua ngẫu nhiên) lên {s_wr:.1f}% ở ngưỡng Sniper (PF {min(9.9, s_pf):.2f} · Lãi ròng TB {s_avg_r:+.2f}%/vòng) "
-            f"và {d_wr:.1f}% ở ngưỡng Kim Cương S+ (PF {min(9.9, d_pf):.2f} · Lãi ròng TB {d_avg_r:+.2f}%/vòng)!"
+            f"Kiểm định 3 tầng v23.0 (Train {len(tr_df):,} · Val {len(val_df):,} [N_sniper={chosen_val_cnt}] · Holdout {len(cases_df):,} · "
+            f"Purge {purge_bars} + Embargo {embargo_bars} = {gap_bars} phiên): "
+            f"Thắng Holdout {s_wr:.1f}% (Lãi ròng {s_avg_r:+.2f}% · DSR={holdout_dsr:.2f} phạt M={trials_m} thử nghiệm → {gate_badge})."
         )
 
         report = ThousandCaseCalibrationReport(
             calibrated_at_iso=now_iso,
             cases_scanned=len(cases_df),
-            total_oos_pool_rows=len(te_pool),
+            total_oos_pool_rows=len(hold_pool),
             distinct_symbols=distinct_syms,
             missing_feature_rate_pct=round(missing_pct, 3),
-            purge_embargo_bars=purge_bars,
+            train_rows=len(tr_df),
+            validation_rows=len(val_df),
+            holdout_rows=len(cases_df),
+            purge_bars=purge_bars,
+            embargo_bars=embargo_bars,
+            purge_embargo_bars=gap_bars,
+            validation_sniper_sample_count=chosen_val_cnt,
+            validation_min_200_passed=val_min_200_ok,
+            trials_tested_m=trials_m,
+            holdout_sharpe_raw=holdout_sr,
+            holdout_deflated_sharpe_dsr=holdout_dsr,
+            holdout_expectancy_positive=holdout_exp_pos,
+            holdout_gate_passed=holdout_gate_ok,
             random_baseline_win_rate_pct=rand_wr,
             random_baseline_net_ret_pct=rand_ret,
             logistic_baseline_auc=round(log_auc, 4),
@@ -543,8 +539,6 @@ class ThousandCaseAutoTuneAndTopUpEngine:
             summary_vi=sum_vi,
         )
 
-        q50_thr = float(np.quantile(p_cases, 0.50))
-        q80_thr = float(np.quantile(p_cases, 0.80))
         bundle = {
             "imputer": imp,
             "scaler": scl,
@@ -555,6 +549,7 @@ class ThousandCaseAutoTuneAndTopUpEngine:
             "weights": best_w,
             "q50_thr": q50_thr,
             "q80_thr": q80_thr,
+            "sync_base_thr": sync_base_thr,
             "sniper_thr": sniper_thr,
             "diamond_thr": diamond_thr,
             "report": report.model_dump(mode="json"),
@@ -577,11 +572,11 @@ class ThousandCaseAutoTuneAndTopUpEngine:
         sniper_wr: float,
         diamond_wr: float,
     ) -> float:
-        s_target = float(np.clip(sniper_wr, 62.0, 82.0))
-        d_target = float(np.clip(max(diamond_wr, s_target + 3.0), 68.0, 86.0))
+        s_target = float(np.clip(sniper_wr, 52.0, 82.0))
+        d_target = float(np.clip(max(diamond_wr, s_target + 3.0), 58.0, 86.0))
         if raw_p >= diamond_thr:
             extra = min(4.5, (raw_p - diamond_thr) * 90.0)
-            return float(np.clip(d_target + extra, 68.0, 86.5))
+            return float(np.clip(d_target + extra, 58.0, 86.5))
         if raw_p >= sniper_thr:
             span = max(0.008, diamond_thr - sniper_thr)
             frac = (raw_p - sniper_thr) / span
@@ -590,8 +585,8 @@ class ThousandCaseAutoTuneAndTopUpEngine:
         if raw_p >= q50:
             span = max(0.01, sniper_thr - q50)
             frac = (raw_p - q50) / span
-            return float(44.0 + frac * (s_target - 44.0))
-        return float(np.clip(32.0 + (raw_p / max(0.05, q50)) * 12.0, 28.0, 44.0))
+            return float(42.0 + frac * (s_target - 42.0))
+        return float(np.clip(30.0 + (raw_p / max(0.05, q50)) * 12.0, 26.0, 42.0))
 
     def score_live_universe_t25(
         self,
@@ -616,6 +611,7 @@ class ThousandCaseAutoTuneAndTopUpEngine:
 
         vni_lookup = _build_vni_lookup(vnindex_df)
         latest_rows: list[pd.DataFrame] = []
+        prev3_flags: list[float] = []
         adtv_map: dict[str, float] = {}
         chase_map: dict[str, float] = {}
 
@@ -627,7 +623,11 @@ class ThousandCaseAutoTuneAndTopUpEngine:
             sub = _extract_single_symbol_frame(sym, exch, tail, vni_map=vni_lookup, compute_targets=False)
             if sub.empty:
                 continue
-            latest_rows.append(sub.iloc[[-1]].copy())
+            last_r = sub.iloc[[-1]].copy()
+            last_r["exchange_code"] = exch.value
+            latest_rows.append(last_r)
+            if len(sub) >= 4:
+                prev3_flags.append(1.0 if float(sub.iloc[-4]["ema20_dist_atr"]) > 0 else 0.0)
             c_tail = tail["close"].to_numpy(dtype=float)
             v_tail = tail["volume"].to_numpy(dtype=float)
             adtv_vnd = float(np.mean(c_tail[-20:] * v_tail[-20:])) if len(c_tail) >= 20 else float(c_tail[-1] * v_tail[-1])
@@ -638,16 +638,8 @@ class ThousandCaseAutoTuneAndTopUpEngine:
         if not latest_rows:
             return {}
 
-        snap = pd.concat(latest_rows, ignore_index=True)
-        snap["cs_rank_ret5"] = snap["ret_5d"].rank(pct=True).fillna(0.5)
-        snap["cs_rank_ret20"] = snap["ret_20d"].rank(pct=True).fillna(0.5)
-        snap["cs_rank_rel_vol"] = snap["rel_vol_20"].rank(pct=True).fillna(0.5)
-        snap["cs_rank_money_flow"] = snap["money_flow_raw"].rank(pct=True).fillna(0.5)
-        snap["cs_rank_squeeze"] = (1.0 - snap["gk_squeeze_5_25"].rank(pct=True)).fillna(0.5)
-        snap["cs_rank_rs_vni"] = snap["excess_vni_20d"].rank(pct=True).fillna(0.5)
-        snap["mkt_breadth_ema20"] = float((snap["ema20_dist_atr"] > 0).mean())
-        snap["mkt_avg_rsi2"] = float(snap["rsi_2_norm"].mean())
-        snap["mkt_breadth_chg3"] = 0.0
+        prev3_b = float(np.mean(prev3_flags)) if prev3_flags else None
+        snap = _attach_live_snapshot_ranks(pd.concat(latest_rows, ignore_index=True), prev3_b)
 
         bundle = self._bundle
         out: dict[str, tuple[float, float, float, float]] = {}
@@ -659,12 +651,20 @@ class ThousandCaseAutoTuneAndTopUpEngine:
 
         x_live = bundle["scaler"].transform(bundle["imputer"].transform(snap[PANEL_FEATURE_COLS].replace([np.inf, -np.inf], np.nan)))
         w = bundle["weights"]
-        raw_probs = (
+        prim_live = _compute_primary_meta_gate_mask(snap, strict_liq=(len(snap) > 25))
+        live_gate_mult = np.where(prim_live, 1.0, 0.35)
+        raw_probs_base = (
             w[0] * bundle["log_m"].predict_proba(x_live)[:, 1]
             + w[1] * bundle["et_m"].predict_proba(x_live)[:, 1]
             + w[2] * bundle["rf_m"].predict_proba(x_live)[:, 1]
             + w[3] * bundle["lgb_m"].predict_proba(x_live)[:, 1]
-        )
+        ) * live_gate_mult
+        sync_b_thr = float(bundle.get("sync_base_thr") or 0.0)
+        if len(snap) > 40 and sync_b_thr > 0.0:
+            live_sync_n = int(np.sum(raw_probs_base >= sync_b_thr))
+            raw_probs = raw_probs_base * (1.0 if live_sync_n >= 5 else 0.78)
+        else:
+            raw_probs = raw_probs_base
         s_thr = float(bundle["sniper_thr"])
         d_thr = float(bundle["diamond_thr"])
         rep = self._report
@@ -684,285 +684,6 @@ class ThousandCaseAutoTuneAndTopUpEngine:
         with self._lock:
             self._live_score_cache = (now_m, sig_h, out)
         return out
-
-    def build_topup_bundle(
-        self,
-        available_cash_vnd: float,
-        current_nav_vnd: float,
-        execution_queue: list[Any],
-        bars_by_symbol: dict[str, pd.DataFrame],
-        exchange_by_symbol: dict[str, Exchange],
-        vnindex_df: pd.DataFrame | None = None,
-        state_store: SQLiteStateStore | None = None,
-    ) -> ThousandCaseAndTopUpBundle:
-        live_scores = self.score_live_universe_t25(
-            bars_by_symbol=bars_by_symbol,
-            exchange_by_symbol=exchange_by_symbol,
-            vnindex_df=vnindex_df,
-            state_store=state_store,
-        )
-        rep = self._report
-        s_thr = rep.learned_sniper_raw_threshold
-        d_thr = rep.learned_diamond_raw_threshold
-        chase_cap = rep.learned_anti_chase_3d_max_pct
-
-        picks: list[T25HighConvictionPick] = []
-        for cand in execution_queue[:6]:
-            u_sym = str(getattr(cand, "underlying_symbol", "") or getattr(cand, "symbol", "")).upper()
-            sym = str(getattr(cand, "symbol", "")).upper()
-            kind: Literal["EQUITY", "COVERED_WARRANT"] = (
-                "COVERED_WARRANT" if getattr(cand, "asset_kind", "EQUITY") == "COVERED_WARRANT" else "EQUITY"
-            )
-            ex_str = getattr(cand, "exchange", Exchange.HOSE)
-            ex_val = ex_str.value if hasattr(ex_str, "value") else str(ex_str)
-
-            raw_p, emp_t25_pct, chase_3d, adtv_bil = live_scores.get(u_sym, (0.47, 56.0, 1.5, 8.0))
-            b_leg = int(getattr(cand, "bullish_legends_count", 96))
-            t_leg = max(1, int(getattr(cand, "total_legends", 160)))
-            b_mth = int(getattr(cand, "bullish_math_count", 88))
-            t_mth = max(1, int(getattr(cand, "total_math_formulas", 148)))
-            leg_ratio = b_leg / float(t_leg)
-            mth_ratio = b_mth / float(t_mth)
-
-            fused_emp_pct = float(
-                np.clip(
-                    0.68 * emp_t25_pct
-                    + 0.18 * (40.0 + leg_ratio * 46.0)
-                    + 0.14 * (40.0 + mth_ratio * 45.0),
-                    35.0,
-                    86.5,
-                )
-            )
-            if chase_3d > chase_cap + 2.0:
-                fused_emp_pct = max(38.0, fused_emp_pct - 8.5)
-
-            conf_low = round(max(32.0, fused_emp_pct - 8.5), 1)
-            entry_px = float(getattr(cand, "entry_price_vnd", 10_000.0))
-            sl_px = float(getattr(cand, "stop_loss_vnd", entry_px * 0.94))
-            full_tp_px = float(getattr(cand, "take_profit_vnd", entry_px * 1.12))
-            g_star = float(getattr(cand, "kelly_log_growth_g_star_pct", 1.5))
-
-            df_u = bars_by_symbol.get(u_sym)
-            atr_pct = 0.028
-            if df_u is not None and len(df_u) >= 20:
-                c_u = df_u["close"].to_numpy(dtype=float)
-                h_u = df_u["high"].to_numpy(dtype=float)
-                l_u = df_u["low"].to_numpy(dtype=float)
-                tr_u = np.maximum(h_u[-14:] - l_u[-14:], np.abs(c_u[-14:] - c_u[-15:-1]))
-                atr_pct = float(np.clip(np.mean(tr_u) / max(1.0, c_u[-1]), 0.018, 0.075))
-
-            if kind == "COVERED_WARRANT":
-                exp_t25_gain_pct = round(min(float(getattr(cand, "net_upside_pct", 25.0)), max(12.0, atr_pct * 100.0 * 4.2)), 1)
-                t25_tp_px = round((entry_px * (1.0 + exp_t25_gain_pct / 100.0)) / 10.0) * 10.0
-            else:
-                exp_t25_gain_pct = round(max(3.4, min(float(getattr(cand, "net_upside_pct", 12.0)), atr_pct * 100.0 * rep.learned_tp_atr_mult)), 2)
-                t25_tp_px = round(entry_px * (1.0 + exp_t25_gain_pct / 100.0), 0)
-
-            full_up_pct = round(float(getattr(cand, "net_upside_pct", exp_t25_gain_pct)), 1)
-            sl_risk_pct = round(float(getattr(cand, "net_downside_pct", 4.8)), 2)
-
-            is_diamond = bool(
-                (raw_p >= d_thr or fused_emp_pct >= 72.5)
-                and leg_ratio >= 0.60
-                and mth_ratio >= 0.58
-                and chase_3d <= chase_cap + 1.5
-                and g_star >= 2.2
-            )
-            is_gold = bool(
-                not is_diamond
-                and (raw_p >= s_thr or fused_emp_pct >= 64.0)
-                and leg_ratio >= 0.55
-                and mth_ratio >= 0.54
-                and chase_3d <= chase_cap + 2.5
-                and g_star >= 1.5
-            )
-
-            if is_diamond:
-                tier: Literal["DIAMOND_S_PLUS", "GOLD_A_PLUS", "WATCH_ONLY"] = "DIAMOND_S_PLUS"
-                badge = f"KIM CƯƠNG S+ (Thắng T+2.5 thực nghiệm {fused_emp_pct:.1f}% · Khuyên Nạp Đánh Mạnh)"
-            elif is_gold:
-                tier = "GOLD_A_PLUS"
-                badge = f"CHUẨN VÀNG A+ (Thắng T+2.5 thực nghiệm {fused_emp_pct:.1f}% · Có Thể Nạp Vừa)"
-            else:
-                tier = "WATCH_ONLY"
-                badge = f"QUAN SÁT ({fused_emp_pct:.1f}% · Chưa cần nạp thêm)"
-
-            picks.append(
-                T25HighConvictionPick(
-                    rank=0,
-                    symbol=sym,
-                    underlying_symbol=u_sym,
-                    asset_kind=kind,
-                    exchange=ex_val,
-                    certainty_tier=tier,
-                    certainty_badge_vi=badge,
-                    empirical_t25_win_prob_pct=round(fused_emp_pct, 1),
-                    conformal_lower_90_pct=conf_low,
-                    expected_t25_net_gain_pct=exp_t25_gain_pct,
-                    full_wave_upside_pct=full_up_pct,
-                    stop_loss_risk_pct=sl_risk_pct,
-                    entry_price_vnd=entry_px,
-                    t25_target_price_vnd=t25_tp_px,
-                    full_wave_target_vnd=full_tp_px,
-                    stop_loss_vnd=sl_px,
-                    bullish_legends_count=b_leg,
-                    total_legends=t_leg,
-                    bullish_math_count=b_mth,
-                    total_math_formulas=t_mth,
-                    kelly_log_growth_g_star_pct=round(g_star, 2),
-                    chase_3d_pct=chase_3d,
-                    adtv_20d_billion_vnd=adtv_bil,
-                    rationale_vi=(
-                        f"Đối chứng 1.000 case thực tế: {sym} đạt xác suất tăng T+2.5 = {fused_emp_pct:.1f}% "
-                        f"({b_leg}/{t_leg} Huyền thoại · {b_mth}/{t_mth} Toán · 3D {chase_3d:+.1f}%) → "
-                        f"Kỳ vọng ăn nhanh T+2.5 +{exp_t25_gain_pct:.1f}% (Mở rộng +{full_up_pct:.1f}%)."
-                    ),
-                )
-            )
-
-        tier_order = {"DIAMOND_S_PLUS": 2, "GOLD_A_PLUS": 1, "WATCH_ONLY": 0}
-        picks.sort(
-            key=lambda x: (tier_order[x.certainty_tier], x.empirical_t25_win_prob_pct, x.kelly_log_growth_g_star_pct),
-            reverse=True,
-        )
-        for idx_p, pk in enumerate(picks, start=1):
-            pk.rank = idx_p
-
-        topup = self._compute_smart_topup_plan(available_cash_vnd, current_nav_vnd, picks[0] if picks else None)
-        return ThousandCaseAndTopUpBundle(
-            calibration_1000=rep,
-            top_t25_picks=picks[:4],
-            topup_plan=topup,
-        )
-
-    def _compute_smart_topup_plan(
-        self,
-        cash_vnd: float,
-        nav_vnd: float,
-        best_pick: T25HighConvictionPick | None,
-    ) -> SmartTopUpRecommendation:
-        eff_nav = max(nav_vnd, cash_vnd, 250_000.0)
-        if best_pick is None or best_pick.certainty_tier == "WATCH_ONLY":
-            top_sym = best_pick.symbol if best_pick else "—"
-            top_p = best_pick.empirical_t25_win_prob_pct if best_pick else 0.0
-            return SmartTopUpRecommendation(
-                should_topup_now=False,
-                urgency_code="HOLD_NO_TOPUP",
-                headline_vi=(
-                    f"CHƯA CẦN NẠP THÊM TIỀN LÚC NÀY — Mã dẫn đầu ({top_sym}: {top_p:.1f}%) chưa vượt ngưỡng Siêu Xác Suất T+2.5, "
-                    "giữ kỷ luật chỉ đánh bằng vốn sẵn có!"
-                ),
-                target_symbol=top_sym,
-                empirical_t25_win_prob_pct=top_p,
-                current_cash_vnd=round(cash_vnd, 0),
-                current_nav_vnd=round(nav_vnd, 0),
-                action_guide_vi="Khi có mã đạt chuẩn KIM CƯƠNG S+ (>=72.5% thắng T+2.5 từ 1.000 case), hệ thống sẽ báo mức Nạp Min – Max chính xác về đây và Telegram.",
-            )
-
-        px = max(100.0, best_pick.entry_price_vnd)
-        fee_mult = 1.0025
-        unit_cost = px * fee_mult
-        p_win = best_pick.empirical_t25_win_prob_pct / 100.0
-        u_t25 = max(0.025, best_pick.expected_t25_net_gain_pct / 100.0)
-        u_wave = max(u_t25, best_pick.full_wave_upside_pct / 100.0)
-        d_stop = max(0.030, best_pick.stop_loss_risk_pct / 100.0)
-        b_ratio = u_wave / d_stop
-        f_full = max(0.15, (p_win * b_ratio - (1.0 - p_win)) / max(0.1, b_ratio))
-        kelly_opt = float(np.clip(f_full * (0.85 if best_pick.certainty_tier == "DIAMOND_S_PLUS" else 0.62), 0.20, 0.85))
-
-        if best_pick.asset_kind == "COVERED_WARRANT":
-            min_qty = 100
-        else:
-            raw_min_q = max(5, int(math.ceil(260_000.0 / unit_cost)))
-            min_qty = BOARD_LOT_SIZE if raw_min_q >= 80 else raw_min_q
-
-        min_pos_cost = min_qty * unit_cost
-        lot100_qty = max(100, min_qty if best_pick.asset_kind == "COVERED_WARRANT" else 100)
-        lot100_cost = lot100_qty * unit_cost
-
-        liq_cap_vnd = max(1_500_000.0, best_pick.adtv_20d_billion_vnd * 1_000_000_000.0 * 0.0015)
-        if best_pick.certainty_tier == "DIAMOND_S_PLUS":
-            scale_mult = 12.0 if eff_nav < 1_000_000.0 else (6.0 if eff_nav < 10_000_000.0 else 2.5)
-            hard_cap = 12_000_000.0 if eff_nav < 1_000_000.0 else max(eff_nav * 3.0, 20_000_000.0)
-            target_max_pos = min(liq_cap_vnd, hard_cap, max(lot100_cost * 2.0, eff_nav * scale_mult * kelly_opt, 3_500_000.0))
-        else:
-            scale_mult = 7.0 if eff_nav < 1_000_000.0 else (3.5 if eff_nav < 10_000_000.0 else 1.8)
-            hard_cap = 6_500_000.0 if eff_nav < 1_000_000.0 else max(eff_nav * 2.0, 12_000_000.0)
-            target_max_pos = min(liq_cap_vnd, hard_cap, max(lot100_cost, eff_nav * scale_mult * kelly_opt, 1_800_000.0))
-
-        if target_max_pos >= lot100_cost:
-            max_lots = max(1, int(target_max_pos // lot100_cost))
-            max_qty = max_lots * 100
-        else:
-            max_qty = max(min_qty + 5, int(target_max_pos // unit_cost))
-
-        max_pos_cost = max_qty * unit_cost
-
-        min_topup = _ceil_10k(max(0.0, min_pos_cost - cash_vnd))
-        lot100_topup = _ceil_10k(max(min_topup, lot100_cost - cash_vnd))
-        max_topup = _ceil_10k(max(min_topup, max_pos_cost - cash_vnd))
-
-        should_topup = bool(max_topup >= 50_000.0 and cash_vnd < max_pos_cost * 0.85)
-        if not should_topup:
-            urg: Literal["DIAMOND_TOPUP_NOW", "GOLD_OPTIONAL_TOPUP", "HOLD_NO_TOPUP"] = "HOLD_NO_TOPUP"
-            headline = (
-                f"ĐÃ ĐỦ TIỀN MẶT ({cash_vnd:,.0f}đ) CHO KÈO {best_pick.symbol} ({best_pick.empirical_t25_win_prob_pct:.1f}% T+2.5) — "
-                "Robot tự động giải ngân, chưa cần nạp thêm!"
-            )
-        elif best_pick.certainty_tier == "DIAMOND_S_PLUS":
-            urg = "DIAMOND_TOPUP_NOW"
-            headline = (
-                f"💎 CƠ HỘI KIM CƯƠNG T+2.5 #{best_pick.symbol} ({best_pick.empirical_t25_win_prob_pct:.1f}% thắng thực nghiệm 1.000 case) — "
-                f"GỢI Ý NẠP THÊM TỪ {min_topup:,.0f} Đ ĐẾN TỐI ĐA {max_topup:,.0f} Đ ĐỂ TỐI ĐẠI LỢI NHUẬN!"
-            )
-        else:
-            urg = "GOLD_OPTIONAL_TOPUP"
-            headline = (
-                f"✨ TÍN HIỆU TĂNG T+2.5 XÁC SUẤT CAO #{best_pick.symbol} ({best_pick.empirical_t25_win_prob_pct:.1f}%) — "
-                f"CÓ THỂ NẠP THÊM MIN {min_topup:,.0f} Đ → MAX {max_topup:,.0f} Đ"
-            )
-
-        min_notional = min_qty * px
-        lot_notional = lot100_qty * px
-        max_notional = max_qty * px
-
-        return SmartTopUpRecommendation(
-            should_topup_now=should_topup,
-            urgency_code=urg,
-            headline_vi=headline,
-            target_symbol=best_pick.symbol,
-            target_asset_kind=best_pick.asset_kind,
-            target_exchange=best_pick.exchange,
-            empirical_t25_win_prob_pct=best_pick.empirical_t25_win_prob_pct,
-            current_cash_vnd=round(cash_vnd, 0),
-            current_nav_vnd=round(nav_vnd, 0),
-            entry_price_vnd=best_pick.entry_price_vnd,
-            stop_loss_vnd=best_pick.stop_loss_vnd,
-            t25_target_vnd=best_pick.t25_target_price_vnd,
-            full_wave_target_vnd=best_pick.full_wave_target_vnd,
-            min_topup_vnd=min_topup,
-            min_total_qty=min_qty,
-            expected_t25_profit_min_vnd=round(min_notional * u_t25, 0),
-            expected_wave_profit_min_vnd=round(min_notional * u_wave, 0),
-            max_risk_loss_min_vnd=round(min_notional * d_stop, 0),
-            optimal_lot100_topup_vnd=lot100_topup,
-            optimal_lot100_qty=lot100_qty,
-            expected_t25_profit_lot100_vnd=round(lot_notional * u_t25, 0),
-            max_topup_vnd=max_topup,
-            max_total_qty=max_qty,
-            expected_t25_profit_max_vnd=round(max_notional * u_t25, 0),
-            expected_wave_profit_max_vnd=round(max_notional * u_wave, 0),
-            max_risk_loss_max_vnd=round(max_notional * d_stop, 0),
-            kelly_optimal_fraction_pct=round(kelly_opt * 100.0, 1),
-            overbet_warning_vi=(
-                f"Trần Toán học Kelly ({kelly_opt * 100.0:.0f}%): Không nạp vượt quá {max_topup:,.0f} đ cho riêng 1 mã {best_pick.symbol} "
-                f"(rủi ro dừng lỗ tối đa đã khóa cứng ở -{max_notional * d_stop:,.0f} đ tại {best_pick.stop_loss_vnd:,.0f} đ)."
-            ),
-            action_guide_vi=(
-                f"Chuyển QR vào tiểu khoản Tiền mặt Entrade X từ {min_topup:,.0f} đ (mở {min_qty} đv) đến {max_topup:,.0f} đ "
-                f"(mở {max_qty} đv lô chuẩn G1) — trong vòng 15 giây khi tiền nổi, Robot v22.0 sẽ tự động giải ngân vào #{best_pick.symbol}!"
-            ),
-        )
 
 
 GLOBAL_T25_TOPUP_ADVISOR = ThousandCaseAutoTuneAndTopUpEngine()

@@ -125,27 +125,27 @@ export function ExecutionRiskWorkspace({
         ) : null}
       </section>
 
-      <section className="grid grid-cols-2 gap-2 lg:grid-cols-5">
-        <div className="border border-hairline bg-panel p-3.5">
-          <div className="text-[10px] uppercase tracking-wider text-subtle">
-            {isLiveMode ? "Tổng Tài Sản Thật DNSE" : "Tổng Tài Sản Ví Tập"}
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <div className="bento-forest-tile">
+          <div className="tile-muted text-[11px] font-medium">
+            {isLiveMode ? "Tổng tài sản thật DNSE" : "Tổng tài sản ví tập"}
           </div>
-          <div className="mt-1 font-mono text-base font-bold text-ink tabular-nums">
+          <div className="mt-2 font-mono text-lg font-bold text-white tabular-nums">
             {portfolio ? `${formatVnd(portfolio.nav_vnd)} đ` : "—"}
           </div>
         </div>
-        <div className="border border-hairline bg-panel p-3.5">
-          <div className="text-[10px] uppercase tracking-wider text-subtle">
-            {isLiveMode ? "Tiền Mặt Thật Khả Dụng" : "Tiền Mặt Sẵn Có"}
+        <div className="bento-kpi-tile">
+          <div className="text-[11px] font-medium text-muted">
+            {isLiveMode ? "Tiền mặt thật khả dụng" : "Tiền mặt sẵn có"}
           </div>
-          <div className="mt-1 font-mono text-base font-bold text-ink tabular-nums">
+          <div className="mt-2 font-mono text-lg font-bold text-ink tabular-nums">
             {portfolio ? `${formatVnd(portfolio.cash_vnd)} đ` : "—"}
           </div>
         </div>
-        <div className="border border-hairline bg-panel p-3.5">
-          <div className="text-[10px] uppercase tracking-wider text-subtle">Lãi / Lỗ Đang Nắm Giữ</div>
+        <div className="bento-kpi-tile">
+          <div className="text-[11px] font-medium text-muted">Lãi / lỗ đang nắm giữ</div>
           <div
-            className={`mt-1 font-mono text-base font-bold tabular-nums ${
+            className={`mt-2 font-mono text-base font-bold tabular-nums ${
               (portfolio?.unrealized_pnl_vnd ?? 0) >= 0 ? "text-gain" : "text-loss"
             }`}
           >
@@ -154,25 +154,25 @@ export function ExecutionRiskWorkspace({
               : "—"}
           </div>
         </div>
-        <div className="border border-hairline bg-panel p-3.5">
-          <div className="text-[10px] uppercase tracking-wider text-subtle">Tỷ Trọng Cổ Phiếu</div>
-          <div className="mt-1 font-mono text-base font-bold text-ink tabular-nums">
+        <div className="bento-kpi-tile">
+          <div className="text-[11px] font-medium text-muted">Tỷ trọng cổ phiếu</div>
+          <div className="mt-2 font-mono text-lg font-bold text-ink tabular-nums">
             {portfolio ? `${portfolio.total_exposure_pct.toFixed(1)}%` : "—"}
             <span className="ml-1.5 text-xs font-normal text-subtle">
-              / trần {((riskConfig?.max_total_exposure_pct ?? 0.85) * 100).toFixed(0)}%
+              / {((riskConfig?.max_total_exposure_pct ?? 0.85) * 100).toFixed(0)}%
             </span>
           </div>
         </div>
-        <div className="col-span-2 border border-hairline bg-panel p-3.5 lg:col-span-1">
-          <div className="text-[10px] uppercase tracking-wider text-subtle">Sụt Giảm Trong Ngày</div>
+        <div className="bento-kpi-tile col-span-2 lg:col-span-1">
+          <div className="text-[11px] font-medium text-muted">Sụt giảm trong ngày</div>
           <div
-            className={`mt-1 font-mono text-base font-bold tabular-nums ${
+            className={`mt-2 font-mono text-lg font-bold tabular-nums ${
               (portfolio?.daily_drawdown_pct ?? 0) > 1.5 ? "text-loss" : "text-ink"
             }`}
           >
             {portfolio ? `-${portfolio.daily_drawdown_pct.toFixed(2)}%` : "—"}
             <span className="ml-1.5 text-xs font-normal text-subtle">
-              / ngắt -{((riskConfig?.daily_drawdown_kill_pct ?? 0.03) * 100).toFixed(1)}%
+              / -{((riskConfig?.daily_drawdown_kill_pct ?? 0.03) * 100).toFixed(1)}%
             </span>
           </div>
         </div>
@@ -181,14 +181,11 @@ export function ExecutionRiskWorkspace({
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
         <section className="border border-hairline bg-panel lg:col-span-8">
           <div className="border-b border-hairline px-3.5 py-2.5">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-ink">
+            <h2 className="text-xs font-bold text-ink">
               {isLiveMode
-                ? "Danh Mục Cổ Phiếu Thật Trên Entrade X & Lịch Hàng Về T+2.5"
-                : "Danh Mục Ví Tập & Lịch Hàng Về T+2.5"}
+                ? "Danh mục nắm giữ & Lịch hàng về T+2.5"
+                : "Danh mục ví tập & Lịch hàng về T+2.5"}
             </h2>
-            <p className="text-[11px] text-muted">
-              Luật chứng khoán Việt Nam: Mua ngày T+0 phải chờ qua T+1, sáng T+2, đến 13:00 chiều T+2 mới chuyển sang cột &ldquo;Được Phép Bán&rdquo;.
-            </p>
           </div>
 
           <div
@@ -481,14 +478,9 @@ export function ExecutionRiskWorkspace({
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline px-3.5 py-2.5">
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-gain" aria-hidden="true" />
-              <div>
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-ink">
-                  Lệnh Điều Kiện STOP Đang Chạy Trực Tiếp Trên Máy Chủ DNSE ({stopOrders.length})
-                </h3>
-                <p className="text-[11px] text-muted">
-                  Các lệnh này nằm trực tiếp trên server của công ty chứng khoán DNSE — ngay cả khi bạn tắt máy tính, chạm giá kích hoạt sàn vẫn tự động bảo vệ vốn cho bạn!
-                </p>
-              </div>
+              <h3 className="text-xs font-bold text-ink">
+                Lệnh điều kiện STOP trên server DNSE ({stopOrders.length})
+              </h3>
             </div>
           </div>
           <div

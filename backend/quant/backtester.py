@@ -16,6 +16,8 @@ from backend.core.vn_rules import (
     ICT_TZ,
     SettlementBook,
     calculate_price_limits,
+    calculate_upcom_reference_price,
+    compute_dynamic_roundtrip_friction,
     compute_execution_costs,
     round_price_to_tick,
 )
@@ -163,7 +165,22 @@ class WalkForwardBacktester:
         out["oos_ml_prob"] = oos_probs
         out["oos_ml_fitted"] = oos_fitted
         out["prev_close"] = out["close"].shift(1)
+        out["prev_high"] = out["high"].shift(1)
+        out["prev_low"] = out["low"].shift(1)
+        out["prev_volume"] = out["volume"].shift(1)
+        out["prev_value"] = (out["value"].shift(1) if "value" in out.columns else (out["close"] * out["volume"]).shift(1))
         return out.dropna(subset=["oos_ml_prob"]).reset_index(drop=True), folds
+
+    @staticmethod
+    def _resolve_bar_reference_price(row: pd.Series, exch: Exchange) -> float:
+        p_close = float(row["prev_close"]) if pd.notna(row.get("prev_close")) and float(row["prev_close"]) > 0 else float(row["open"])
+        if exch == Exchange.UPCOM:
+            p_val = float(row["prev_value"]) if pd.notna(row.get("prev_value")) else 0.0
+            p_vol = float(row["prev_volume"]) if pd.notna(row.get("prev_volume")) else 0.0
+            p_hi = float(row["prev_high"]) if pd.notna(row.get("prev_high")) else p_close
+            p_lo = float(row["prev_low"]) if pd.notna(row.get("prev_low")) else p_close
+            return calculate_upcom_reference_price(p_val, p_vol, p_hi, p_lo, p_close)
+        return p_close
 
     def run(
         self,
@@ -190,11 +207,21 @@ class WalkForwardBacktester:
             df = bars_by_symbol.get(sym)
             if df is None or len(df) < cfg.train_window_bars + 15:
                 continue
+            sym_exch = exchanges.get(sym, Exchange.HOSE)
+            med_px = float(df["close"].tail(20).median())
+            adtv20 = float((df["close"].tail(20) * df["volume"].tail(20)).mean())
+            dyn_rt = compute_dynamic_roundtrip_friction(
+                price_vnd=med_px,
+                exchange=sym_exch,
+                is_cw=False,
+                order_value_vnd=min(cfg.initial_capital_vnd * cfg.max_single_position_weight_pct, 50_000_000.0),
+                adtv20_vnd=max(adtv20, 1.0),
+            )
             oos_df, sym_folds = self._generate_oos_predictions_for_symbol(
                 symbol=sym,
                 df=df,
                 cfg=cfg,
-                round_trip_cost=friction.round_trip_cost_pct,
+                round_trip_cost=max(friction.round_trip_cost_pct, dyn_rt),
             )
             if oos_df.empty:
                 continue
@@ -266,7 +293,7 @@ class WalkForwardBacktester:
                 if isinstance(row, pd.DataFrame):
                     row = row.iloc[-1]
                 exch = exchanges.get(sym, Exchange.HOSE)
-                ref_px = float(row["prev_close"]) if pd.notna(row["prev_close"]) else float(row["open"])
+                ref_px = self._resolve_bar_reference_price(row, exch)
                 day_open = float(row["open"])
                 day_high = float(row["high"])
                 day_low = float(row["low"])
@@ -347,7 +374,7 @@ class WalkForwardBacktester:
                 last_close_by_sym[sym] = float(row["close"])
                 if settlement_book.get_holding_breakdown(sym, as_of=morning_ts).total_qty > 0:
                     continue
-                ref_px = float(row["prev_close"]) if pd.notna(row["prev_close"]) and float(row["prev_close"]) > 0 else float(row["open"])
+                ref_px = self._resolve_bar_reference_price(row, exch)
                 limits = calculate_price_limits(ref_px, exch)
                 if float(row["open"]) >= limits.ceiling_price:
                     continue
@@ -379,7 +406,7 @@ class WalkForwardBacktester:
                     for s in settlement_book.symbols()
                 )
                 nav_now = cash_vnd + mkt_val_total
-                ref_px = float(row["prev_close"]) if pd.notna(row["prev_close"]) and float(row["prev_close"]) > 0 else float(row["open"])
+                ref_px = self._resolve_bar_reference_price(row, exch)
                 sig = build_signal_from_row(
                     symbol=sym,
                     exchange=exch,

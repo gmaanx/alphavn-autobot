@@ -98,9 +98,16 @@ class ApexOmniscientEngine:
             limits=httpx.Limits(max_keepalive_connections=10, max_connections=16, keepalive_expiry=60.0),
         )
 
-    def evaluate_intraday_clock(self, now_ict: datetime | None = None) -> IntradayClockWindow:
-        ts = now_ict or datetime.now(tz=ICT_TZ)
-        hm = ts.hour * 60 + ts.minute
+    def evaluate_intraday_clock(
+        self,
+        now_ict: datetime | None = None,
+        market_regime: str = "SIDEWAYS_SELECTIVE",
+        hose_morning_value_vnd: float = 0.0,
+        hose_morning_ma20_vnd: float = 7_000_000_000_000.0,
+        vnindex_above_vwap: bool = False,
+    ) -> IntradayClockWindow:
+        ts = to_ict_ts = now_ict or datetime.now(tz=ICT_TZ)
+        hm = to_ict_ts.hour * 60 + to_ict_ts.minute
         if ts.weekday() >= 5:
             return IntradayClockWindow(
                 window_code="OFF_CONTINUOUS",
@@ -126,12 +133,31 @@ class ApexOmniscientEngine:
                 buy_kelly_boost_mult=1.02,
             )
         if 13 * 60 + 0 <= hm <= 13 * 60 + 38:
+            liq_ok = hose_morning_value_vnd >= 6_000_000_000_000.0 or (
+                hose_morning_ma20_vnd > 0.0
+                and hose_morning_value_vnd > 0.0
+                and hose_morning_value_vnd >= 0.85 * hose_morning_ma20_vnd
+            )
+            allow_defer = bool(market_regime == "BULL_EXPANSION" and liq_ok and vnindex_above_vwap)
+            past_130005 = (ts.hour > 13) or (ts.minute > 0) or (ts.second >= 5)
+            if allow_defer:
+                return IntradayClockWindow(
+                    window_code="T25_FLUSH_GOLDEN_BUY",
+                    window_title_vi="13:00–13:38 KHUNG VÀNG RŨ HÀNG T+2.5 (BULL_EXPANSION + Thanh khoản >6.000 tỷ & VNI > VWAP — Hoãn bán non!)",
+                    buy_entry_discount_mult=0.994,
+                    defer_soft_take_profit=True,
+                    buy_kelly_boost_mult=1.10,
+                )
             return IntradayClockWindow(
                 window_code="T25_FLUSH_GOLDEN_BUY",
-                window_title_vi="13:00–13:38 KHUNG VÀNG RŨ HÀNG T+2.5 (Vồ giá chiết khấu chiều & hoãn bán non tránh rũ đáy!)",
-                buy_entry_discount_mult=0.994,
-                defer_soft_take_profit=True,
-                buy_kelly_boost_mult=1.10,
+                window_title_vi=(
+                    "13:00:05 MỞ KHÓA BÁN ĐẦU CHIỀU NGAY (Thanh khoản yếu / Ngoài BULL_EXPANSION — Không hoãn bán non)"
+                    if past_130005
+                    else "13:00:00 Chuẩn bị mở khóa bán đầu chiều lúc 13:00:05"
+                ),
+                buy_entry_discount_mult=0.996,
+                defer_soft_take_profit=False,
+                buy_kelly_boost_mult=0.96,
             )
         if 13 * 60 + 39 <= hm <= 14 * 60 + 29:
             return IntradayClockWindow(
@@ -220,44 +246,70 @@ class ApexOmniscientEngine:
         self,
         state_store: SQLiteStateStore | None,
         holdings: list[TickerHoldingBreakdown] | None = None,
+        now_ict: datetime | None = None,
+        force_friday_batch: bool = False,
     ) -> dict[str, float]:
+        from backend.core.vn_rules import count_vn_business_days, to_ict
+
         arms = ("CW_BLACK_SCHOLES", "PYRAMID_MOONSHOT", "QULLAMAGGIE", "ALL_WEATHER", "DEEP_BRAIN")
-        weights: dict[str, float] = {a: 1.0 for a in arms}
+        weights: dict[str, float] = {a: 0.20 for a in arms}
         if state_store is None:
             return weights
+        st_v23 = state_store.load_unified_state_v23()
         raw = state_store.get_kv("apex_v21_meta_rl_weights")
-        if raw:
+        loaded_map: dict[str, Any] = st_v23.meta_rl_weights if st_v23.meta_rl_weights else {}
+        if not loaded_map and raw:
             try:
                 parsed = json.loads(raw)
                 if isinstance(parsed, dict):
-                    for a in arms:
-                        if a in parsed:
-                            weights[a] = float(np.clip(float(parsed[a]), 0.78, 1.32))
+                    loaded_map = parsed
             except Exception:
-                pass
+                loaded_map = {}
+        if loaded_map:
+            raw_vals = {a: max(0.05, float(loaded_map.get(a, 0.20))) for a in arms}
+            s_tot = sum(raw_vals.values()) or 1.0
+            for a in arms:
+                weights[a] = float(np.clip(raw_vals[a] / s_tot, 0.05, 0.35))
+            s_clip = sum(weights.values()) or 1.0
+            for a in arms:
+                weights[a] = round(float(np.clip(weights[a] / s_clip, 0.05, 0.35)), 4)
 
-        orders = state_store.list_orders(limit=30)
+        eval_now = to_ict(now_ict or datetime.now(tz=ICT_TZ))
+        iso_y, iso_w, _ = eval_now.isocalendar()
+        week_key = f"{iso_y}-W{iso_w:02d}"
+        is_friday_batch_window = eval_now.weekday() == 4 and (eval_now.hour, eval_now.minute) >= (15, 15)
+        if not force_friday_batch and (not is_friday_batch_window or st_v23.last_meta_rl_batch_week == week_key):
+            return weights
+
+        orders = state_store.list_orders(limit=80)
         hold_pnl = {h.symbol.upper(): h.unrealized_pnl_pct for h in (holdings or []) if h.total_qty > 0}
-        eta = 0.035
-        for o in orders[:12]:
+        eta = 0.08
+        for o in orders:
             if o.side != OrderSide.BUY or o.status != OrderStatus.FILLED:
                 continue
-            r_pct = hold_pnl.get(o.symbol.upper(), 0.0)
-            if abs(r_pct) < 0.2:
+            b_days = count_vn_business_days(to_ict(o.created_at).date(), eval_now.date())
+            if b_days < 3:
                 continue
-            reward = float(np.clip(r_pct / 12.0, -0.5, 0.8))
+            r_pct = hold_pnl.get(o.symbol.upper(), 0.0)
+            reward = float(np.clip(r_pct / 10.0, -0.6, 0.8))
             rsn = (o.reason or "").upper()
             matched_arm = "DEEP_BRAIN"
             for a in arms:
                 if a in rsn:
                     matched_arm = a
                     break
-            weights[matched_arm] = float(np.clip(weights[matched_arm] * math.exp(eta * reward), 0.80, 1.30))
+            weights[matched_arm] = float(weights[matched_arm] * math.exp(eta * reward))
 
-        mean_w = sum(weights.values()) / float(len(arms))
-        if mean_w > 0:
-            for a in arms:
-                weights[a] = round(float(np.clip(weights[a] / mean_w, 0.82, 1.28)), 3)
+        tot_w = sum(weights.values()) or 1.0
+        for a in arms:
+            weights[a] = float(np.clip(weights[a] / tot_w, 0.05, 0.35))
+        tot_w2 = sum(weights.values()) or 1.0
+        for a in arms:
+            weights[a] = round(float(np.clip(weights[a] / tot_w2, 0.05, 0.35)), 4)
+
+        st_v23.meta_rl_weights = dict(weights)
+        st_v23.last_meta_rl_batch_week = week_key
+        state_store.save_unified_state_v23(st_v23)
         state_store.set_kv("apex_v21_meta_rl_weights", json.dumps(weights))
         return weights
 
@@ -297,6 +349,7 @@ class ApexOmniscientEngine:
         holdings: list[TickerHoldingBreakdown] | None,
         bars_by_symbol: dict[str, pd.DataFrame],
         deployable_cash_vnd: float,
+        allow_odd_lot_new_buy: bool = False,
     ) -> list[LivermorePyramidSignal]:
         out: list[LivermorePyramidSignal] = []
         if not holdings:
@@ -315,7 +368,10 @@ class ApexOmniscientEngine:
             vol_ratio = float(v[-1] / (np.mean(v[-20:]) + 1.0))
             if vol_ratio >= 1.25 and c[-1] >= float(np.max(c[-10:])) * 0.99:
                 locked_sl = round(h.avg_cost_vnd * 1.025, 0)
-                addon_q = max(1, int((max(deployable_cash_vnd, 100_000.0) * 0.50) // (h.market_price_vnd * 1.004)))
+                raw_addon = int((max(deployable_cash_vnd, 0.0) * 0.50) // (h.market_price_vnd * 1.004))
+                addon_q = raw_addon if allow_odd_lot_new_buy else (raw_addon // 100) * 100
+                if addon_q < (1 if allow_odd_lot_new_buy else 100):
+                    continue
                 out.append(
                     LivermorePyramidSignal(
                         symbol=h.symbol.upper(),
@@ -325,8 +381,8 @@ class ApexOmniscientEngine:
                         recommended_addon_qty=addon_q,
                         addon_entry_vnd=round(h.market_price_vnd, 0),
                         rationale_vi=(
-                            f"Jesse Livermore Pyramiding: {h.symbol} đã lãi +{gain_pct:.1f}% (gốc khóa lãi tại {locked_sl:,.0f}đ, rủi ro = 0) "
-                            f"& tiếp tục nổ Vol {vol_ratio:.2f}x vượt đỉnh — cho phép nhồi thêm {addon_q} cp nhân đôi siêu sóng!"
+                            f"Jesse Livermore Pyramiding (Lô chẵn G1): {h.symbol} đã lãi +{gain_pct:.1f}% (gốc khóa lãi tại {locked_sl:,.0f}đ) "
+                            f"& nổ Vol {vol_ratio:.2f}x vượt đỉnh — cho phép nhồi thêm {addon_q} cp!"
                         ),
                     )
                 )
@@ -341,13 +397,29 @@ class ApexOmniscientEngine:
         deployable_cash_vnd: float,
         board_latency_ms: float = 0.0,
         allow_network: bool = True,
+        market_regime: str = "SIDEWAYS_SELECTIVE",
+        hose_morning_value_vnd: float = 0.0,
+        hose_morning_ma20_vnd: float = 7_000_000_000_000.0,
+        vnindex_above_vwap: bool = False,
+        allow_odd_lot_new_buy: bool = False,
     ) -> ApexOmniscientTelemetry:
         t0 = time.perf_counter()
         now_ict = datetime.now(tz=ICT_TZ)
-        clock = self.evaluate_intraday_clock(now_ict)
+        clock = self.evaluate_intraday_clock(
+            now_ict=now_ict,
+            market_regime=market_regime,
+            hose_morning_value_vnd=hose_morning_value_vnd,
+            hose_morning_ma20_vnd=hose_morning_ma20_vnd,
+            vnindex_above_vwap=vnindex_above_vwap,
+        )
         pulses, fav_syms = self.fetch_commodity_lead_lag(allow_network=allow_network)
-        rl_weights = self.update_and_get_meta_rl_weights(state_store, holdings)
-        pyramids = self.scan_livermore_pyramiding(holdings, bars_by_symbol, deployable_cash_vnd)
+        rl_weights = self.update_and_get_meta_rl_weights(state_store, holdings, now_ict=now_ict)
+        pyramids = self.scan_livermore_pyramiding(
+            holdings,
+            bars_by_symbol,
+            deployable_cash_vnd,
+            allow_odd_lot_new_buy=allow_odd_lot_new_buy,
+        )
 
         odd_arb: list[str] = []
         hawkes_list: list[str] = []

@@ -9,6 +9,7 @@ from typing import Any, Iterator
 
 import duckdb
 import pandas as pd
+from pydantic import BaseModel, Field
 
 from backend.core.models import (
     Exchange,
@@ -20,6 +21,62 @@ from backend.core.models import (
     SettlementLot,
     TradeProposal,
 )
+
+UNIFIED_STATE_V23_KEY = "alphavn_unified_state_v23"
+
+
+class AlphaVNUnifiedStateV23(BaseModel):
+    schema_version: int = 23
+    autonomous_goal_mode: str = "AUTO_MAX_COMPOUND_NEXUS"
+    micro_capital_odd_lot_auto: bool = False
+    pure_g1_no_cw_mode: bool = True
+    holding_sleeve_map: dict[str, str] = Field(default_factory=dict)
+    million_campaign_state: dict[str, Any] = Field(default_factory=dict)
+    meta_rl_weights: dict[str, float] = Field(default_factory=dict)
+    last_meta_rl_batch_week: str = ""
+    bandit_v23_weekly_weights: dict[str, float] = Field(default_factory=dict)
+    bandit_v23_last_friday_batch: str = ""
+    last_bandit_batch_week: str = ""
+    t25_1000case_report: dict[str, Any] = Field(default_factory=dict)
+    withdrawal_vault_state: dict[str, Any] = Field(default_factory=dict)
+    sprint_4d_1000case_report: dict[str, Any] = Field(default_factory=dict)
+    ten_thousand_case_report: dict[str, Any] = Field(default_factory=dict)
+    migrated_legacy_keys: list[str] = Field(default_factory=list)
+    updated_at: str = ""
+
+
+def is_pure_g1_no_cw_enabled(state_store: "SQLiteStateStore | None") -> bool:
+    if state_store is None:
+        return True
+    try:
+        raw_kv = state_store.get_kv("v281_pure_g1_no_cw")
+        if raw_kv is not None:
+            return raw_kv.strip().lower() not in ("0", "false", "no", "off")
+        return bool(state_store.load_unified_state_v23().pure_g1_no_cw_mode)
+    except Exception:
+        return True
+
+
+def is_micro_capital_odd_lot_enabled(
+    state_store: "SQLiteStateStore | None",
+    available_cash_vnd: float,
+    nav_vnd: float = 0.0,
+) -> bool:
+    if state_store is None:
+        return False
+    if is_pure_g1_no_cw_enabled(state_store):
+        return False
+    if available_cash_vnd < 50_000.0 or available_cash_vnd >= 1_350_000.0:
+        return False
+    if nav_vnd >= 1_800_000.0:
+        return False
+    try:
+        raw_odd = state_store.get_kv("micro_capital_odd_lot_auto")
+        if raw_odd is not None and raw_odd.strip().lower() in ("0", "false", "no", "off"):
+            return False
+        return bool(state_store.load_unified_state_v23().micro_capital_odd_lot_auto)
+    except Exception:
+        return False
 
 
 class DuckDBStore:
@@ -76,23 +133,26 @@ class DuckDBStore:
     def upsert_bars(self, bars: list[OHLCVBar]) -> int:
         if not bars:
             return 0
-        records = [
-            {
-                "symbol": b.symbol.upper(),
-                "exchange": b.exchange.value,
-                "timeframe": b.timeframe,
-                "ts": b.ts.replace(tzinfo=None) if b.ts.tzinfo else b.ts,
-                "open": float(b.open),
-                "high": float(b.high),
-                "low": float(b.low),
-                "close": float(b.close),
-                "volume": float(b.volume),
-                "value": float(b.value),
-                "source": b.source,
-            }
-            for b in bars
-        ]
-        df = pd.DataFrame(records)
+        records = []
+        for b in bars:
+            raw_ts = b.ts.replace(tzinfo=None) if b.ts.tzinfo else b.ts
+            clean_ts = raw_ts.replace(hour=0, minute=0, second=0, microsecond=0) if b.timeframe == "1D" else raw_ts
+            records.append(
+                {
+                    "symbol": b.symbol.upper(),
+                    "exchange": b.exchange.value,
+                    "timeframe": b.timeframe,
+                    "ts": clean_ts,
+                    "open": float(b.open),
+                    "high": float(b.high),
+                    "low": float(b.low),
+                    "close": float(b.close),
+                    "volume": float(b.volume),
+                    "value": float(b.value),
+                    "source": b.source,
+                }
+            )
+        df = pd.DataFrame(records).drop_duplicates(subset=["symbol", "timeframe", "ts"], keep="last")
         with self._connect() as conn:
             conn.register("incoming_bars_df", df)
             conn.execute(
@@ -119,7 +179,8 @@ class DuckDBStore:
         prepared["symbol"] = symbol.upper()
         prepared["exchange"] = exchange.value
         prepared["timeframe"] = timeframe
-        prepared["ts"] = pd.to_datetime(prepared["ts"]).dt.tz_localize(None)
+        ts_col = pd.to_datetime(prepared["ts"]).dt.tz_localize(None)
+        prepared["ts"] = ts_col.dt.normalize() if timeframe == "1D" else ts_col
         if "value" not in prepared.columns:
             prepared["value"] = prepared["close"] * prepared["volume"]
         prepared["source"] = source
@@ -178,7 +239,8 @@ class DuckDBStore:
             prepared["symbol"] = sym
             prepared["exchange"] = exch.value
             prepared["timeframe"] = timeframe
-            prepared["ts"] = pd.to_datetime(prepared["ts"]).dt.tz_localize(None)
+            ts_col = pd.to_datetime(prepared["ts"]).dt.tz_localize(None)
+            prepared["ts"] = ts_col.dt.normalize() if timeframe == "1D" else ts_col
             if "value" not in prepared.columns:
                 prepared["value"] = prepared["close"] * prepared["volume"]
             prepared["source"] = source
@@ -249,6 +311,9 @@ class DuckDBStore:
         if big_df.empty:
             return {}
         big_df["ts"] = pd.to_datetime(big_df["ts"])
+        if timeframe == "1D":
+            big_df["ts"] = big_df["ts"].dt.normalize()
+            big_df = big_df.drop_duplicates(subset=["symbol", "ts"], keep="last")
         out: dict[str, pd.DataFrame] = {}
         for sym, grp in big_df.groupby("symbol", sort=False):
             if len(grp) >= min_bars:
@@ -294,6 +359,9 @@ class DuckDBStore:
             df = conn.execute(query, params).df()
         if not df.empty:
             df["ts"] = pd.to_datetime(df["ts"])
+            if timeframe == "1D":
+                df["ts"] = df["ts"].dt.normalize()
+                df = df.drop_duplicates(subset=["ts"], keep="last").reset_index(drop=True)
         return df
 
     def list_symbols(self, timeframe: str = "1D") -> list[str]:
@@ -336,6 +404,14 @@ class DuckDBStore:
                 return Exchange(bar_row[0])
         return Exchange.HOSE
 
+    def delete_symbol_bars(self, symbol: str, timeframe: str | None = None) -> None:
+        sym = symbol.upper().strip()
+        with self._connect() as conn:
+            if timeframe:
+                conn.execute("DELETE FROM ohlcv_bars WHERE symbol = ? AND timeframe = ?", [sym, timeframe])
+            else:
+                conn.execute("DELETE FROM ohlcv_bars WHERE symbol = ?", [sym])
+
 
 class SQLiteStateStore:
     def __init__(self, db_path: Path | str, initial_cash_vnd: float = 1_000_000_000.0) -> None:
@@ -344,6 +420,7 @@ class SQLiteStateStore:
         self._lock = threading.RLock()
         self._initial_cash_vnd = initial_cash_vnd
         self._initialize_schema()
+        self.migrate_to_unified_state_v23()
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -756,7 +833,7 @@ class SQLiteStateStore:
             for r in rows
         ]
 
-    def set_kv(self, key: str, value: str) -> None:
+    def _raw_set_kv(self, key: str, value: str) -> None:
         with self._connect() as conn:
             conn.execute(
                 """
@@ -766,10 +843,130 @@ class SQLiteStateStore:
                 (key, value, datetime.now(timezone.utc).replace(tzinfo=None).isoformat()),
             )
 
-    def get_kv(self, key: str, default: str | None = None) -> str | None:
+    def _raw_get_kv(self, key: str, default: str | None = None) -> str | None:
         with self._connect() as conn:
             row = conn.execute("SELECT value FROM system_kv WHERE key = ?", (key,)).fetchone()
             return str(row["value"]) if row else default
+
+    def load_unified_state_v23(self) -> AlphaVNUnifiedStateV23:
+        raw = self._raw_get_kv(UNIFIED_STATE_V23_KEY)
+        if raw:
+            try:
+                return AlphaVNUnifiedStateV23.model_validate_json(raw)
+            except Exception:
+                pass
+        return AlphaVNUnifiedStateV23(updated_at=datetime.now(timezone.utc).replace(tzinfo=None).isoformat())
+
+    def save_unified_state_v23(self, state: AlphaVNUnifiedStateV23) -> None:
+        state.updated_at = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+        self._raw_set_kv(UNIFIED_STATE_V23_KEY, state.model_dump_json())
+
+    def migrate_to_unified_state_v23(self) -> AlphaVNUnifiedStateV23:
+        state = self.load_unified_state_v23()
+        changed = self._raw_get_kv(UNIFIED_STATE_V23_KEY) is None
+        legacy_map = {
+            "alphavn_autonomous_goal_mode": "str_goal",
+            "v14_holding_sleeve_map": "dict_sleeve",
+            "v16_million_campaign_state": "dict_camp",
+            "apex_v21_meta_rl_weights": "dict_rl",
+            "alphavn_v22_1000case_report": "dict_t25",
+        }
+        for leg_key, kind in legacy_map.items():
+            raw_v = self._raw_get_kv(leg_key)
+            if not raw_v:
+                continue
+            if leg_key not in state.migrated_legacy_keys:
+                state.migrated_legacy_keys.append(leg_key)
+                changed = True
+            try:
+                if kind == "str_goal" and raw_v.strip():
+                    if state.autonomous_goal_mode == "AUTO_MAX_COMPOUND_NEXUS":
+                        state.autonomous_goal_mode = raw_v.strip()
+                        changed = True
+                elif kind == "dict_sleeve" and not state.holding_sleeve_map:
+                    parsed = json.loads(raw_v)
+                    if isinstance(parsed, dict):
+                        state.holding_sleeve_map = {str(k): str(v) for k, v in parsed.items()}
+                        changed = True
+                elif kind == "dict_camp" and not state.million_campaign_state:
+                    parsed = json.loads(raw_v)
+                    if isinstance(parsed, dict):
+                        state.million_campaign_state = parsed
+                        changed = True
+                elif kind == "dict_rl" and not state.meta_rl_weights:
+                    parsed = json.loads(raw_v)
+                    if isinstance(parsed, dict):
+                        state.meta_rl_weights = {str(k): float(v) for k, v in parsed.items()}
+                        changed = True
+                elif kind == "dict_t25" and not state.t25_1000case_report:
+                    parsed = json.loads(raw_v)
+                    if isinstance(parsed, dict):
+                        state.t25_1000case_report = parsed
+                        changed = True
+            except Exception:
+                continue
+        if changed:
+            self.save_unified_state_v23(state)
+        return state
+
+    def set_kv(self, key: str, value: str) -> None:
+        self._raw_set_kv(key, value)
+        if key in (
+            "alphavn_autonomous_goal_mode",
+            "v14_holding_sleeve_map",
+            "v16_million_campaign_state",
+            "apex_v21_meta_rl_weights",
+            "alphavn_v22_1000case_report",
+        ):
+            st = self.load_unified_state_v23()
+            try:
+                if key == "alphavn_autonomous_goal_mode":
+                    st.autonomous_goal_mode = value.strip()
+                elif key == "v14_holding_sleeve_map":
+                    parsed = json.loads(value)
+                    if isinstance(parsed, dict):
+                        st.holding_sleeve_map = {str(k): str(v) for k, v in parsed.items()}
+                elif key == "v16_million_campaign_state":
+                    parsed = json.loads(value)
+                    if isinstance(parsed, dict):
+                        st.million_campaign_state = parsed
+                elif key == "apex_v21_meta_rl_weights":
+                    parsed = json.loads(value)
+                    if isinstance(parsed, dict):
+                        st.meta_rl_weights = {str(k): float(v) for k, v in parsed.items()}
+                elif key == "alphavn_v22_1000case_report":
+                    parsed = json.loads(value)
+                    if isinstance(parsed, dict):
+                        st.t25_1000case_report = parsed
+                if key not in st.migrated_legacy_keys:
+                    st.migrated_legacy_keys.append(key)
+                self.save_unified_state_v23(st)
+            except Exception:
+                pass
+
+    def get_kv(self, key: str, default: str | None = None) -> str | None:
+        direct = self._raw_get_kv(key, None)
+        if direct is not None:
+            return direct
+        if key in (
+            "alphavn_autonomous_goal_mode",
+            "v14_holding_sleeve_map",
+            "v16_million_campaign_state",
+            "apex_v21_meta_rl_weights",
+            "alphavn_v22_1000case_report",
+        ):
+            st = self.load_unified_state_v23()
+            if key == "alphavn_autonomous_goal_mode" and st.autonomous_goal_mode:
+                return st.autonomous_goal_mode
+            if key == "v14_holding_sleeve_map" and st.holding_sleeve_map:
+                return json.dumps(st.holding_sleeve_map, ensure_ascii=False)
+            if key == "v16_million_campaign_state" and st.million_campaign_state:
+                return json.dumps(st.million_campaign_state, ensure_ascii=False)
+            if key == "apex_v21_meta_rl_weights" and st.meta_rl_weights:
+                return json.dumps(st.meta_rl_weights, ensure_ascii=False)
+            if key == "alphavn_v22_1000case_report" and st.t25_1000case_report:
+                return json.dumps(st.t25_1000case_report, ensure_ascii=False)
+        return default
 
     def reset_paper_account(self, initial_cash_vnd: float | None = None) -> None:
         target_cash = initial_cash_vnd if initial_cash_vnd is not None else self._initial_cash_vnd

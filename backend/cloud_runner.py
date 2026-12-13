@@ -1,12 +1,15 @@
 import argparse
 import asyncio
 from datetime import datetime
-import json
 import os
+from typing import Any
 
 from backend.api.routes import TerminalContainer
-from backend.config import get_settings
-from backend.core.vn_rules import ICT_TZ
+from backend.brokers.dnse.odd_lot_exit import split_sellable_quantities
+from backend.config import Settings, get_settings
+from backend.core.distributed_lock import DistributedHeartbeatLock
+from backend.core.vn_rules import ICT_TZ, is_covered_warrant_symbol, round_price_to_tick
+from backend.data.vnstock_service import resolve_symbol_exchange
 
 
 async def run_serverless_cycle(
@@ -14,30 +17,52 @@ async def run_serverless_cycle(
     otp_type: str = "smart_otp",
     notify_summary: bool = False,
     force_failover: bool = False,
-) -> dict[str, object]:
-    settings = get_settings()
-    container = TerminalContainer(settings)
+    settings_override: Settings | None = None,
+    lock_override: DistributedHeartbeatLock | None = None,
+) -> dict[str, Any]:
+    settings = settings_override or get_settings()
+    dist_lock = lock_override or DistributedHeartbeatLock(settings)
 
-    if not force_failover:
-        raw_hb = container.state_store.get_kv("apex_v21_failover_heartbeat")
-        if raw_hb:
-            try:
-                hb = json.loads(raw_hb)
-                now_ep = datetime.now(tz=ICT_TZ).timestamp()
-                age_s = now_ep - float(hb.get("epoch_s") or 0.0)
-                if 0.0 <= age_s < 90.0:
-                    return {
-                        "failover_standby": True,
-                        "heartbeat_age_s": round(age_s, 1),
-                        "autobot": {
-                            "last_action_vi": (
-                                f"Cloud Standby: Trạm Laptop chính đang trực chiến ({age_s:.0f}s < 90s) — "
-                                "Cloud ở chế độ dự phòng nóng chống đặt trùng lệnh."
-                            )
-                        },
-                    }
-            except Exception:
-                pass
+    if not dist_lock.is_configured:
+        return {
+            "status": "SPLIT_BRAIN_GUARD_STANDBY",
+            "failover_standby": True,
+            "orders_blocked": True,
+            "new_buy_allowed": False,
+            "guardian_only": True,
+            "autobot": {
+                "last_action_vi": (
+                    "SPLIT_BRAIN_GUARD_STANDBY: Chưa cấu hình UPSTASH_REDIS_REST_URL — "
+                    "Chặn cứng 100% đặt lệnh tự động trên Cloud và cấm đọc nhịp tim SQLite cục bộ để chống đặt lệnh trùng với Laptop!"
+                )
+            },
+        }
+
+    lock_alive, age_s, lock_meta = await dist_lock.inspect_primary_heartbeat_age()
+    effective_age = 0.0 if age_s is None else float(age_s)
+    if not force_failover and (lock_alive or effective_age <= 180.0):
+        return {
+            "status": "PRIMARY_ACTIVE_STANDBY",
+            "failover_standby": True,
+            "orders_blocked": True,
+            "new_buy_allowed": False,
+            "guardian_only": True,
+            "heartbeat_age_s": round(effective_age, 1),
+            "primary_host": str(lock_meta.get("host_id") or "windows-primary"),
+            "autobot": {
+                "last_action_vi": (
+                    f"Cloud Guardian Standby: Trạm Laptop chính còn nhịp tim trên Upstash ({effective_age:.0f}s <= 180s) — "
+                    "Cloud giữ chế độ chờ chống Split-Brain."
+                )
+            },
+        }
+
+    container = TerminalContainer(settings)
+    synced_tok = await dist_lock.fetch_synced_trading_token()
+    if synced_tok is not None and not container.dnse_adapter.has_valid_trading_token():
+        tok_str, exp_ep = synced_tok
+        rem_hours = max(0.05, (exp_ep - datetime.now(tz=ICT_TZ).timestamp()) / 3600.0)
+        container.dnse_adapter.set_trading_token(tok_str, ttl_hours=rem_hours)
 
     injected_token = os.getenv("DNSE_TRADING_TOKEN", "").strip()
     if injected_token and not container.dnse_adapter.has_valid_trading_token():
@@ -50,49 +75,77 @@ async def run_serverless_cycle(
             otp_type="email_otp" if otp_type == "email_otp" else "smart_otp",
         )
 
-    cycle_res = await container.auto_bot.run_cycle(manual_trigger=True)
-    plan = cycle_res.get("plan", {})
-    portfolio = cycle_res.get("portfolio", {})
-    executed = cycle_res.get("executed_orders", [])
+    armed_stops: list[str] = []
+    verified_stops: list[str] = []
+    if container.dnse_adapter.has_credentials():
+        portfolio = await container.dnse_adapter.get_portfolio_summary()
+        existing_stops = await container.dnse_adapter.list_stop_orders()
+        protected_syms = {
+            st.symbol.upper()
+            for st in existing_stops
+            if st.side == "SELL" and st.status.lower() not in ("cancelled", "expired", "rejected", "filled")
+        }
+        for hold in portfolio.holdings:
+            g1_qty, _ = split_sellable_quantities(hold.sellable_qty)
+            if g1_qty < 100:
+                continue
+            sym_u = hold.symbol.upper()
+            if sym_u in protected_syms:
+                verified_stops.append(f"{sym_u} ({g1_qty} cp)")
+                continue
+            if settings.live_trading_enabled and container.dnse_adapter.has_valid_trading_token():
+                exch = resolve_symbol_exchange(sym_u, container.duckdb_store)
+                is_cw = is_covered_warrant_symbol(sym_u)
+                base_px = hold.avg_cost_vnd if hold.avg_cost_vnd > 0 else hold.market_price_vnd
+                stop_px = round_price_to_tick(base_px * (0.885 if is_cw else 0.945), exch, direction="down", is_cw=is_cw)
+                lim_px = round_price_to_tick(stop_px * 0.985, exch, direction="down", is_cw=is_cw)
+                res_arm = await container.dnse_adapter.arm_protective_stop_with_g1_g4_split(
+                    symbol=sym_u,
+                    sellable_qty=hold.sellable_qty,
+                    stop_price_vnd=stop_px,
+                    limit_price_vnd=lim_px,
+                    valid_days=20,
+                )
+                if res_arm.get("server_stop_order") is not None:
+                    armed_stops.append(f"{sym_u} ({g1_qty} cp @ STOP {stop_px:,.0f}đ)")
 
-    if isinstance(plan, dict):
-        bp = plan.get("best_pick", {})
-        has_buy = bool(plan.get("has_actionable_buy"))
-        if (has_buy or notify_summary) and isinstance(bp, dict) and not executed:
-            sym = str(bp.get("symbol", "VN"))
-            verdict_title = str(bp.get("verdict_title_vi", "Báo cáo quét tự động"))
-            entry_px = float(bp.get("recommended_entry_vnd", 0.0))
-            sl_px = float(bp.get("stop_loss_vnd", 0.0))
-            tp_px = float(bp.get("big_wave_target_vnd") or bp.get("take_profit_vnd") or 0.0)
-            score = float(bp.get("master_score", 0.0))
-            conf_prob = float(bp.get("confluence_win_prob_pct", 50.0))
-            rec_qty = int(bp.get("recommended_shares") or bp.get("preview_shares_if_triggered") or 0)
-            cash_now = float(portfolio.get("cash_vnd", 0.0)) if isinstance(portfolio, dict) else 0.0
-            now_str = datetime.now(tz=ICT_TZ).strftime("%H:%M %d/%m/%Y")
+    now_str = datetime.now(tz=ICT_TZ).strftime("%H:%M:%S %d/%m/%Y")
+    msg_body = (
+        f"• Phát hiện Laptop mất nhịp tim Upstash {effective_age:.0f}s (> 180s) lúc {now_str}.\n"
+        f"• Chế độ GUARDIAN-ONLY: CẤM TUYỆT ĐỐI mở lệnh MUA mới từ Cloud/GitHub Actions.\n"
+        f"• Lô chẵn G1 đã có STOP bảo vệ: {', '.join(verified_stops) if verified_stops else 'Không có'}\n"
+        f"• Lô chẵn G1 vừa gài bổ sung STOP: {', '.join(armed_stops) if armed_stops else 'Không có'}"
+    )
+    if notify_summary or armed_stops or effective_age > 180.0:
+        await container.alert_client.send_raw(
+            title="[Cloud Guardian-Only v23.0] Cảnh báo mất nhịp tim Laptop > 180s",
+            body=msg_body,
+            priority="high",
+            tags=["warning", "shield"],
+            category="GUARDIAN_FAILOVER",
+        )
 
-            body = (
-                f"• Thời gian quét Cloud Failover ({now_str}): {plan.get('market_status_badge_vi', '')}\n"
-                f"• Mã dẫn đầu #1: {sym} ({score:.1f}/100 điểm · Độ hội tụ: {conf_prob:.1f}%)\n"
-                f"• Phán quyết: {verdict_title}\n"
-                f"• Khối lượng tính sẵn: {rec_qty} cp @ {entry_px:,.0f} đ/cp (Tiền mặt DNSE: {cash_now:,.0f} đ)\n"
-                f"• Mốc Bán Chốt Lời Sóng Lớn: {tp_px:,.0f} đ/cp | Bán Cắt Lỗ Bảo Vệ: {sl_px:,.0f} đ/cp"
+    return {
+        "status": "GUARDIAN_ONLY_EXECUTED",
+        "failover_standby": False,
+        "orders_blocked": False,
+        "new_buy_allowed": False,
+        "guardian_only": True,
+        "heartbeat_age_s": round(effective_age, 1),
+        "verified_g1_stops": verified_stops,
+        "newly_armed_g1_stops": armed_stops,
+        "executed_orders": [],
+        "autobot": {
+            "last_action_vi": (
+                f"Guardian-Only ({effective_age:.0f}s > 180s): Đã kiểm tra {len(verified_stops)} STOP và gài mới {len(armed_stops)} STOP G1 · "
+                "Khóa cứng 0 lệnh mua mới."
             )
-            await container.alert_client.send_raw(
-                title=f"[Cloud Failover v21.0] {sym}: {score:.0f}/100đ ({conf_prob:.0f}% hội tụ)",
-                body=body,
-                priority="high" if has_buy else "default",
-                tags=["robot", sym.lower()],
-                category="SERVERLESS_SCAN",
-            )
-
-    with container.state_store._connect() as conn:
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-
-    return cycle_res
+        },
+    }
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="AlphaVN Serverless Cloud Auto-Bot")
+    parser = argparse.ArgumentParser(description="AlphaVN v23.0 Guardian-Only Cloud Failover")
     parser.add_argument("--otp", type=str, default="", help="Optional 6-digit DNSE Smart/Email OTP")
     parser.add_argument("--otp-type", type=str, default="smart_otp", choices=["smart_otp", "email_otp"])
     parser.add_argument("--notify-summary", action="store_true")
@@ -108,7 +161,7 @@ def main() -> None:
     )
     bot_st = res.get("autobot", {})
     if isinstance(bot_st, dict):
-        print(bot_st.get("last_action_vi", "Hoàn tất chu kỳ quét Cloud."))
+        print(bot_st.get("last_action_vi", "Hoàn tất chu kỳ Guardian-Only."))
 
 
 if __name__ == "__main__":

@@ -39,6 +39,10 @@ class LiveBoardSnapshot(BaseModel):
     best_ask_1_vol: float = 0.0
     best_bid_1_vnd: float = 0.0
     best_bid_1_vol: float = 0.0
+    g4_bid_1_vnd: float = 0.0
+    g4_bid_1_vol: float = 0.0
+    g4_ask_1_vnd: float = 0.0
+    g4_ask_1_vol: float = 0.0
     total_bid_3lvl_vol: float = 0.0
     total_ask_3lvl_vol: float = 0.0
     bid_order_count: int = 0
@@ -168,6 +172,30 @@ class MarketIntelligenceService:
                     bid1_px = float(bids[0].get("price") or 0.0) if bids and isinstance(bids[0], dict) else 0.0
                     bid1_vol = float(bids[0].get("volume") or 0.0) if bids and isinstance(bids[0], dict) else 0.0
 
+                    odd_ba = item.get("oddLotBidAsk") or ba.get("oddLot") or {}
+                    g4_bids = odd_ba.get("bidPrices") or ba.get("bidPricesG4") or []
+                    g4_asks = odd_ba.get("askPrices") or ba.get("askPricesG4") or []
+                    g4_b1_px = (
+                        float(g4_bids[0].get("price") or 0.0)
+                        if g4_bids and isinstance(g4_bids[0], dict)
+                        else float(odd_ba.get("bestBidPrice") or mp.get("g4Bid1Price") or 0.0)
+                    )
+                    g4_b1_vol = (
+                        float(g4_bids[0].get("volume") or 0.0)
+                        if g4_bids and isinstance(g4_bids[0], dict)
+                        else float(odd_ba.get("bestBidVolume") or mp.get("g4Bid1Volume") or 0.0)
+                    )
+                    g4_a1_px = (
+                        float(g4_asks[0].get("price") or 0.0)
+                        if g4_asks and isinstance(g4_asks[0], dict)
+                        else float(odd_ba.get("bestAskPrice") or mp.get("g4Ask1Price") or 0.0)
+                    )
+                    g4_a1_vol = (
+                        float(g4_asks[0].get("volume") or 0.0)
+                        if g4_asks and isinstance(g4_asks[0], dict)
+                        else float(odd_ba.get("bestAskVolume") or mp.get("g4Ask1Volume") or 0.0)
+                    )
+
                     bid3_vol = sum(float(x.get("volume") or 0.0) for x in bids[:3] if isinstance(x, dict))
                     ask3_vol = sum(float(x.get("volume") or 0.0) for x in asks[:3] if isinstance(x, dict))
                     bid_cnt = int(ba.get("bidCount") or 0)
@@ -238,6 +266,10 @@ class MarketIntelligenceService:
                         best_ask_1_vol=ask1_vol,
                         best_bid_1_vnd=bid1_px,
                         best_bid_1_vol=bid1_vol,
+                        g4_bid_1_vnd=g4_b1_px,
+                        g4_bid_1_vol=g4_b1_vol,
+                        g4_ask_1_vnd=g4_a1_px,
+                        g4_ask_1_vol=g4_a1_vol,
                         total_bid_3lvl_vol=bid3_vol,
                         total_ask_3lvl_vol=ask3_vol,
                         bid_order_count=bid_cnt,

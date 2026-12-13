@@ -253,7 +253,7 @@ class MacroEventTapeService:
         sym = symbol.upper().strip()
         now_s = time.time()
         cached = self._event_cache.get(sym)
-        if cached is not None and (now_s - cached[0]) < 1800.0:
+        if cached is not None and (now_s - cached[0]) < 180.0:
             return cached[1], cached[2]
 
         q_str = quote_plus(f'"{sym}" cổ phiếu when:10d')

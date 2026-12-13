@@ -1,3 +1,4 @@
+from datetime import datetime
 import hashlib
 import threading
 import time
@@ -7,7 +8,9 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel
 
+from backend.core.database import SQLiteStateStore
 from backend.core.models import Exchange
+from backend.core.vn_rules import ICT_TZ, compute_dynamic_roundtrip_friction, is_covered_warrant_symbol
 
 
 ARM_LABELS_VI: dict[str, str] = {
@@ -28,6 +31,7 @@ class BanditArmStatus(BaseModel):
     beta_losses: float
     posterior_win_rate_pct: float
     thompson_multiplier: float
+    bounded_arm_weight: float = 0.1429
 
 
 class ThompsonBanditSnapshot(BaseModel):
@@ -38,8 +42,11 @@ class ThompsonBanditSnapshot(BaseModel):
     coldest_arm_code: str = "BREAKOUT_HUNTER"
     coldest_arm_vi: str = ARM_LABELS_VI["BREAKOUT_HUNTER"]
     arm_multipliers: dict[str, float] = {k: 1.0 for k in ARM_LABELS_VI}
+    arm_weights_bounded: dict[str, float] = {k: round(1.0 / 7.0, 4) for k in ARM_LABELS_VI}
+    weekly_batch_frozen: bool = True
+    weekly_batch_key: str = ""
     arms: list[BanditArmStatus] = []
-    summary_vi: str = "Đang hiệu chuẩn Trí nhớ Thompson Sampling tuần hiện tại"
+    summary_vi: str = "Đang khóa tĩnh Trí nhớ 7-Arm Thompson Sampling theo lô chiều Thứ Sáu >= 15:15"
 
 
 class BlockBootstrapMonteCarloReport(BaseModel):
@@ -58,31 +65,92 @@ class BlockBootstrapMonteCarloReport(BaseModel):
     summary_vi: str = "Đang chạy 1.000 kịch bản Monte Carlo đuôi dày"
 
 
+def _bound_bandit_weights_005_035(raw_scores: dict[str, float]) -> dict[str, float]:
+    keys = list(ARM_LABELS_VI.keys())
+    vals = np.array([max(1e-4, float(raw_scores.get(k, 1.0))) for k in keys], dtype=float)
+    w = vals / float(np.sum(vals))
+    for _ in range(8):
+        w = np.clip(w, 0.05, 0.35)
+        w = w / float(np.sum(w))
+    w = np.clip(w, 0.05, 0.35)
+    return {keys[i]: round(float(w[i]), 4) for i in range(len(keys))}
+
+
+def is_friday_post_1515_batch_window(as_of: datetime | None = None) -> bool:
+    now_dt = as_of.astimezone(ICT_TZ) if as_of is not None else datetime.now(tz=ICT_TZ)
+    return bool(now_dt.weekday() == 4 and (now_dt.hour > 15 or (now_dt.hour == 15 and now_dt.minute >= 15)))
+
+
 class OnlineAlphaBanditMemory:
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._cache: tuple[float, int, ThompsonBanditSnapshot | None] = (0.0, 0, None)
+        self._frozen_week_key: str = ""
+        self._frozen_snapshot: ThompsonBanditSnapshot | None = None
 
     def evaluate_weekly_bandit(
         self,
         bars_by_symbol: dict[str, pd.DataFrame],
         vnindex_df: pd.DataFrame | None = None,
+        state_store: SQLiteStateStore | None = None,
+        as_of: datetime | None = None,
     ) -> ThompsonBanditSnapshot:
-        now_m = time.monotonic()
-        n_syms = len(bars_by_symbol)
+        now_dt = as_of.astimezone(ICT_TZ) if as_of is not None else datetime.now(tz=ICT_TZ)
+        iso_y, iso_w, _ = now_dt.isocalendar()
+        week_key = f"{iso_y}-W{iso_w:02d}"
+        can_recompute_batch = is_friday_post_1515_batch_window(now_dt)
+
         with self._lock:
-            c_ts, c_n, c_snap = self._cache
-            if c_snap is not None and (now_m - c_ts) < 300.0 and c_n == n_syms:
-                return c_snap
+            if self._frozen_snapshot is not None and not can_recompute_batch:
+                return self._frozen_snapshot
+            if self._frozen_snapshot is not None and can_recompute_batch and self._frozen_week_key == week_key:
+                return self._frozen_snapshot
+
+        if state_store is not None and not can_recompute_batch:
+            u_state = state_store.load_unified_state_v23()
+            if u_state.bandit_v23_weekly_weights:
+                saved_w = _bound_bandit_weights_005_035(u_state.bandit_v23_weekly_weights)
+                mean_w = 1.0 / float(len(ARM_LABELS_VI))
+                mult_saved = {k: round(float(np.clip(saved_w[k] / mean_w, 0.72, 1.32)), 3) for k in ARM_LABELS_VI}
+                arms_saved = [
+                    BanditArmStatus(
+                        arm_code=k,
+                        arm_label_vi=ARM_LABELS_VI[k],
+                        alpha_wins=10.0,
+                        beta_losses=8.0,
+                        posterior_win_rate_pct=round(50.0 + (saved_w[k] - mean_w) * 120.0, 1),
+                        thompson_multiplier=mult_saved[k],
+                        bounded_arm_weight=saved_w[k],
+                    )
+                    for k in ARM_LABELS_VI
+                ]
+                arms_saved.sort(key=lambda a: a.bounded_arm_weight, reverse=True)
+                snap_saved = ThompsonBanditSnapshot(
+                    evaluated_samples=0,
+                    leading_arm_code=arms_saved[0].arm_code,
+                    leading_arm_vi=arms_saved[0].arm_label_vi,
+                    leading_win_rate_pct=arms_saved[0].posterior_win_rate_pct,
+                    coldest_arm_code=arms_saved[-1].arm_code,
+                    coldest_arm_vi=arms_saved[-1].arm_label_vi,
+                    arm_multipliers=mult_saved,
+                    arm_weights_bounded=saved_w,
+                    weekly_batch_frozen=True,
+                    weekly_batch_key=u_state.bandit_v23_last_friday_batch or week_key,
+                    arms=arms_saved,
+                    summary_vi="7-Arm Thompson Sampling đang đóng băng nội tuần (chỉ cập nhật lô sau 15:15 Thứ Sáu trên tín hiệu đã tất toán T+2.5..T+5).",
+                )
+                with self._lock:
+                    self._frozen_snapshot = snap_saved
+                    self._frozen_week_key = snap_saved.weekly_batch_key
+                return snap_saved
 
         wins: dict[str, float] = {k: 6.0 for k in ARM_LABELS_VI}
         losses: dict[str, float] = {k: 5.0 for k in ARM_LABELS_VI}
         eval_samples = 0
 
         vni_r5_recent = 0.0
-        if vnindex_df is not None and len(vnindex_df) >= 12:
+        if vnindex_df is not None and len(vnindex_df) >= 14:
             vc = vnindex_df["close"].to_numpy(dtype=float)
-            vni_r5_recent = (vc[-4] - vc[-9]) / max(1.0, vc[-9])
+            vni_r5_recent = (vc[-6] - vc[-11]) / max(1.0, vc[-11])
 
         for sym, df in list(bars_by_symbol.items())[:140]:
             if sym == "VNINDEX" or len(df) < 35:
@@ -94,14 +162,16 @@ class OnlineAlphaBanditMemory:
             v = np.maximum(df["volume"].to_numpy(dtype=float), 1.0)
             n = len(c)
 
-            for idx in range(max(22, n - 14), n - 4):
+            for idx in range(max(22, n - 18), n - 5):
                 entry = c[idx]
                 if entry <= 0:
                     continue
                 eval_samples += 1
                 max_hi_t25 = float(np.max(h[idx + 3 : min(n, idx + 6)]))
-                cl_t3 = float(c[idx + 3])
-                win_flag = ((max_hi_t25 - entry) / entry >= 0.028) or ((cl_t3 - entry) / entry >= 0.012)
+                min_lo_t25 = float(np.min(l[idx + 3 : min(n, idx + 6)]))
+                cl_t5 = float(c[idx + 5])
+                hit_sl = ((min_lo_t25 - entry) / entry) <= -0.045
+                win_flag = (not hit_sl) and (((max_hi_t25 - entry) / entry >= 0.032) or ((cl_t5 - entry) / entry >= 0.015))
 
                 r5 = (entry - c[idx - 5]) / max(1.0, c[idx - 5])
                 r1 = (entry - c[idx - 1]) / max(1.0, c[idx - 1])
@@ -135,19 +205,16 @@ class OnlineAlphaBanditMemory:
                     else:
                         losses[arm_k] += 1.0
 
-        arms_out: list[BanditArmStatus] = []
-        raw_posts: dict[str, float] = {}
-        for arm_k, label_vi in ARM_LABELS_VI.items():
-            aw = wins[arm_k]
-            bl = losses[arm_k]
-            post_p = aw / (aw + bl)
-            raw_posts[arm_k] = post_p
-
-        mean_post = float(np.mean(list(raw_posts.values()))) if raw_posts else 0.52
+        raw_posts: dict[str, float] = {arm_k: wins[arm_k] / (wins[arm_k] + losses[arm_k]) for arm_k in ARM_LABELS_VI}
+        bounded_w = _bound_bandit_weights_005_035(raw_posts)
+        mean_w = 1.0 / float(len(ARM_LABELS_VI))
         mult_map: dict[str, float] = {}
+        arms_out: list[BanditArmStatus] = []
+
         for arm_k, label_vi in ARM_LABELS_VI.items():
             post_p = raw_posts[arm_k]
-            mult = float(np.clip(1.0 + (post_p - mean_post) * 1.85, 0.72, 1.32))
+            bw = bounded_w[arm_k]
+            mult = float(np.clip(1.0 + (bw - mean_w) * 1.80, 0.72, 1.32))
             mult_map[arm_k] = round(mult, 3)
             arms_out.append(
                 BanditArmStatus(
@@ -157,16 +224,24 @@ class OnlineAlphaBanditMemory:
                     beta_losses=round(losses[arm_k], 1),
                     posterior_win_rate_pct=round(post_p * 100.0, 1),
                     thompson_multiplier=round(mult, 3),
+                    bounded_arm_weight=bw,
                 )
             )
 
-        arms_out.sort(key=lambda a: a.posterior_win_rate_pct, reverse=True)
+        arms_out.sort(key=lambda a: a.bounded_arm_weight, reverse=True)
         leader = arms_out[0]
         colder = arms_out[-1]
+
+        if state_store is not None and can_recompute_batch:
+            u_st = state_store.load_unified_state_v23()
+            u_st.bandit_v23_weekly_weights = bounded_w
+            u_st.bandit_v23_last_friday_batch = week_key
+            state_store.save_unified_state_v23(u_st)
+
         sum_vi = (
-            f"Thompson Sampling ({eval_samples:,} mẫu 10 phiên gần nhất): "
-            f"Trường phái đang thắng đậm nhất tuần này là [{leader.arm_label_vi}] ({leader.posterior_win_rate_pct:.1f}% thắng → ưu tiên {leader.thompson_multiplier:.2f}x) · "
-            f"Giảm tỷ trọng [{colder.arm_label_vi}] ({colder.thompson_multiplier:.2f}x)"
+            f"7-Arm Thompson Batch Tuần ({eval_samples:,} tín hiệu đã tất toán T+2.5..T+5 · Biên [0.05, 0.35]): "
+            f"Nhánh dẫn đầu [{leader.arm_label_vi}] (w={leader.bounded_arm_weight:.2f}) · "
+            f"Nhánh phòng thủ [{colder.arm_label_vi}] (w={colder.bounded_arm_weight:.2f})"
         )
 
         snap = ThompsonBanditSnapshot(
@@ -177,11 +252,15 @@ class OnlineAlphaBanditMemory:
             coldest_arm_code=colder.arm_code,
             coldest_arm_vi=colder.arm_label_vi,
             arm_multipliers=mult_map,
+            arm_weights_bounded=bounded_w,
+            weekly_batch_frozen=True,
+            weekly_batch_key=week_key,
             arms=arms_out,
             summary_vi=sum_vi,
         )
         with self._lock:
-            self._cache = (now_m, n_syms, snap)
+            self._frozen_snapshot = snap
+            self._frozen_week_key = week_key
         return snap
 
 
@@ -200,8 +279,7 @@ def run_1000_monte_carlo_stress_test(
     c = df["close"].to_numpy(dtype=float)
     h = df["high"].to_numpy(dtype=float)
     l = df["low"].to_numpy(dtype=float)
-    prev_c = np.roll(c, 1)
-    prev_c[0] = c[0]
+    v = np.maximum(df["volume"].to_numpy(dtype=float), 1.0)
 
     close_rets = (c[1:] - c[:-1]) / np.maximum(1.0, c[:-1])
     hi_up = np.maximum(0.0, (h[1:] - c[:-1]) / np.maximum(1.0, c[:-1]) - close_rets)
@@ -211,12 +289,22 @@ def run_1000_monte_carlo_stress_test(
     if n_hist < 20:
         return BlockBootstrapMonteCarloReport(symbol=symbol, paths_simulated=paths, horizon_days=horizon_days)
 
+    last_px = float(c[-1])
+    adtv20 = float(np.mean(c[-20:] * v[-20:]))
+    rt_fric = compute_dynamic_roundtrip_friction(
+        price_vnd=last_px,
+        exchange=exchange,
+        is_cw=is_covered_warrant_symbol(symbol),
+        order_value_vnd=max(2_000_000.0, last_px * 100.0),
+        adtv20_vnd=adtv20,
+    )
+
     vol_recent = float(np.std(close_rets[-12:])) if n_hist >= 12 else float(np.std(close_rets))
     vol_long = max(1e-5, float(np.std(close_rets[-120:])))
     vol_scale = float(np.clip(vol_recent / vol_long, 0.70, 1.45))
 
     band = 0.15 if exchange == Exchange.UPCOM else (0.10 if exchange == Exchange.HNX else 0.07)
-    seed_int = int(hashlib.md5(f"{symbol}:{len(df)}:{round(float(c[-1]),1)}".encode("utf-8")).hexdigest()[:8], 16)
+    seed_int = int(hashlib.md5(f"{symbol}:{len(df)}:{round(last_px,1)}".encode("utf-8")).hexdigest()[:8], 16)
     rng = np.random.default_rng(seed_int)
 
     n_blocks = (horizon_days + 1) // 2
@@ -235,9 +323,9 @@ def run_1000_monte_carlo_stress_test(
     path_highs = np.maximum(cum_px, prev_cum * (1.0 + np.clip(sim_c_ret + sim_hi_pad, -band, band)))
     path_lows = np.minimum(cum_px, prev_cum * (1.0 + np.clip(sim_c_ret - sim_lo_pad, -band, band)))
 
-    post_t25_high = np.max(path_highs[:, 2:], axis=1) - 1.0 - 0.0016
-    post_t25_low = np.min(path_lows[:, 2:], axis=1) - 1.0 - 0.0016
-    end_ret = cum_px[:, -1] - 1.0 - 0.0016
+    post_t25_high = np.max(path_highs[:, 2:], axis=1) - 1.0 - rt_fric
+    post_t25_low = np.min(path_lows[:, 2:], axis=1) - 1.0 - rt_fric
+    end_ret = cum_px[:, -1] - 1.0 - rt_fric
 
     hit_big_wave = post_t25_high >= big_wave_target_pct
     hit_stop = (post_t25_low <= -abs(stop_loss_pct)) & (~hit_big_wave)
@@ -262,7 +350,7 @@ def run_1000_monte_carlo_stress_test(
         adj = -0.8
 
     sum_vi = (
-        f"Monte Carlo {paths:,} kịch bản T+2.5..T+{horizon_days}: "
+        f"Monte Carlo {paths:,} kịch bản T+2.5..T+{horizon_days} (Ma sát KRX {rt_fric * 100.0:.2f}%): "
         f"Xác suất có lãi {prob_prof:.1f}% · Nổ sóng lớn {prob_big:.1f}% · Chạm SL {prob_sl:.1f}% · "
         f"Đỉnh P90 +{p90_bull:.1f}% / Đáy P10 {p10_bear:.1f}% (Lợi thế {asym:.2f}x)"
     )

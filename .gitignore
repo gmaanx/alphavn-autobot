@@ -14,3 +14,7 @@ storage/*.duckdb
 storage/*.duckdb.*
 storage/*.joblib
 *.log
+data/
+storage/shadow_paper/
+AI_Trading_Automation.png
+backend/storage/*.joblib

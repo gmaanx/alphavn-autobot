@@ -155,7 +155,7 @@ def estimate_business_days_held(
     return 3
 
 
-def _size_shares_for_sleeve(budget_vnd: float, entry_px: float, allow_odd_lot: bool = True) -> int:
+def _size_shares_for_sleeve(budget_vnd: float, entry_px: float, allow_odd_lot: bool = False) -> int:
     if budget_vnd <= 0 or entry_px <= 0:
         return 0
     unit_cost = entry_px * 1.0022
@@ -216,6 +216,8 @@ def _solve_ai_residual_cash_knapsack(
     rock_gap: float,
     res_gap: float,
     regime_mode_vi: str,
+    total_nav_vnd: float = 20_000_000.0,
+    allow_odd_lot_new_buy: bool = False,
 ) -> DynamicResidualCashPlan:
     cash = max(0.0, float(available_cash_vnd))
     candidates: list[tuple[SleeveCode, str, str, Exchange, float, float, float, float, float, float]] = []
@@ -225,7 +227,7 @@ def _solve_ai_residual_cash_knapsack(
             return
         unit_c = rec.entry_price_vnd * 1.0022
         gap_boost = 1.25 if gap_vnd >= unit_c * 0.8 else 0.88
-        ev_sh = max(rec.entry_price_vnd * 0.012, rec.expected_ev_per_share_vnd) * gap_boost * (0.7 + target_w / 100.0)
+        ev_sh = max(rec.entry_price_vnd * 0.012, rec.expected_ev_per_share_vnd or 0.0) * gap_boost * (0.7 + target_w / 100.0)
         tp_gain_sh = max(0.0, rec.take_profit_target_vnd - rec.entry_price_vnd)
         candidates.append(
             (
@@ -247,6 +249,124 @@ def _solve_ai_residual_cash_knapsack(
         _add_rec(rock_rec, "NẤC 2: TÊN LỬA >10%–25%", rock_gap, w_rock_pct)
     if res_rec.symbol not in (moon_rec.symbol, rock_rec.symbol):
         _add_rec(res_rec, "NẤC 1: DỰ PHÒNG +3.6%–5%", res_gap, w_res_pct)
+
+    if not allow_odd_lot_new_buy:
+        g1_focused = [c for c in candidates if 12_000.0 <= c[4] <= 40_000.0] or candidates
+        g1_focused.sort(key=lambda c: c[9] / max(1.0, c[5]), reverse=True)
+        max_positions = 2 if total_nav_vnd < 20_000_000.0 else 3
+        chosen_Pool = g1_focused[:max_positions]
+        min_lot100_cost = min((c[5] * BOARD_LOT_SIZE for c in chosen_Pool), default=1_200_000.0)
+        cheapest_sym_g1 = min(chosen_Pool, key=lambda c: c[5])[2] if chosen_Pool else "HPG"
+        legs_g1: list[DynamicCashOrderLeg] = []
+        rem_g1 = cash
+        tot_dep_g1 = 0.0
+        tot_tp_g1 = 0.0
+        tot_ev_g1 = 0.0
+        for item_c in chosen_Pool:
+            slv_code, badge, sym, exch, px, unit_c, tp_px, sl_px, tp_gain_sh, ev_sh = item_c
+            lot100_cost = unit_c * BOARD_LOT_SIZE
+            if rem_g1 < lot100_cost:
+                continue
+            lots_cnt = int(rem_g1 // lot100_cost) if len(chosen_Pool) == 1 or total_nav_vnd < 6_000_000.0 else max(1, int((rem_g1 * 0.60) // lot100_cost))
+            q_g1 = lots_cnt * BOARD_LOT_SIZE
+            if q_g1 * unit_c > rem_g1:
+                q_g1 = int(rem_g1 // lot100_cost) * BOARD_LOT_SIZE
+            if q_g1 < BOARD_LOT_SIZE:
+                continue
+            leg_cost = q_g1 * unit_c
+            leg_tp_prof = q_g1 * tp_gain_sh - leg_cost * 0.0020
+            leg_ev = q_g1 * ev_sh
+            gain_pct = ((tp_px - px) / max(1.0, px)) * 100.0
+            rem_g1 -= leg_cost
+            tot_dep_g1 += leg_cost
+            tot_tp_g1 += max(0.0, leg_tp_prof)
+            tot_ev_g1 += max(0.0, leg_ev)
+            legs_g1.append(
+                DynamicCashOrderLeg(
+                    sleeve_code=slv_code,
+                    sleeve_badge_vi=f"LÔ CHẴN G1 ({badge})",
+                    symbol=sym,
+                    exchange=exch,
+                    shares=q_g1,
+                    entry_price_vnd=round(px, 0),
+                    estimated_cost_vnd=round(leg_cost, 0),
+                    share_of_available_cash_pct=round(leg_cost / max(1.0, cash) * 100.0, 1),
+                    take_profit_target_vnd=round(tp_px, 0),
+                    stop_loss_vnd=round(sl_px, 0),
+                    target_gain_pct=round(gain_pct, 1),
+                    expected_profit_at_target_vnd=round(max(0.0, leg_tp_prof), 0),
+                    risk_adjusted_ev_vnd=round(max(0.0, leg_ev), 0),
+                )
+            )
+            if total_nav_vnd < 20_000_000.0 and len(legs_g1) >= 2:
+                break
+
+        if not legs_g1 and chosen_Pool:
+            slv_code, badge, sym, exch, px, unit_c, tp_px, sl_px, tp_gain_sh, ev_sh = chosen_Pool[0]
+            target_cost = BOARD_LOT_SIZE * unit_c
+            gain_pct = ((tp_px - px) / max(1.0, px)) * 100.0
+            tp_prof_100 = max(0.0, BOARD_LOT_SIZE * tp_gain_sh - target_cost * 0.0020)
+            legs_g1.append(
+                DynamicCashOrderLeg(
+                    sleeve_code=slv_code,
+                    sleeve_badge_vi="ĐÍCH GOM ĐỦ 1 LÔ CHẴN 100 CP G1 (KHÓA LÔ LẺ G4)",
+                    symbol=sym,
+                    exchange=exch,
+                    shares=BOARD_LOT_SIZE,
+                    entry_price_vnd=round(px, 0),
+                    estimated_cost_vnd=round(target_cost, 0),
+                    share_of_available_cash_pct=0.0,
+                    take_profit_target_vnd=round(tp_px, 0),
+                    stop_loss_vnd=round(sl_px, 0),
+                    target_gain_pct=round(gain_pct, 1),
+                    expected_profit_at_target_vnd=round(tp_prof_100, 0),
+                    risk_adjusted_ev_vnd=round(max(0.0, BOARD_LOT_SIZE * ev_sh), 0),
+                )
+            )
+            shortfall_g1 = max(0.0, target_cost - cash)
+            expl_wait = (
+                f"Chế độ Chống Phân Mảnh Vốn Nhỏ v23.0 (Khóa mua mới lô lẻ G4): Dồn mục tiêu vào đúng 100 cp {sym} bảng G1 "
+                f"(~{target_cost:,.0f} đ — còn thiếu {shortfall_g1:,.0f} đ so với tiền mặt {cash:,.0f} đ)."
+            )
+            return DynamicResidualCashPlan(
+                available_cash_vnd=round(cash, 0),
+                market_regime_mode_vi=regime_mode_vi,
+                ai_moonshot_weight_pct=w_moon_pct,
+                ai_rocket_weight_pct=w_rock_pct,
+                ai_reserve_weight_pct=w_res_pct,
+                optimal_legs=legs_g1,
+                total_deployed_from_cash_vnd=0.0,
+                cash_utilization_pct=0.0,
+                unallocated_crumbs_vnd=round(cash, 0),
+                total_expected_profit_at_targets_vnd=round(tp_prof_100, 0),
+                total_risk_adjusted_ev_vnd=round(max(0.0, BOARD_LOT_SIZE * ev_sh), 0),
+                min_cash_for_next_share_vnd=round(min_lot100_cost, 0),
+                cheapest_viable_symbol=cheapest_sym_g1,
+                ai_explanation_vi=expl_wait,
+            )
+
+        crumbs_g1 = max(0.0, cash - tot_dep_g1)
+        util_g1 = (tot_dep_g1 / cash * 100.0) if cash > 0 else 0.0
+        desc_g1 = " + ".join(f"{lg.shares} cp {lg.symbol} (~{lg.estimated_cost_vnd:,.0f}đ)" for lg in legs_g1)
+        return DynamicResidualCashPlan(
+            available_cash_vnd=round(cash, 0),
+            market_regime_mode_vi=regime_mode_vi,
+            ai_moonshot_weight_pct=w_moon_pct,
+            ai_rocket_weight_pct=w_rock_pct,
+            ai_reserve_weight_pct=w_res_pct,
+            optimal_legs=legs_g1,
+            total_deployed_from_cash_vnd=round(tot_dep_g1, 0),
+            cash_utilization_pct=round(util_g1, 1),
+            unallocated_crumbs_vnd=round(crumbs_g1, 0),
+            total_expected_profit_at_targets_vnd=round(tot_tp_g1, 0),
+            total_risk_adjusted_ev_vnd=round(tot_ev_g1, 0),
+            min_cash_for_next_share_vnd=round(min_lot100_cost, 0),
+            cheapest_viable_symbol=cheapest_sym_g1,
+            ai_explanation_vi=(
+                f"Chế độ Dồn Vốn Lô Chẵn G1 v23.0 (Tối đa 1–2 vị thế thanh khoản >=30 tỷ): {desc_g1} | "
+                f"Sử dụng {util_g1:.1f}% tiền mặt (dư bảo toàn {crumbs_g1:,.0f} đ)."
+            ),
+        )
 
     min_unit_among_3 = min((c[5] for c in candidates), default=15_000.0)
     cheapest_sym = min(candidates, key=lambda c: c[5])[2] if candidates else "AAS"
@@ -420,6 +540,7 @@ def build_barbell_dual_sleeve_plan(
     current_holdings: list[TickerHoldingBreakdown] | None = None,
     state_store: SQLiteStateStore | None = None,
     market_intel: MarketIntelligenceService | None = None,
+    allow_odd_lot_new_buy: bool = False,
 ) -> BarbellDualSleevePlan:
     eff_total = max(total_budget_vnd, available_cash_vnd, 50_000.0)
     sleeve_map = load_holding_sleeve_map(state_store)
@@ -515,6 +636,9 @@ def build_barbell_dual_sleeve_plan(
         avg_val_20 = float(np.mean(c[-20:] * v[-20:]))
         if avg_val_20 < 800_000_000.0 and len(bars_by_symbol) > 25:
             continue
+        if eff_total < 20_000_000.0 and not allow_odd_lot_new_buy and len(bars_by_symbol) > 12:
+            if not (12_000.0 <= last_px <= 40_000.0 and avg_val_20 >= 30_000_000_000.0):
+                continue
 
         exch, _, _ = meta_by_symbol.get(sym, (Exchange.HOSE, sym, "Cổ phiếu VN"))
         p_ml = preds.get(sym)
@@ -591,8 +715,8 @@ def build_barbell_dual_sleeve_plan(
     m_tp_mult = 1.68 if m_exch == Exchange.UPCOM else (1.58 if m_exch == Exchange.HNX else 1.52)
     m_tp = round_price_to_tick(m_px * m_tp_mult, m_exch, direction="up")
     m_sl = round_price_to_tick(m_px * 0.925, m_exch, direction="down")
-    m_qty_live = _size_shares_for_sleeve(moon_rem, m_px, allow_odd_lot=True)
-    m_qty_ref = m_qty_live if m_qty_live > 0 else max(1, _size_shares_for_sleeve(moon_sizing_ref, m_px, allow_odd_lot=True))
+    m_qty_live = _size_shares_for_sleeve(moon_rem, m_px, allow_odd_lot=allow_odd_lot_new_buy)
+    m_qty_ref = m_qty_live if m_qty_live > 0 else max(BOARD_LOT_SIZE, _size_shares_for_sleeve(moon_sizing_ref, m_px, allow_odd_lot=allow_odd_lot_new_buy))
     m_gain_pct = ((m_tp - m_px) / max(1.0, m_px)) * 100.0
     m_ev_sh = m_px * max(0.025, 0.55 * (m_moon50 / 100.0) * (m_gain_pct / 100.0) + 0.45 * (m_sup10 / 100.0) * 0.16 - (1.0 - m_win / 100.0) * 0.065)
 
@@ -608,8 +732,8 @@ def build_barbell_dual_sleeve_plan(
     r_tp_mult = 1.22 if r_exch == Exchange.UPCOM else (1.165 if r_exch == Exchange.HNX else 1.135)
     r_tp = round_price_to_tick(r_px * r_tp_mult, r_exch, direction="up")
     r_sl = round_price_to_tick(r_px * 0.945, r_exch, direction="down")
-    r_qty_live = _size_shares_for_sleeve(rocket_rem, r_px, allow_odd_lot=True)
-    r_qty_ref = r_qty_live if r_qty_live > 0 else max(1, _size_shares_for_sleeve(rocket_sizing_ref, r_px, allow_odd_lot=True))
+    r_qty_live = _size_shares_for_sleeve(rocket_rem, r_px, allow_odd_lot=allow_odd_lot_new_buy)
+    r_qty_ref = r_qty_live if r_qty_live > 0 else max(BOARD_LOT_SIZE, _size_shares_for_sleeve(rocket_sizing_ref, r_px, allow_odd_lot=allow_odd_lot_new_buy))
     r_gain_pct = ((r_tp - r_px) / max(1.0, r_px)) * 100.0
     r_ev_sh = r_px * max(0.020, (r_sup10 / 100.0) * (r_gain_pct / 100.0) + (r_win / 100.0) * 0.045 - (1.0 - r_win / 100.0) * 0.055)
 
@@ -624,8 +748,8 @@ def build_barbell_dual_sleeve_plan(
     s_exch, s_comp, s_sec = meta_by_symbol.get(s_sym, (Exchange.HOSE, s_sym, "Cổ phiếu Cơ Bản"))
     s_tp = round_price_to_tick(s_px * 1.045, s_exch, direction="up")
     s_sl = round_price_to_tick(s_px * 0.962, s_exch, direction="down")
-    s_qty_live = _size_shares_for_sleeve(reserve_rem, s_px, allow_odd_lot=True)
-    s_qty_ref = s_qty_live if s_qty_live > 0 else max(1, _size_shares_for_sleeve(reserve_sizing_ref, s_px, allow_odd_lot=True))
+    s_qty_live = _size_shares_for_sleeve(reserve_rem, s_px, allow_odd_lot=allow_odd_lot_new_buy)
+    s_qty_ref = s_qty_live if s_qty_live > 0 else max(BOARD_LOT_SIZE, _size_shares_for_sleeve(reserve_sizing_ref, s_px, allow_odd_lot=allow_odd_lot_new_buy))
     s_gain_pct = ((s_tp - s_px) / max(1.0, s_px)) * 100.0
     s_ev_sh = s_px * max(0.015, (s_win / 100.0) * (s_gain_pct / 100.0) * 1.35 - (1.0 - s_win / 100.0) * 0.038)
 
@@ -638,7 +762,7 @@ def build_barbell_dual_sleeve_plan(
         company_name=m_comp,
         exchange=m_exch,
         sector=m_sec,
-        actionable=bool(m_qty_live >= 1),
+        actionable=bool(m_qty_live >= BOARD_LOT_SIZE or (allow_odd_lot_new_buy and m_qty_live >= 1)),
         recommended_shares=m_qty_ref,
         entry_price_vnd=round(m_px, 0),
         stop_loss_vnd=m_sl,
@@ -667,7 +791,7 @@ def build_barbell_dual_sleeve_plan(
         company_name=r_comp,
         exchange=r_exch,
         sector=r_sec,
-        actionable=bool(r_qty_live >= 1),
+        actionable=bool(r_qty_live >= BOARD_LOT_SIZE or (allow_odd_lot_new_buy and r_qty_live >= 1)),
         recommended_shares=r_qty_ref,
         entry_price_vnd=round(r_px, 0),
         stop_loss_vnd=r_sl,
@@ -694,7 +818,7 @@ def build_barbell_dual_sleeve_plan(
         company_name=s_comp,
         exchange=s_exch,
         sector=s_sec,
-        actionable=bool(s_qty_live >= 1),
+        actionable=bool(s_qty_live >= BOARD_LOT_SIZE or (allow_odd_lot_new_buy and s_qty_live >= 1)),
         recommended_shares=s_qty_ref,
         entry_price_vnd=round(s_px, 0),
         stop_loss_vnd=s_sl,
@@ -725,6 +849,8 @@ def build_barbell_dual_sleeve_plan(
         rock_gap=rocket_gap,
         res_gap=reserve_gap,
         regime_mode_vi=regime_mode_vi,
+        total_nav_vnd=eff_total,
+        allow_odd_lot_new_buy=allow_odd_lot_new_buy,
     )
 
     if ai_cash_plan.optimal_legs:

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -235,6 +235,6 @@ def test_500k_micro_budget_world_masters_autopilot_and_sell_advisor(tmp_path: Pa
 
         future_check = container.paper_broker.settlement_book.get_holding_breakdown(
             "HPG",
-            as_of=datetime(2026, 12, 5, 14, 0, tzinfo=ICT_TZ),
+            as_of=datetime.now(tz=ICT_TZ) + timedelta(days=7),
         )
         assert future_check.sellable_qty == odd_qty

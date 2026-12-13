@@ -105,7 +105,7 @@ export function TerminalWorkspace({
   const replayActive = Boolean(replay?.running && !replay?.paused);
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
       <BudgetDecisionPanel
         budgetVnd={budgetVnd}
         riskProfile={riskProfile}
@@ -122,12 +122,12 @@ export function TerminalWorkspace({
         onExecuteRecommendedOrder={onExecuteRecommendedOrder}
       />
 
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-        <div className="flex flex-col gap-3 lg:col-span-8 xl:col-span-9">
-          <section className="overflow-hidden border border-hairline bg-panel">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-4 py-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-sm font-semibold text-ink">Biểu đồ nến</h2>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <div className="flex flex-col gap-4 lg:col-span-8 xl:col-span-9">
+          <section className="bento-card overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-5 py-3.5">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 className="text-base font-bold text-ink">Biểu đồ nến</h2>
                 <label htmlFor="terminal-symbol-select" className="sr-only">
                   Chọn mã cổ phiếu
                 </label>
@@ -135,7 +135,7 @@ export function TerminalWorkspace({
                   id="terminal-symbol-select"
                   value={selectedSymbol}
                   onChange={(e) => onSelectSymbol(e.target.value)}
-                  className="border border-hairline bg-elevated px-2.5 py-1 font-mono text-xs font-bold text-ink"
+                  className="rounded-full border border-hairline bg-elevated px-3.5 py-1.5 font-mono text-xs font-bold text-ink"
                 >
                   {symbols.map((s) => (
                     <option key={s.symbol} value={s.symbol}>
@@ -144,7 +144,7 @@ export function TerminalWorkspace({
                   ))}
                 </select>
 
-                <div className="flex border border-hairline bg-canvas">
+                <div className="flex rounded-full border border-hairline bg-elevated p-0.5">
                   {(
                     [
                       { id: "1D", label: "Ngày (1D)" },
@@ -155,9 +155,9 @@ export function TerminalWorkspace({
                       key={tf.id}
                       type="button"
                       onClick={() => onSelectTimeframe(tf.id)}
-                      className={`px-2.5 py-1 font-mono text-xs ${
+                      className={`rounded-full px-3 py-1 font-mono text-xs transition-colors ${
                         timeframe === tf.id
-                          ? "bg-elevated font-semibold text-gain"
+                          ? "bg-[#2f4f35] font-semibold text-[#c5ed82]"
                           : "text-muted hover:text-ink"
                       }`}
                     >
@@ -167,50 +167,40 @@ export function TerminalWorkspace({
                 </div>
 
                 {lastCandle ? (
-                  <div className="hidden items-center gap-3 pl-2 font-mono text-[11px] text-muted tabular-nums xl:flex">
+                  <div className="hidden items-center gap-3 pl-1 font-mono text-[11px] text-muted tabular-nums xl:flex">
                     <span>Mở {formatVnd(lastCandle.open)}</span>
                     <span>Cao {formatVnd(lastCandle.high)}</span>
                     <span>Thấp {formatVnd(lastCandle.low)}</span>
-                    <span className="font-semibold text-ink">Đóng {formatVnd(lastCandle.close)}</span>
+                    <span className="rounded-full bg-[#eef5e6] px-2.5 py-0.5 font-bold text-gain">
+                      Đóng {formatVnd(lastCandle.close)}
+                    </span>
                   </div>
                 ) : null}
               </div>
 
               <div className="flex flex-wrap items-center gap-3 text-xs">
-                <div className="flex items-center gap-2.5 text-[11px] text-muted">
-                  <label className="flex cursor-pointer items-center gap-1">
-                    <input
-                      type="checkbox"
-                      checked={showEma}
-                      onChange={onToggleEma}
-                    />
-                    <span>Đường EMA 20/50</span>
+                <div className="flex items-center gap-3 text-[11px] text-muted">
+                  <label className="flex cursor-pointer items-center gap-1.5">
+                    <input type="checkbox" checked={showEma} onChange={onToggleEma} />
+                    <span>EMA 20/50</span>
                   </label>
-                  <label className="flex cursor-pointer items-center gap-1">
-                    <input
-                      type="checkbox"
-                      checked={showAtrStop}
-                      onChange={onToggleAtrStop}
-                    />
-                    <span>Dải Cắt Lỗ ATR</span>
+                  <label className="flex cursor-pointer items-center gap-1.5">
+                    <input type="checkbox" checked={showAtrStop} onChange={onToggleAtrStop} />
+                    <span>ATR Stop</span>
                   </label>
-                  <label className="flex cursor-pointer items-center gap-1">
-                    <input
-                      type="checkbox"
-                      checked={showMarkers}
-                      onChange={onToggleMarkers}
-                    />
-                    <span>Điểm Khớp Lệnh</span>
+                  <label className="flex cursor-pointer items-center gap-1.5">
+                    <input type="checkbox" checked={showMarkers} onChange={onToggleMarkers} />
+                    <span>Điểm khớp</span>
                   </label>
                 </div>
 
-                <div className="flex items-center gap-1 border-l border-hairline pl-2.5">
+                <div className="flex items-center gap-1.5 border-l border-hairline pl-3">
                   {replayActive ? (
                     <button
                       type="button"
                       onClick={() => onReplayAction("pause")}
                       aria-label="Tạm dừng phát lại"
-                      className="flex items-center gap-1 border border-warn/40 bg-warn/15 px-2 py-1 font-mono text-[11px] text-warn"
+                      className="flex items-center gap-1 rounded-full border border-warn/45 bg-warn/15 px-3 py-1 font-mono text-[11px] font-semibold text-warn"
                     >
                       <Pause className="h-3 w-3" aria-hidden="true" />
                       <span>Tạm dừng</span>
@@ -221,10 +211,10 @@ export function TerminalWorkspace({
                       onClick={() => onReplayAction(replay?.paused ? "resume" : "start")}
                       aria-label="Bắt đầu phát lại lịch sử"
                       title="Tua lại các phiên trong quá khứ để luyện tập bắt sóng ngoài giờ giao dịch"
-                      className="flex items-center gap-1 border border-gain/40 bg-gain/15 px-2 py-1 font-mono text-[11px] text-gain hover:bg-gain/25"
+                      className="botanical-pill-lime action-button py-1 text-[11px]"
                     >
                       <Play className="h-3 w-3" aria-hidden="true" />
-                      <span>Phát Lại (Tập Đánh)</span>
+                      <span>Phát lại</span>
                     </button>
                   )}
                   <button
@@ -232,7 +222,7 @@ export function TerminalWorkspace({
                     onClick={() => onReplayAction("step")}
                     aria-label="Qua 1 nến tiếp theo"
                     title="Nhích từng cây nến một để xem quyết định của AI thay đổi thế nào"
-                    className="flex items-center gap-1 border border-hairline bg-elevated px-2 py-1 font-mono text-[11px] text-ink hover:border-subtle"
+                    className="botanical-pill-ghost action-button py-1 text-[11px]"
                   >
                     <SkipForward className="h-3 w-3" aria-hidden="true" />
                     <span>+1 Nến</span>
@@ -242,7 +232,7 @@ export function TerminalWorkspace({
                       type="button"
                       onClick={() => onReplayAction("stop")}
                       aria-label="Dừng phát lại"
-                      className="flex items-center border border-hairline bg-elevated px-2 py-1 font-mono text-[11px] text-muted hover:text-loss"
+                      className="botanical-pill-ghost action-button px-2 py-1 text-[11px] text-muted hover:text-loss"
                     >
                       <Square className="h-3 w-3" aria-hidden="true" />
                     </button>
@@ -251,7 +241,7 @@ export function TerminalWorkspace({
                     aria-label="Tốc độ phát lại"
                     value={String(replay?.speed_multiplier ?? 2)}
                     onChange={(e) => onReplayAction("speed", Number(e.target.value))}
-                    className="border border-hairline bg-elevated px-1.5 py-1 font-mono text-[11px] text-muted"
+                    className="rounded-full border border-hairline bg-elevated px-2.5 py-1 font-mono text-[11px] text-muted"
                   >
                     <option value="1">1x</option>
                     <option value="2">2x</option>
@@ -262,13 +252,15 @@ export function TerminalWorkspace({
               </div>
             </div>
 
-            <CandlestickChart
-              candles={candles}
-              markers={markers}
-              showEma={showEma}
-              showAtrStop={showAtrStop}
-              showMarkers={showMarkers}
-            />
+            <div className="p-2">
+              <CandlestickChart
+                candles={candles}
+                markers={markers}
+                showEma={showEma}
+                showAtrStop={showAtrStop}
+                showMarkers={showMarkers}
+              />
+            </div>
           </section>
 
           <OpportunityScanner

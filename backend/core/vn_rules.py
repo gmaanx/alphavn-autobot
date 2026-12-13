@@ -1,5 +1,6 @@
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP
+import math
 from typing import Literal
 
 from backend.core.models import (
@@ -38,7 +39,9 @@ def is_covered_warrant_symbol(symbol: str) -> bool:
     return len(s) == 8 and s.startswith("C") and s[4:].isdigit()
 
 
-def get_tick_size(price_vnd: float, exchange: Exchange) -> int:
+def get_tick_size(price_vnd: float, exchange: Exchange, is_cw: bool = False) -> int:
+    if is_cw:
+        return 10
     if exchange == Exchange.HOSE:
         if price_vnd < 10_000.0:
             return 10
@@ -48,14 +51,82 @@ def get_tick_size(price_vnd: float, exchange: Exchange) -> int:
     return 100
 
 
+def compute_dynamic_roundtrip_friction(
+    price_vnd: float,
+    exchange: Exchange = Exchange.HOSE,
+    is_cw: bool = False,
+    order_value_vnd: float = 0.0,
+    adtv20_vnd: float = 30_000_000_000.0,
+) -> float:
+    safe_px = max(10.0, float(price_vnd))
+    tick_sz = float(get_tick_size(safe_px, exchange, is_cw=is_cw))
+    impact = 0.15 * math.sqrt(max(0.0, float(order_value_vnd)) / max(float(adtv20_vnd), 1.0))
+    return 0.0016 + 2.0 * (tick_sz / safe_px) + impact
+
+
+def calculate_upcom_reference_price(
+    prev_value_vnd: float,
+    prev_volume: float,
+    prev_high_vnd: float,
+    prev_low_vnd: float,
+    prev_close_vnd: float,
+) -> float:
+    if prev_value_vnd > 0.0 and prev_volume > 0.0:
+        raw_vwap = float(prev_value_vnd) / float(prev_volume)
+        if 0.0 < raw_vwap < 500.0 and prev_close_vnd >= 500.0:
+            raw_vwap *= 1000.0
+    else:
+        raw_vwap = (float(prev_high_vnd) + float(prev_low_vnd) + float(prev_close_vnd)) / 3.0
+    return round_price_to_tick(max(100.0, raw_vwap), Exchange.UPCOM, direction="nearest")
+
+
+def calculate_cw_price_limits(
+    cw_ref_price_vnd: float,
+    underlying_ref_price_vnd: float,
+    conversion_ratio: float,
+    underlying_exchange: Exchange = Exchange.HOSE,
+) -> PriceLimits:
+    safe_cw_ref = max(10.0, float(cw_ref_price_vnd))
+    safe_u_ref = max(100.0, float(underlying_ref_price_vnd))
+    safe_k = max(0.01, float(conversion_ratio))
+    u_limits = calculate_price_limits(safe_u_ref, underlying_exchange)
+    raw_ceil = safe_cw_ref + (u_limits.ceiling_price - safe_u_ref) / safe_k
+    raw_floor = safe_cw_ref - (safe_u_ref - u_limits.floor_price) / safe_k
+    ceil_px = float(int(Decimal(str(max(10.0, raw_ceil))) // Decimal("10")) * 10)
+    floor_units = Decimal(str(max(10.0, raw_floor))) / Decimal("10")
+    flr_px = max(10.0, float(floor_units.to_integral_value(rounding=ROUND_CEILING) * Decimal("10")))
+    if ceil_px < flr_px:
+        ceil_px = flr_px
+    band_eff = (ceil_px - safe_cw_ref) / safe_cw_ref if safe_cw_ref > 0 else 0.5
+    return PriceLimits(
+        exchange=Exchange.HOSE,
+        reference_price=safe_cw_ref,
+        ceiling_price=ceil_px,
+        floor_price=flr_px,
+        band_pct=round(max(0.01, band_eff), 4),
+        tick_size=10,
+    )
+
+
+def is_continuous_matching_for_odd_lot_sell(ts: datetime, exchange: Exchange) -> bool:
+    ict = to_ict(ts)
+    if ict.weekday() >= 5:
+        return False
+    cur_t = ict.time()
+    if exchange == Exchange.UPCOM:
+        return (time(9, 0, 0) <= cur_t <= time(11, 29, 30)) or (time(13, 0, 0) <= cur_t <= time(14, 59, 30))
+    return (time(9, 15, 0) <= cur_t <= time(11, 29, 30)) or (time(13, 0, 0) <= cur_t <= time(14, 29, 30))
+
+
 def round_price_to_tick(
     price_vnd: float,
     exchange: Exchange,
     direction: Literal["nearest", "down", "up"] = "nearest",
+    is_cw: bool = False,
 ) -> float:
     if price_vnd <= 0:
         raise ValueError("price_vnd must be positive")
-    tick = Decimal(str(get_tick_size(price_vnd, exchange)))
+    tick = Decimal(str(get_tick_size(price_vnd, exchange, is_cw=is_cw)))
     dec_price = Decimal(str(price_vnd))
     quotient = dec_price / tick
     if direction == "down":
@@ -65,7 +136,7 @@ def round_price_to_tick(
     else:
         units = quotient.to_integral_value(rounding=ROUND_HALF_UP)
     rounded = float(units * tick)
-    rechecked_tick = Decimal(str(get_tick_size(rounded, exchange)))
+    rechecked_tick = Decimal(str(get_tick_size(rounded, exchange, is_cw=is_cw)))
     if rechecked_tick != tick:
         quotient_rechecked = dec_price / rechecked_tick
         if direction == "down":
