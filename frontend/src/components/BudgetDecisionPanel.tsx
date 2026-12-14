@@ -20,13 +20,81 @@ interface BudgetDecisionPanelProps {
   onExecuteRecommendedOrder: (qty: number) => void;
 }
 
-const BUDGET_PRESETS: Array<{ label: string; value: number }> = [
-  { label: "500K", value: 500_000 },
-  { label: "1M", value: 1_000_000 },
-  { label: "2M", value: 2_000_000 },
-  { label: "5M", value: 5_000_000 },
-  { label: "10M", value: 10_000_000 },
-];
+function resolveDynamicTierPresets(budgetVnd: number): {
+  tierLabel: string;
+  maxSlots: number;
+  minEdge: string;
+  presets: Array<{ label: string; value: number }>;
+} {
+  if (budgetVnd < 5_000_000) {
+    return {
+      tierLabel: "Starter (<5M)",
+      maxSlots: 1,
+      minEdge: "+6.0%",
+      presets: [
+        { label: "500K", value: 500_000 },
+        { label: "1M", value: 1_000_000 },
+        { label: "2M", value: 2_000_000 },
+        { label: "3M", value: 3_000_000 },
+        { label: "5M", value: 5_000_000 },
+      ],
+    };
+  }
+  if (budgetVnd < 30_000_000) {
+    return {
+      tierLabel: "Retail (5M–30M)",
+      maxSlots: 2,
+      minEdge: "+5.5%",
+      presets: [
+        { label: "5M", value: 5_000_000 },
+        { label: "10M", value: 10_000_000 },
+        { label: "15M", value: 15_000_000 },
+        { label: "20M", value: 20_000_000 },
+        { label: "30M", value: 30_000_000 },
+      ],
+    };
+  }
+  if (budgetVnd < 150_000_000) {
+    return {
+      tierLabel: "Growth (30M–150M)",
+      maxSlots: 4,
+      minEdge: "+5.0%",
+      presets: [
+        { label: "30M", value: 30_000_000 },
+        { label: "50M", value: 50_000_000 },
+        { label: "80M", value: 80_000_000 },
+        { label: "100M", value: 100_000_000 },
+        { label: "150M", value: 150_000_000 },
+      ],
+    };
+  }
+  if (budgetVnd < 1_000_000_000) {
+    return {
+      tierLabel: "Core (150M–1B)",
+      maxSlots: 6,
+      minEdge: "+4.5%",
+      presets: [
+        { label: "150M", value: 150_000_000 },
+        { label: "300M", value: 300_000_000 },
+        { label: "500M", value: 500_000_000 },
+        { label: "750M", value: 750_000_000 },
+        { label: "1B", value: 1_000_000_000 },
+      ],
+    };
+  }
+  return {
+    tierLabel: "High-NAV (1B+)",
+    maxSlots: 10,
+    minEdge: "+4.0%",
+    presets: [
+      { label: "1B", value: 1_000_000_000 },
+      { label: "2B", value: 2_000_000_000 },
+      { label: "3B", value: 3_000_000_000 },
+      { label: "5B", value: 5_000_000_000 },
+      { label: "10B", value: 10_000_000_000 },
+    ],
+  };
+}
 
 const RISK_OPTIONS: Array<{ value: RiskProfileCode; label: string }> = [
   { value: "SAN_SONG_MANH_BAO", label: "Momentum" },
@@ -60,6 +128,7 @@ export function BudgetDecisionPanel({
   const verdictCode = decision?.verdict_code ?? "CHO_THEM";
   const isBuy = verdictCode === "MUA_NGAY" || verdictCode === "MUA_THAM_DO";
   const isWait = verdictCode === "CHO_THEM";
+  const dynamicTier = resolveDynamicTierPresets(budgetVnd);
 
   return (
     <section className="lumin-card p-5">
@@ -107,7 +176,7 @@ export function BudgetDecisionPanel({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {BUDGET_PRESETS.map((preset) => {
+            {dynamicTier.presets.map((preset) => {
               const active = Math.abs(budgetVnd - preset.value) < 1_000;
               return (
                 <button
@@ -116,7 +185,7 @@ export function BudgetDecisionPanel({
                   onClick={() => onChangeBudget(preset.value)}
                   className={`rounded-full px-3 py-1 font-mono text-[11px] font-semibold transition-colors ${
                     active
-                      ? "bg-[var(--lumin-black)] text-white"
+                      ? "bg-[var(--lumin-black)] text-[var(--lumin-black-fg)]"
                       : "bg-elevated text-muted hover:text-ink"
                   }`}
                 >
@@ -124,6 +193,9 @@ export function BudgetDecisionPanel({
                 </button>
               );
             })}
+            <span className="ml-auto font-mono text-[10px] text-muted">
+              {dynamicTier.tierLabel} · Max {dynamicTier.maxSlots} G1 · Edge {dynamicTier.minEdge}
+            </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 pt-1">

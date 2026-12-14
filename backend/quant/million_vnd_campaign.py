@@ -663,10 +663,12 @@ def build_million_vnd_campaign_plan(
         if aw_rep.top_picks
         else aw_rep.active_weapon_vi
     )
+    held_syms_list = [h.symbol.upper() for h in (current_holdings or []) if h.total_qty > 0]
+    held_label = "/".join(held_syms_list[:3]) if held_syms_list else "các vị thế đang giữ"
     coaching_vi = (
-        f"{house_shield.active_gear_title_vi}: Để biến {base_principal:,.0f} đ thành {p200_nav:,.0f} đ (+200% tháng đầu), "
-        f"khi CTI/CAT/MSB về ví T+2.5 nảy xanh, Robot tự thu hoạch và dồn tối đa {cw_cap:,.0f} đ vào Lô chẵn 100 CW đòn bẩy 5x–6x + {aw_pick_hint}. "
-        f"Đồng thời Cầu chì bảo vệ gốc khóa ở {house_shield.circuit_breaker_nav_vnd:,.0f} đ để rèn kỷ luật tích sản mua nhà!"
+        f"{house_shield.active_gear_title_vi}: Hướng mốc {base_principal:,.0f} đ → {p200_nav:,.0f} đ, "
+        f"khi {held_label} về ví T+2.5 nảy xanh, hệ thống tự thu hoạch theo trailing peak và tái phân bổ tối đa {cw_cap:,.0f} đ theo quy tắc quản trị rủi ro + {aw_pick_hint}. "
+        f"Sàn bảo vệ gốc được khóa tại {house_shield.circuit_breaker_nav_vnd:,.0f} đ."
     )
 
     top_cw_txt = (

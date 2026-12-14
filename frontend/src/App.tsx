@@ -4,6 +4,7 @@ import { LoginGate } from "./components/LoginGate";
 import { WorkspaceTabPanels } from "./components/cockpit/WorkspaceTabPanels";
 import { terminalApi } from "./services/api";
 import { AppConfirmDialog, type ConfirmModalKind, type StagedLiveOrder } from "./components/cockpit/AppConfirmDialog";
+import { SetupSettingsModal } from "./components/cockpit/SetupSettingsModal";
 import { useTerminalStreamEffect } from "./components/cockpit/useTerminalStreamEffect";
 import { formatVnd } from "./utils/format";
 import type {
@@ -29,6 +30,7 @@ import type {
   RiskProfileCode,
   ScannerOpportunity,
   SymbolMeta,
+  SystemProfileEnvelope,
   TradeProposal,
   WorkspaceId,
 } from "./types/terminal";
@@ -37,10 +39,10 @@ import type {
 function readInitialBudget(): number {
   try {
     const saved = window.localStorage.getItem("alphavn_budget_vnd");
-    const parsed = saved ? Number(saved) : 200_000;
-    return Number.isFinite(parsed) && parsed >= 10_000 ? parsed : 200_000;
+    const parsed = saved ? Number(saved) : 20_000_000;
+    return Number.isFinite(parsed) && parsed >= 10_000 ? parsed : 20_000_000;
   } catch {
-    return 200_000;
+    return 20_000_000;
   }
 }
 
@@ -96,6 +98,8 @@ export function App() {
 
   const [wsConnected, setWsConnected] = useState(false);
   const [bannerMsg, setBannerMsg] = useState<{ text: string; tone: "info" | "warn" | "error" } | null>(null);
+  const [systemProfile, setSystemProfile] = useState<SystemProfileEnvelope | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const confirmDialogRef = useRef<HTMLDialogElement | null>(null);
   const [modalKind, setModalKind] = useState<ConfirmModalKind>(null);
@@ -244,15 +248,22 @@ export function App() {
     }
     void (async () => {
       try {
-        const [symRes, healthRes] = await Promise.all([
+        const [symRes, healthRes, profRes] = await Promise.all([
           terminalApi.listSymbols(),
           terminalApi.getHealth(),
+          terminalApi.getSystemProfile().catch(() => null),
         ]);
         setSymbols(symRes.symbols);
         setBrokerMode(healthRes.broker_mode);
         setDnseStatus(healthRes.dnse);
         setAutoBotStatus(healthRes.autobot);
         setReplay(healthRes.replay);
+        if (profRes) {
+          setSystemProfile(profRes);
+          if (!profRes.profile.setup_completed) {
+            setSettingsOpen(true);
+          }
+        }
       } catch {
         return;
       }
@@ -836,8 +847,10 @@ export function App() {
         replay={replay}
         wsConnected={wsConnected}
         pendingProposalsCount={pendingProposalsCount}
+        displayName={systemProfile?.profile.display_name}
         onSwitchBrokerMode={(m) => void handleSwitchBrokerMode(m)}
         onOpenKillDialog={() => openModal("kill")}
+        onOpenSettings={() => setSettingsOpen(true)}
       />
 
       {bannerMsg ? (
@@ -891,6 +904,7 @@ export function App() {
         opportunities={opportunities}
         scannerLoading={scannerLoading}
         portfolio={portfolio}
+        systemProfile={systemProfile}
         riskConfig={riskConfig}
         ntfyTopicUrl={ntfyTopicUrl}
         proposals={proposals}
@@ -947,6 +961,20 @@ export function App() {
         budgetVnd={budgetVnd}
         estOrderValueVnd={estOrderValueVnd}
         onDialogClose={handleDialogClose}
+      />
+
+      <SetupSettingsModal
+        open={settingsOpen}
+        envelope={systemProfile}
+        onClose={() => setSettingsOpen(false)}
+        onSaved={(nextEnv) => {
+          setSystemProfile(nextEnv);
+          if (nextEnv.broker_mode === "PAPER" && nextEnv.profile.default_paper_capital_vnd >= 100_000) {
+            handleBudgetChange(nextEnv.profile.default_paper_capital_vnd);
+          }
+          notifyBanner(`Local settings saved (${nextEnv.capital_tier.tier_label} · 0% Margin).`);
+          void refreshDeskData(true);
+        }}
       />
     </div>
   );

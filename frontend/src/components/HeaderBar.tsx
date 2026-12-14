@@ -1,5 +1,5 @@
 import { useMemo, type MouseEvent } from "react";
-import { Moon, ShieldAlert, ShieldCheck, Sun } from "lucide-react";
+import { Moon, Settings, ShieldAlert, ShieldCheck, Sun } from "lucide-react";
 import type {
   BrokerMode,
   DNSEConnectionStatus,
@@ -21,8 +21,10 @@ interface HeaderBarProps {
   replay: ReplayStatus | null;
   wsConnected: boolean;
   pendingProposalsCount: number;
+  displayName?: string;
   onSwitchBrokerMode: (mode: BrokerMode) => void;
   onOpenKillDialog: () => void;
+  onOpenSettings: () => void;
 }
 
 const WORKSPACE_TABS: Array<{ id: WorkspaceId; label: string }> = [
@@ -41,15 +43,18 @@ export function HeaderBar({
   replay,
   wsConnected,
   pendingProposalsCount,
+  displayName,
   onSwitchBrokerMode,
   onOpenKillDialog,
+  onOpenSettings,
 }: HeaderBarProps) {
   const { theme, toggleTheme } = useThemeMode();
   const killActive = portfolio?.kill_switch_active ?? false;
   const inReplay = Boolean(replay && (replay.running || replay.paused));
   const isLiveMode = brokerMode === "DNSE_LIGHTSPEED_V2" && !inReplay;
+  const effectiveName = (displayName && displayName !== "Trader" ? displayName : dnseStatus?.investor_name || displayName || "AlphaVN").trim();
   const initials =
-    (dnseStatus?.investor_name ?? "GM")
+    effectiveName
       .split(" ")
       .filter(Boolean)
       .slice(-2)
@@ -131,6 +136,17 @@ export function HeaderBar({
               aria-hidden="true"
             />
             <span>{inReplay ? "Replay" : isLiveMode ? "Live" : "Paper"}</span>
+          </button>
+
+          <button
+            type="button"
+            id="settings-btn"
+            onClick={onOpenSettings}
+            aria-label="Local setup and settings"
+            title="Setup, Capital Goals & API Keys"
+            className="lumin-icon-btn"
+          >
+            <Settings className="h-4 w-4" aria-hidden="true" />
           </button>
 
           <button

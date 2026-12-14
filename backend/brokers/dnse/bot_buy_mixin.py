@@ -7,6 +7,7 @@ import pandas as pd
 from backend.ai.sovereign_blackboard import GLOBAL_SOVEREIGN_BLACKBOARD
 from backend.brokers.dnse.odd_lot_exit import enforce_g1_new_buy_quantity
 from backend.core.database import is_micro_capital_odd_lot_enabled, is_pure_g1_no_cw_enabled
+from backend.core.local_profile import load_user_profile
 from backend.core.models import (
     Exchange,
     OrderRecord,
@@ -19,6 +20,7 @@ from backend.core.models import (
 from backend.core.vn_rules import is_covered_warrant_symbol, round_price_to_tick
 from backend.quant.autonomous_wealth_maximizer import AutonomousWealthReport
 from backend.quant.barbell_65_35_engine import save_holding_sleeve
+from backend.quant.capital_tiers import evaluate_anti_micro_profit_gate
 
 
 class AutoBotBuyExecutionMixin:
@@ -219,6 +221,27 @@ class AutoBotBuyExecutionMixin:
                     final_qty = enforce_g1_new_buy_quantity(raw_final_qty, allow_odd_lot_new_buy=allow_odd_buy)
                     if final_qty < (1 if allow_odd_buy else 100):
                         continue
+
+                    user_prof = load_user_profile(self.state_store, settings=self.settings)
+                    if user_prof.anti_micro_profit_enabled and not cand.is_pyramid_addon:
+                        est_adr = 0.0
+                        if sym_df is not None and len(sym_df) >= 15:
+                            hi_s = sym_df["high"].tail(14).to_numpy(dtype=float)
+                            lo_s = sym_df["low"].tail(14).to_numpy(dtype=float)
+                            cl_s = sym_df["close"].tail(14).to_numpy(dtype=float)
+                            est_adr = float(((hi_s - lo_s) / cl_s.clip(min=1.0)).mean() * 100.0)
+                        amp_verdict = evaluate_anti_micro_profit_gate(
+                            order_value_vnd=float(final_qty) * float(fast_entry_px),
+                            nav_vnd=max(portfolio.nav_vnd, deployable_cash_today),
+                            expected_net_upside_pct=float(cand.net_upside_pct),
+                            reward_risk_ratio=float(cand.payoff_b_ratio),
+                            adr_pct=est_adr,
+                            override_min_upside_pct=(
+                                user_prof.min_net_upside_pct if user_prof.min_net_upside_pct > 0 else None
+                            ),
+                        )
+                        if not amp_verdict.passed:
+                            continue
 
                     reason_tag = "V23_MICRO_G4" if (final_qty < 100 and micro_odd_buy) else "V23_APEX"
                     buy_req = OrderRequest(

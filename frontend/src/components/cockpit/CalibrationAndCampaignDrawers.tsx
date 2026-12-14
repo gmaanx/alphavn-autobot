@@ -1,15 +1,21 @@
-import type { BeginnerAutopilotPlan, ThousandCaseAndTopUpBundle } from "../../types/terminal";
+import type {
+  BeginnerAutopilotPlan,
+  ThousandCaseAndTopUpBundle,
+  UniversalGoalPlan,
+} from "../../types/terminal";
 import { formatInt, formatPct, formatVnd } from "../../utils/format";
 
 interface CalibrationAndCampaignDrawersProps {
   topupBundle: ThousandCaseAndTopUpBundle | null;
   plan: BeginnerAutopilotPlan | null;
+  goalPlan?: UniversalGoalPlan | null;
   onOpenProChart: (symbol: string) => void;
 }
 
 export function CalibrationAndCampaignDrawers({
   topupBundle,
   plan,
+  goalPlan,
   onOpenProChart,
 }: CalibrationAndCampaignDrawersProps) {
   return (
@@ -105,37 +111,95 @@ export function CalibrationAndCampaignDrawers({
         </details>
       ) : null}
 
-      {plan?.campaign_1m ? (
+      {goalPlan || plan?.campaign_1m ? (
         <details>
           <summary className="text-xs font-semibold text-ink">
-            <span>Growth Plan &amp; Covered Warrants</span>
+            <span>
+              {goalPlan
+                ? `Compounding Goal · ${goalPlan.goal_label} (${goalPlan.tier.tier_label})`
+                : "Growth Plan & Covered Warrants"}
+            </span>
             <span className="ml-auto font-mono text-[11px] text-muted tabular-nums">
-              {plan.campaign_1m.cw_sniper_report.passed_safety_cws} CW passed
+              {goalPlan
+                ? `${goalPlan.progress_pct.toFixed(0)}% · Floor ${formatVnd(goalPlan.locked_floor_nav_vnd)} ₫`
+                : `${plan?.campaign_1m?.cw_sniper_report.passed_safety_cws ?? 0} CW passed`}
             </span>
           </summary>
 
           <div className="space-y-4 p-4 text-xs">
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {plan.campaign_1m.milestones.map((ms) => (
-                <div
-                  key={ms.step_index}
-                  className={`rounded-2xl p-3 font-mono text-[11px] tabular-nums ${
-                    ms.achieved
-                      ? "bg-[var(--lumin-lime)] text-[var(--lumin-lime-fg)]"
-                      : "bg-elevated text-muted"
-                  }`}
-                >
-                  <div className={`font-sans font-semibold ${ms.achieved ? "text-[var(--lumin-lime-fg)]" : "text-ink"}`}>
-                    Step {ms.step_index}
-                  </div>
-                  <div className={`mt-1 font-bold ${ms.achieved ? "text-[var(--lumin-lime-fg)]" : "text-ink"}`}>
-                    {formatVnd(ms.target_nav_vnd)} ₫
-                  </div>
+            {goalPlan ? (
+              <>
+                <div className="rounded-2xl bg-elevated p-3 text-[11px] text-muted">
+                  <strong className="text-ink">{goalPlan.tier.tier_label}</strong> · Max{" "}
+                  <strong className="font-mono text-ink">{goalPlan.tier.max_concurrent_positions}</strong>{" "}
+                  G1 positions · Min net edge{" "}
+                  <strong className="font-mono text-gain">+{goalPlan.tier.min_net_expected_upside_pct}%</strong>{" "}
+                  · Est.{" "}
+                  <strong className="font-mono text-ink">{goalPlan.estimated_t25_cycles_remaining}</strong>{" "}
+                  T+2.5 waves remaining. {goalPlan.tier.sizing_guidance}
                 </div>
-              ))}
-            </div>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  {goalPlan.milestones.map((ms) => (
+                    <div
+                      key={ms.step_index}
+                      className={`rounded-2xl p-3 font-mono text-[11px] tabular-nums ${
+                        ms.achieved
+                          ? "bg-[var(--lumin-lime)] text-[var(--lumin-lime-fg)]"
+                          : "bg-elevated text-muted"
+                      }`}
+                    >
+                      <div
+                        className={`font-sans font-semibold ${
+                          ms.achieved ? "text-[var(--lumin-lime-fg)]" : "text-ink"
+                        }`}
+                      >
+                        {ms.label}
+                      </div>
+                      <div
+                        className={`mt-1 font-bold ${
+                          ms.achieved ? "text-[var(--lumin-lime-fg)]" : "text-ink"
+                        }`}
+                      >
+                        {formatVnd(ms.target_nav_vnd)} ₫
+                      </div>
+                      <div className="mt-0.5 text-[10px] opacity-80">
+                        Floor {formatVnd(ms.locked_floor_nav_vnd)} ₫
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            ) : plan?.campaign_1m ? (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {plan.campaign_1m.milestones.map((ms) => (
+                  <div
+                    key={ms.step_index}
+                    className={`rounded-2xl p-3 font-mono text-[11px] tabular-nums ${
+                      ms.achieved
+                        ? "bg-[var(--lumin-lime)] text-[var(--lumin-lime-fg)]"
+                        : "bg-elevated text-muted"
+                    }`}
+                  >
+                    <div
+                      className={`font-sans font-semibold ${
+                        ms.achieved ? "text-[var(--lumin-lime-fg)]" : "text-ink"
+                      }`}
+                    >
+                      Step {ms.step_index}
+                    </div>
+                    <div
+                      className={`mt-1 font-bold ${
+                        ms.achieved ? "text-[var(--lumin-lime-fg)]" : "text-ink"
+                      }`}
+                    >
+                      {formatVnd(ms.target_nav_vnd)} ₫
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : null}
 
-            {plan.campaign_1m.cw_sniper_report.watchlist.length > 0 ? (
+            {plan?.campaign_1m && plan.campaign_1m.cw_sniper_report.watchlist.length > 0 ? (
               <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                 {plan.campaign_1m.cw_sniper_report.watchlist.slice(0, 3).map((cw) => (
                   <article

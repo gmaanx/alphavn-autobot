@@ -26,6 +26,7 @@ import type {
   RiskProfileCode,
   ScannerOpportunity,
   SymbolMeta,
+  SystemProfileEnvelope,
   TradeProposal,
   WorkspaceId,
 } from "../../types/terminal";
@@ -62,6 +63,7 @@ interface WorkspaceTabPanelsProps {
   opportunities: ScannerOpportunity[];
   scannerLoading: boolean;
   portfolio: PortfolioSummary | null;
+  systemProfile?: SystemProfileEnvelope | null;
   riskConfig: RiskConfigState | null;
   ntfyTopicUrl: string;
   proposals: TradeProposal[];
@@ -153,6 +155,7 @@ export function WorkspaceTabPanels(props: WorkspaceTabPanelsProps) {
             budgetVnd={props.budgetVnd}
             riskProfile={props.riskProfile}
             portfolio={props.portfolio}
+            systemProfile={props.systemProfile}
             replay={props.replay}
             symbols={props.symbols}
             manualExitAdvice={props.manualExitAdvice}

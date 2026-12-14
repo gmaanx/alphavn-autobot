@@ -28,6 +28,7 @@ import type {
   ReplayStatus,
   RiskProfileCode,
   SymbolMeta,
+  SystemProfileEnvelope,
   ThompsonBanditSnapshot,
   ThousandCaseAndTopUpBundle,
 } from "../types/terminal";
@@ -50,6 +51,7 @@ interface BeginnerGuidedWorkspaceProps {
   budgetVnd: number;
   riskProfile: RiskProfileCode;
   portfolio: PortfolioSummary | null;
+  systemProfile?: SystemProfileEnvelope | null;
   replay: ReplayStatus | null;
   symbols: SymbolMeta[];
   manualExitAdvice: PositionExitAdvice | null;
@@ -86,6 +88,7 @@ export function BeginnerGuidedWorkspace({
   budgetVnd,
   riskProfile,
   portfolio,
+  systemProfile,
   replay,
   symbols,
   manualExitAdvice,
@@ -247,8 +250,11 @@ export function BeginnerGuidedWorkspace({
     : [];
   const topRlArm = rlEntries[0];
 
-  const firstName =
-    (dnseStatus?.investor_name ?? "Trader").trim().split(/\s+/).slice(-1)[0] || "Trader";
+  const rawDisplayName =
+    systemProfile?.profile.display_name && systemProfile.profile.display_name !== "Trader"
+      ? systemProfile.profile.display_name
+      : dnseStatus?.investor_name || systemProfile?.profile.display_name || "Trader";
+  const firstName = rawDisplayName.trim().split(/\s+/).slice(-1)[0] || "Trader";
   const holdings = portfolio?.holdings ?? [];
   const queuePreview = autoBotStatus?.autonomous_queue_preview ?? [];
 
@@ -805,6 +811,7 @@ export function BeginnerGuidedWorkspace({
         <CalibrationAndCampaignDrawers
           topupBundle={topupBundle}
           plan={plan}
+          goalPlan={systemProfile?.goal_plan ?? null}
           onOpenProChart={onOpenProChart}
         />
 

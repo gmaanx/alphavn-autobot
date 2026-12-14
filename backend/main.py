@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 import gc
 import os
 from pathlib import Path
+import sys
 from typing import AsyncIterator
 
 from fastapi import FastAPI, Request, Response
@@ -91,9 +92,19 @@ def create_app(custom_settings: Settings | None = None, seed_on_startup: bool = 
     )
     app.state.container = container
 
+    allow_lan = bool(
+        settings.allow_lan_access
+        or os.getenv("ALPHAVN_ALLOW_LAN", "").strip().lower() in ("1", "true", "yes")
+    )
+    cors_origins = ["*"] if allow_lan else [
+        "http://127.0.0.1:8000",
+        "http://localhost:8000",
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+    ]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=cors_origins,
         allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -118,7 +129,8 @@ def create_app(custom_settings: Settings | None = None, seed_on_startup: bool = 
 
     app.include_router(build_api_router(container))
 
-    dist_dir = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+    bundle_root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    dist_dir = bundle_root / "frontend" / "dist"
     index_html = dist_dir / "index.html"
     if index_html.exists():
         assets_dir = dist_dir / "assets"

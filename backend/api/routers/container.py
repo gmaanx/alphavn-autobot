@@ -25,6 +25,7 @@ from backend.core.auth import (
     verify_session_token,
 )
 from backend.core.database import DuckDBStore, SQLiteStateStore
+from backend.core.local_profile import hydrate_settings_from_vault
 from backend.core.models import (
     ExecutionMode,
     FrictionConfig,
@@ -72,6 +73,7 @@ class TerminalContainer:
             settings.resolved_sqlite_path(),
             initial_cash_vnd=settings.initial_cash_vnd,
         )
+        self.user_profile = hydrate_settings_from_vault(settings, self.state_store)
         self.data_service = VNStockDataService(self.duckdb_store)
         self.friction = FrictionConfig(
             buy_fee_pct=settings.buy_fee_pct,

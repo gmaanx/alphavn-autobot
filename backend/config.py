@@ -1,6 +1,9 @@
 from functools import lru_cache
+import os
 from pathlib import Path
+import sys
 from typing import Literal
+from platformdirs import user_data_dir
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -16,6 +19,7 @@ class Settings(BaseSettings):
     environment: str = "development"
     host: str = "127.0.0.1"
     port: int = 8000
+    allow_lan_access: bool = False
     app_access_password: str = ""
     auth_session_ttl_hours: int = Field(default=24, ge=1, le=720)
 
@@ -91,17 +95,29 @@ class Settings(BaseSettings):
         ]
     )
 
+    def _storage_root(self) -> Path:
+        use_appdata = bool(getattr(sys, "frozen", False)) or os.getenv("ALPHAVN_USE_APPDATA", "").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+        )
+        if use_appdata:
+            return Path(user_data_dir("AlphaVN", "AlphaVN"))
+        return Path(__file__).resolve().parent.parent
+
     def resolved_duckdb_path(self) -> Path:
         path = Path(self.duckdb_path)
         if not path.is_absolute():
-            path = Path(__file__).resolve().parent.parent / path
+            root = self._storage_root()
+            path = (root / path.name) if root != Path(__file__).resolve().parent.parent else (root / path)
         path.parent.mkdir(parents=True, exist_ok=True)
         return path
 
     def resolved_sqlite_path(self) -> Path:
         path = Path(self.sqlite_path)
         if not path.is_absolute():
-            path = Path(__file__).resolve().parent.parent / path
+            root = self._storage_root()
+            path = (root / path.name) if root != Path(__file__).resolve().parent.parent else (root / path)
         path.parent.mkdir(parents=True, exist_ok=True)
         return path
 

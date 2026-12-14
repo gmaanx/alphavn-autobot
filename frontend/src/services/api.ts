@@ -16,11 +16,14 @@ import type {
   OrderSide,
   PortfolioSummary,
   PositionExitAdvice,
+  ProfileUpdatePayload,
+  ReleaseUpdateCheck,
   ReplayStatus,
   RiskConfigState,
   RiskProfileCode,
   ScannerOpportunity,
   SymbolMeta,
+  SystemProfileEnvelope,
   TradeProposal,
 } from "../types/terminal";
 
@@ -361,4 +364,33 @@ export const terminalApi = {
 
   getAuditLogs: (limit = 60) =>
     requestJson<{ logs: AuditLogEntry[] }>(`/api/audit-logs?limit=${limit}`),
+
+  getSystemProfile: (navVnd?: number) => {
+    const query = navVnd !== undefined && navVnd > 0 ? `?nav_vnd=${encodeURIComponent(String(navVnd))}` : "";
+    return requestJson<SystemProfileEnvelope>(`/api/system/profile${query}`);
+  },
+
+  updateSystemProfile: (payload: ProfileUpdatePayload) =>
+    requestJson<SystemProfileEnvelope>("/api/system/profile", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  testServiceConnection: (payload: {
+    target: "dnse" | "ai" | "ntfy";
+    dnse_api_key?: string;
+    dnse_api_secret?: string;
+    dnse_account_no?: string;
+    gemini_api_key?: string;
+    groq_api_key?: string;
+    ntfy_topic_url?: string;
+  }) =>
+    requestJson<{ ok: boolean; target: string; message: string }>("/api/system/test-connection", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  checkReleaseUpdate: () => requestJson<ReleaseUpdateCheck>("/api/system/check-update"),
+
+  exportDiagnostics: () => requestJson<Record<string, unknown>>("/api/system/export-diagnostics"),
 };
