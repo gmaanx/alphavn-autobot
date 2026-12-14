@@ -61,7 +61,7 @@ export function DonutRingGauge({
             cy={center}
             r={radius}
             fill="none"
-            stroke="#eceef2"
+            stroke="rgb(var(--hairline))"
             strokeWidth={strokeWidth}
           />
           {total > 0
@@ -111,7 +111,7 @@ export function DonutRingGauge({
                 onMouseEnter={() => setHoveredId(seg.id)}
                 onMouseLeave={() => setHoveredId(null)}
                 className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2 py-1 transition-colors ${
-                  isActive ? "bg-[#f2f4f7]" : "hover:bg-[#f7f8fa]"
+                  isActive ? "bg-elevated" : "hover:bg-elevated"
                 }`}
               >
                 <span className="flex min-w-0 items-center gap-2">

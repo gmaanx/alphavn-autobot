@@ -22,6 +22,7 @@ import type {
   RiskConfigState,
 } from "../types/terminal";
 import { formatInt, formatPct, formatVnd } from "../utils/format";
+import { WaterButton } from "./ui/WaterButton";
 
 interface ExecutionRiskWorkspaceProps {
   brokerMode: BrokerMode;
@@ -88,12 +89,14 @@ export function ExecutionRiskWorkspace({
         </h1>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-full border border-hairline bg-white p-0.5">
+          <div className="flex rounded-full border border-hairline bg-panel p-0.5">
             <button
               type="button"
               onClick={() => onSwitchBrokerMode("DNSE_LIGHTSPEED_V2")}
               className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-                isLiveMode ? "bg-[#0d0e10] text-white" : "text-muted hover:text-ink"
+                isLiveMode
+                  ? "bg-[var(--lumin-black)] text-[var(--lumin-black-fg)]"
+                  : "text-muted hover:text-ink"
               }`}
             >
               Live DNSE
@@ -102,7 +105,9 @@ export function ExecutionRiskWorkspace({
               type="button"
               onClick={() => onSwitchBrokerMode("PAPER")}
               className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-                !isLiveMode ? "bg-[#0d0e10] text-white" : "text-muted hover:text-ink"
+                !isLiveMode
+                  ? "bg-[var(--lumin-black)] text-[var(--lumin-black-fg)]"
+                  : "text-muted hover:text-ink"
               }`}
             >
               Paper
@@ -110,26 +115,26 @@ export function ExecutionRiskWorkspace({
           </div>
 
           {isLiveMode ? (
-            <button
-              type="button"
+            <WaterButton
+              tone="lime"
               onClick={onRefreshLiveAccount}
-              className="lumin-pill-lime"
+              className="px-4 py-2 text-xs"
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Sync DNSE</span>
-            </button>
+            </WaterButton>
           ) : null}
         </div>
       </div>
 
       <section className="grid grid-cols-2 gap-3.5 lg:grid-cols-5">
         <div className="lumin-dark-card p-5">
-          <div className="text-xs text-[#9ca3af]">Net Asset Value</div>
-          <div className="mt-2 font-mono text-xl font-bold text-white tabular-nums">
+          <div className="text-xs text-[#9aa59f]">Net Asset Value</div>
+          <div className="mt-2 font-mono text-xl font-bold text-[#f2f5f3] tabular-nums">
             {portfolio ? `${formatVnd(portfolio.nav_vnd)} ₫` : "—"}
           </div>
           {isLiveMode && dnseStatus?.account_no ? (
-            <div className="mt-1 font-mono text-[10px] text-[#cefa26]">
+            <div className="mt-1 font-mono text-[10px] text-[var(--lumin-lime)]">
               {dnseStatus.account_no} · 0% Margin
             </div>
           ) : null}
@@ -237,10 +242,10 @@ export function ExecutionRiskWorkspace({
                               h.sellable_qty < 100,
                             )
                           }
-                          className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${
+                          className={`rounded-full px-2.5 py-1 text-[10px] font-semibold transition-colors ${
                             h.sellable_qty > 0
-                              ? "bg-rose-50 text-loss hover:bg-rose-100"
-                              : "bg-amber-50 text-warn"
+                              ? "bg-loss/15 text-loss hover:bg-loss/25"
+                              : "bg-warn/15 text-warn"
                           }`}
                         >
                           {h.sellable_qty > 0 ? `Sell ${h.sellable_qty}` : "T+2.5 Locked"}
@@ -255,7 +260,7 @@ export function ExecutionRiskWorkspace({
                                 h.active_stop_loss_vnd ?? Math.round(h.market_price_vnd * 0.94),
                               )
                             }
-                            className="rounded-full bg-[#0d0e10] px-2.5 py-1 text-[10px] font-semibold text-[#cefa26]"
+                            className="rounded-full bg-[#151817] px-2.5 py-1 text-[10px] font-semibold text-[var(--lumin-lime)] ring-1 ring-white/10"
                           >
                             Arm Stop
                           </button>
@@ -280,7 +285,7 @@ export function ExecutionRiskWorkspace({
           <h3 className="text-base font-semibold text-ink">Risk &amp; Controls</h3>
 
           <div className="space-y-3 text-xs">
-            <div className="grid grid-cols-2 rounded-full bg-[#f5f6f8] p-1">
+            <div className="grid grid-cols-2 rounded-full bg-elevated p-1">
               {(["SEMI_AUTO", "FULL_AUTO"] as ExecutionMode[]).map((mode) => {
                 const active = riskConfig?.execution_mode === mode;
                 return (
@@ -289,7 +294,9 @@ export function ExecutionRiskWorkspace({
                     type="button"
                     onClick={() => onUpdateRisk({ execution_mode: mode })}
                     className={`rounded-full py-1.5 text-xs font-semibold transition-colors ${
-                      active ? "bg-[#0d0e10] text-white" : "text-muted hover:text-ink"
+                      active
+                        ? "bg-[var(--lumin-black)] text-[var(--lumin-black-fg)]"
+                        : "text-muted hover:text-ink"
                     }`}
                   >
                     {mode === "SEMI_AUTO" ? "Semi-Auto" : "Full Auto"}
@@ -298,7 +305,7 @@ export function ExecutionRiskWorkspace({
               })}
             </div>
 
-            <label className="flex cursor-pointer items-center justify-between rounded-2xl bg-[#f5f6f8] px-3.5 py-2.5">
+            <label className="flex cursor-pointer items-center justify-between rounded-2xl bg-elevated px-3.5 py-2.5">
               <span className="text-ink">Allow odd-lot orders</span>
               <input
                 type="checkbox"
@@ -307,7 +314,7 @@ export function ExecutionRiskWorkspace({
               />
             </label>
 
-            <label className="flex cursor-pointer items-center justify-between rounded-2xl bg-[#f5f6f8] px-3.5 py-2.5">
+            <label className="flex cursor-pointer items-center justify-between rounded-2xl bg-elevated px-3.5 py-2.5">
               <span className="text-ink">AI news veto blocks buys</span>
               <input
                 type="checkbox"
@@ -318,7 +325,7 @@ export function ExecutionRiskWorkspace({
               />
             </label>
 
-            <label className="flex cursor-pointer items-center justify-between rounded-2xl bg-[#f5f6f8] px-3.5 py-2.5">
+            <label className="flex cursor-pointer items-center justify-between rounded-2xl bg-elevated px-3.5 py-2.5">
               <span className="text-ink">Allow ATO / ATC automation</span>
               <input
                 type="checkbox"
@@ -337,7 +344,7 @@ export function ExecutionRiskWorkspace({
                   type="text"
                   value={replaySym}
                   onChange={(e) => setReplaySym(e.target.value.toUpperCase())}
-                  className="w-16 rounded-full border border-hairline bg-[#f5f6f8] px-2.5 py-1.5 font-mono text-xs text-ink"
+                  className="w-16 rounded-full border border-hairline bg-elevated px-2.5 py-1.5 font-mono text-xs text-ink"
                 />
                 <select
                   aria-label="Replay timeframe"
@@ -348,16 +355,16 @@ export function ExecutionRiskWorkspace({
                   <option value="1D">1D</option>
                   <option value="15m">15m</option>
                 </select>
-                <button
-                  type="button"
+                <WaterButton
+                  tone="lime"
                   onClick={() =>
                     onReplayControl("start", { symbol: replaySym, timeframe: replayTf })
                   }
-                  className="lumin-pill-lime py-1.5 text-[11px]"
+                  className="px-3.5 py-1.5 text-[11px]"
                 >
                   <Play className="h-3 w-3" aria-hidden="true" />
                   <span>Run</span>
-                </button>
+                </WaterButton>
                 <button
                   type="button"
                   onClick={() => onReplayControl("pause")}
@@ -396,51 +403,47 @@ export function ExecutionRiskWorkspace({
                   placeholder="https://ntfy.sh/your-topic"
                   value={topicDraft}
                   onChange={(e) => setTopicDraft(e.target.value)}
-                  className="min-w-0 flex-1 rounded-full border border-hairline bg-[#f5f6f8] px-3 py-1.5 font-mono text-xs text-ink"
+                  className="min-w-0 flex-1 rounded-full border border-hairline bg-elevated px-3 py-1.5 font-mono text-xs text-ink"
                 />
-                <button
-                  type="button"
+                <WaterButton
+                  tone="ghost"
                   onClick={() => onTestNtfy(topicDraft)}
-                  className="lumin-pill-ghost py-1.5 text-[11px]"
+                  className="px-3.5 py-1.5 text-[11px]"
                 >
                   <Bell className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Test</span>
-                </button>
+                </WaterButton>
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-2 border-t border-hairline pt-3">
-              <button
-                type="button"
+              <WaterButton
+                tone={killActive ? "lime" : "danger"}
                 onClick={onOpenKillDialog}
-                className={`flex items-center justify-center gap-1.5 rounded-full py-2 text-xs font-semibold ${
-                  killActive
-                    ? "bg-[#0d0e10] text-[#cefa26]"
-                    : "bg-rose-50 text-loss hover:bg-rose-100"
-                }`}
+                className="w-full py-2 text-xs"
               >
                 <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{killActive ? "Unlock" : "Kill Switch"}</span>
-              </button>
+              </WaterButton>
 
               {!isLiveMode ? (
-                <button
-                  type="button"
+                <WaterButton
+                  tone="ghost"
                   onClick={onOpenResetDialog}
-                  className="lumin-pill-ghost py-2"
+                  className="w-full py-2 text-xs"
                 >
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Reset Paper</span>
-                </button>
+                </WaterButton>
               ) : (
-                <button
-                  type="button"
+                <WaterButton
+                  tone="ghost"
                   onClick={onRefreshLiveAccount}
-                  className="lumin-pill-ghost py-2"
+                  className="w-full py-2 text-xs"
                 >
                   <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Refresh</span>
-                </button>
+                </WaterButton>
               )}
             </div>
           </div>
@@ -496,7 +499,7 @@ export function ExecutionRiskWorkspace({
                         <button
                           type="button"
                           onClick={() => onCancelStopOrder(st.order_id)}
-                          className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[10px] text-loss hover:bg-rose-100"
+                          className="inline-flex items-center gap-1 rounded-full bg-loss/15 px-2.5 py-0.5 text-[10px] text-loss hover:bg-loss/25"
                         >
                           <Trash2 className="h-3 w-3" aria-hidden="true" />
                           <span>Cancel</span>
@@ -574,7 +577,7 @@ export function ExecutionRiskWorkspace({
                           type="button"
                           onClick={() => onCancelLiveOrder(ord.order_id)}
                           aria-label={`Cancel order ${ord.order_id}`}
-                          className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[10px] text-loss"
+                          className="inline-flex items-center gap-1 rounded-full bg-loss/15 px-2.5 py-0.5 text-[10px] text-loss hover:bg-loss/25"
                         >
                           <Trash2 className="h-3 w-3" aria-hidden="true" />
                           <span>Cancel</span>

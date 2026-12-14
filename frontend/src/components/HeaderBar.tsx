@@ -1,4 +1,4 @@
-import { ShieldAlert, ShieldCheck } from "lucide-react";
+import { Moon, ShieldAlert, ShieldCheck, Sun } from "lucide-react";
 import type {
   BrokerMode,
   DNSEConnectionStatus,
@@ -7,6 +7,7 @@ import type {
   ReplayStatus,
   WorkspaceId,
 } from "../types/terminal";
+import { useThemeMode } from "../utils/theme";
 
 interface HeaderBarProps {
   activeWorkspace: WorkspaceId;
@@ -41,15 +42,17 @@ export function HeaderBar({
   onSwitchBrokerMode,
   onOpenKillDialog,
 }: HeaderBarProps) {
+  const { theme, toggleTheme } = useThemeMode();
   const killActive = portfolio?.kill_switch_active ?? false;
   const inReplay = Boolean(replay && (replay.running || replay.paused));
   const isLiveMode = brokerMode === "DNSE_LIGHTSPEED_V2" && !inReplay;
-  const initials = (dnseStatus?.investor_name ?? "GM")
-    .split(" ")
-    .filter(Boolean)
-    .slice(-2)
-    .map((w) => w[0]?.toUpperCase() ?? "")
-    .join("") || "AV";
+  const initials =
+    (dnseStatus?.investor_name ?? "GM")
+      .split(" ")
+      .filter(Boolean)
+      .slice(-2)
+      .map((w) => w[0]?.toUpperCase() ?? "")
+      .join("") || "AV";
 
   return (
     <header className="lumin-navbar">
@@ -70,20 +73,21 @@ export function HeaderBar({
             aria-hidden="true"
             className="flex-none"
           >
-            <rect width="24" height="24" rx="12" fill="#0d0e10" />
+            <rect
+              width="24"
+              height="24"
+              rx="12"
+              fill={theme === "dark" ? "#b8d463" : "#151817"}
+            />
             <path
               d="M12 4.5C12.7 9.1 14.9 11.3 19.5 12C14.9 12.7 12.7 14.9 12 19.5C11.3 14.9 9.1 12.7 4.5 12C9.1 11.3 11.3 9.1 12 4.5Z"
-              fill="#cefa26"
+              fill={theme === "dark" ? "#0f1509" : "#c8de76"}
             />
           </svg>
           <span>alphavn</span>
         </a>
 
-        <nav
-          role="tablist"
-          aria-label="Workspace navigation"
-          className="lumin-nav-links"
-        >
+        <nav role="tablist" aria-label="Workspace navigation" className="lumin-nav-links">
           {WORKSPACE_TABS.map((tab) => {
             const isSelected = activeWorkspace === tab.id;
             return (
@@ -98,7 +102,7 @@ export function HeaderBar({
               >
                 <span>{tab.label}</span>
                 {tab.id === "execution" && pendingProposalsCount > 0 ? (
-                  <span className="rounded-full bg-[#cefa26] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#0d0e10]">
+                  <span className="rounded-full bg-[var(--lumin-lime)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--lumin-lime-ink)]">
                     {pendingProposalsCount}
                   </span>
                 ) : null}
@@ -129,6 +133,21 @@ export function HeaderBar({
 
           <button
             type="button"
+            id="theme-toggle-btn"
+            onClick={toggleTheme}
+            aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+            title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+            className="lumin-icon-btn"
+          >
+            {theme === "dark" ? (
+              <Sun className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <Moon className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenKillDialog}
             aria-label={killActive ? "Unlock trading" : "Emergency stop"}
             title={killActive ? "Emergency stop armed — click to unlock" : "Emergency stop"}
@@ -150,7 +169,7 @@ export function HeaderBar({
                 ? `Account ${dnseStatus.account_no} · 0% Margin`
                 : "Account & Orders"
             }
-            className="inline-grid h-9 w-9 flex-none place-items-center rounded-full bg-[#0d0e10] font-mono text-xs font-bold text-white transition-transform hover:scale-105"
+            className="inline-grid h-9 w-9 flex-none place-items-center rounded-full bg-[var(--lumin-black)] font-mono text-xs font-bold text-white transition-transform hover:scale-105"
           >
             {initials}
           </button>

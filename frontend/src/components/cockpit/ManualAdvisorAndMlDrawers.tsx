@@ -12,6 +12,7 @@ import type {
 } from "../../types/terminal";
 import { formatCompactVnd, formatInt, formatPct, formatVnd } from "../../utils/format";
 import { LuminSelect } from "../ui/LuminSelect";
+import { WaterButton } from "../ui/WaterButton";
 
 interface ManualAdvisorAndMlDrawersProps {
   plan: BeginnerAutopilotPlan | null;
@@ -105,7 +106,7 @@ export function ManualAdvisorAndMlDrawers({
                 step={100}
                 value={checkBuyPx}
                 onChange={(e) => setCheckBuyPx(Number(e.target.value))}
-                className="w-full rounded-full border border-hairline bg-[#f5f6f8] px-3 py-2 font-mono text-xs text-ink tabular-nums"
+                className="w-full rounded-full border border-hairline bg-elevated px-3 py-2 font-mono text-xs text-ink tabular-nums"
               />
             </div>
             <div>
@@ -118,7 +119,7 @@ export function ManualAdvisorAndMlDrawers({
                 min={1}
                 value={checkQty}
                 onChange={(e) => setCheckQty(Number(e.target.value))}
-                className="w-full rounded-full border border-hairline bg-[#f5f6f8] px-3 py-2 font-mono text-xs text-ink tabular-nums"
+                className="w-full rounded-full border border-hairline bg-elevated px-3 py-2 font-mono text-xs text-ink tabular-nums"
               />
             </div>
             <div>
@@ -131,23 +132,23 @@ export function ManualAdvisorAndMlDrawers({
                 min={0}
                 value={checkDays}
                 onChange={(e) => setCheckDays(Number(e.target.value))}
-                className="w-full rounded-full border border-hairline bg-[#f5f6f8] px-3 py-2 font-mono text-xs text-ink tabular-nums"
+                className="w-full rounded-full border border-hairline bg-elevated px-3 py-2 font-mono text-xs text-ink tabular-nums"
               />
             </div>
             <div className="col-span-2 flex items-end sm:col-span-1">
-              <button
-                type="button"
+              <WaterButton
+                tone="black"
                 disabled={exitLoading}
                 onClick={() => onCheckManualSell(checkSym, checkBuyPx, checkQty, checkDays)}
-                className="lumin-pill-black w-full py-2"
+                className="w-full py-2 text-xs"
               >
                 {exitLoading ? "…" : "Evaluate"}
-              </button>
+              </WaterButton>
             </div>
           </div>
 
           {manualExitAdvice ? (
-            <div className="rounded-2xl bg-[#f5f6f8] p-3.5">
+            <div className="rounded-2xl bg-elevated p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <strong className="text-ink">{manualExitAdvice.action_code.replace(/_/g, " ")}</strong>
                 <span className="font-mono text-muted tabular-nums">
@@ -175,7 +176,7 @@ export function ManualAdvisorAndMlDrawers({
 
           <div className="space-y-4 p-4 text-xs">
             {futuresSignal ? (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#f5f6f8] p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-elevated p-3.5">
                 <div className="font-mono tabular-nums">
                   <div className="font-sans text-xs font-semibold text-ink">
                     {futuresSignal.continuous_symbol} ({futuresSignal.krx_order_symbol})
@@ -187,15 +188,15 @@ export function ManualAdvisorAndMlDrawers({
                     {futuresSignal.backtest_5d.win_rate_pct.toFixed(1)}%
                   </div>
                 </div>
-                <button
-                  type="button"
+                <WaterButton
+                  tone="ghost"
                   disabled={futuresLoading}
                   onClick={() => void loadFuturesSignal(true)}
-                  className="lumin-pill-ghost py-1.5 text-[11px]"
+                  className="px-3.5 py-1.5 text-[11px]"
                 >
                   <RefreshCw className="h-3 w-3" aria-hidden="true" />
                   <span>Refresh</span>
-                </button>
+                </WaterButton>
               </div>
             ) : null}
 

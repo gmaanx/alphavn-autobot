@@ -1,6 +1,7 @@
 import { RefreshCw } from "lucide-react";
 import type { ScannerOpportunity } from "../types/terminal";
 import { formatPct, formatVnd } from "../utils/format";
+import { WaterButton } from "./ui/WaterButton";
 
 interface OpportunityScannerProps {
   opportunities: ScannerOpportunity[];
@@ -33,21 +34,23 @@ export function OpportunityScanner({
     <section className="lumin-card flex flex-col overflow-hidden">
       <div className="flex items-center justify-between gap-3 border-b border-hairline px-5 py-4">
         <h2 className="text-base font-semibold text-ink">
-          Market Screener <span className="font-mono text-xs font-normal text-muted">({opportunities.length})</span>
+          Market Screener{" "}
+          <span className="font-mono text-xs font-normal text-muted">({opportunities.length})</span>
         </h2>
-        <button
+        <WaterButton
           type="button"
+          tone="ghost"
           onClick={onRefresh}
           disabled={loading}
           aria-label="Refresh screener"
-          className="lumin-pill-ghost py-1.5 text-xs disabled:opacity-50"
+          className="py-1.5 text-xs disabled:opacity-50"
         >
           <RefreshCw
             className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
             aria-hidden="true"
           />
           <span>Refresh</span>
-        </button>
+        </WaterButton>
       </div>
 
       <div
@@ -91,8 +94,8 @@ export function OpportunityScanner({
                       <span
                         className={`inline-grid h-5 w-5 flex-none place-items-center rounded-full text-[10px] font-bold ${
                           isTopHighlight
-                            ? "bg-[#cefa26] text-[#0d0e10]"
-                            : "bg-[#f2f4f7] text-muted"
+                            ? "bg-[var(--lumin-lime)] text-[var(--lumin-lime-ink)]"
+                            : "bg-elevated text-muted"
                         }`}
                       >
                         {idx + 1}
@@ -134,17 +137,17 @@ export function OpportunityScanner({
                     <div className="flex items-center gap-2">
                       <div
                         className={`h-1.5 w-16 overflow-hidden rounded-full ${
-                          isTopHighlight ? "bg-white/20" : "bg-[#e5e7eb]"
+                          isTopHighlight ? "bg-white/20" : "bg-elevated"
                         }`}
                       >
                         <div
                           className={`h-full rounded-full ${
                             isTopHighlight
-                              ? "bg-[#cefa26]"
+                              ? "bg-[var(--lumin-lime)]"
                               : item.conviction_score >= 70
-                                ? "bg-[#0d0e10]"
+                                ? "bg-ink"
                                 : item.conviction_score >= 55
-                                  ? "bg-amber-500"
+                                  ? "bg-warn"
                                   : "bg-subtle"
                           }`}
                           style={{
@@ -171,12 +174,12 @@ export function OpportunityScanner({
                     <span
                       className={`inline-block rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold ${
                         isTopHighlight
-                          ? "bg-[#cefa26] text-[#0d0e10]"
+                          ? "bg-[var(--lumin-lime)] text-[var(--lumin-lime-ink)]"
                           : item.action === "BUY"
-                            ? "bg-emerald-50 text-gain"
+                            ? "bg-gain/15 text-gain"
                             : item.action === "HOLD"
-                              ? "bg-[#f3f4f6] text-muted"
-                              : "bg-rose-50 text-loss"
+                              ? "bg-elevated text-muted"
+                              : "bg-loss/15 text-loss"
                       }`}
                     >
                       {actionLabelEn(item.action)}
@@ -189,10 +192,10 @@ export function OpportunityScanner({
                           isTopHighlight
                             ? "bg-white/15 text-white"
                             : aiDecision === "APPROVE"
-                              ? "bg-[#0d0e10] text-[#cefa26]"
+                              ? "bg-[var(--lumin-black)] text-[var(--lumin-lime)]"
                               : aiDecision === "VETO"
-                                ? "bg-rose-50 text-loss"
-                                : "bg-amber-50 text-warn"
+                                ? "bg-loss/15 text-loss"
+                                : "bg-warn/15 text-warn"
                         }`}
                       >
                         {aiDecisionLabelEn(aiDecision)}

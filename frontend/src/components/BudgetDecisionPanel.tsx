@@ -2,6 +2,7 @@ import type { FinalOrderDecision, RiskProfileCode } from "../types/terminal";
 import { formatCompactVnd, formatInt, formatVnd } from "../utils/format";
 import { DonutRingGauge } from "./ui/BotanicalViz";
 import { LuminSelect } from "./ui/LuminSelect";
+import { WaterButton } from "./ui/WaterButton";
 
 interface BudgetDecisionPanelProps {
   budgetVnd: number;
@@ -85,26 +86,23 @@ export function BudgetDecisionPanel({
               onChange={(e) =>
                 onChangeBudget(Math.max(10_000, Number(e.target.value) || 500_000))
               }
-              className="min-w-0 flex-1 rounded-full border border-hairline bg-[#f5f6f8] px-4 py-2 font-mono text-sm font-bold text-ink tabular-nums"
+              className="min-w-0 flex-1 rounded-full border border-hairline bg-elevated px-4 py-2 font-mono text-sm font-bold text-ink tabular-nums"
             />
             {isLiveMode ? (
               paperCashVnd !== null && paperCashVnd >= 10_000 ? (
-                <button
+                <WaterButton
                   type="button"
+                  tone="ghost"
                   onClick={() => onChangeBudget(Math.floor(paperCashVnd))}
-                  className="lumin-pill-ghost text-[11px]"
+                  className="text-[11px]"
                 >
                   Use Cash ({formatCompactVnd(paperCashVnd)})
-                </button>
+                </WaterButton>
               ) : null
             ) : (
-              <button
-                type="button"
-                onClick={onSyncPaperWallet}
-                className="lumin-pill-ghost text-[11px]"
-              >
+              <WaterButton type="button" tone="ghost" onClick={onSyncPaperWallet} className="text-[11px]">
                 Reset Paper = {formatCompactVnd(budgetVnd)}
-              </button>
+              </WaterButton>
             )}
           </div>
 
@@ -118,8 +116,8 @@ export function BudgetDecisionPanel({
                   onClick={() => onChangeBudget(preset.value)}
                   className={`rounded-full px-3 py-1 font-mono text-[11px] font-semibold transition-colors ${
                     active
-                      ? "bg-[#0d0e10] text-white"
-                      : "bg-[#f5f6f8] text-muted hover:text-ink"
+                      ? "bg-[var(--lumin-black)] text-white"
+                      : "bg-elevated text-muted hover:text-ink"
                   }`}
                 >
                   {preset.label}
@@ -136,7 +134,7 @@ export function BudgetDecisionPanel({
               onChange={(v) => onChangeRiskProfile(v as RiskProfileCode)}
               className="w-40"
             />
-            <label className="flex cursor-pointer items-center gap-2 rounded-full border border-hairline bg-white px-3.5 py-2 text-xs font-medium text-ink">
+            <label className="flex cursor-pointer items-center gap-2 rounded-full border border-hairline bg-panel px-3.5 py-2 text-xs font-medium text-ink">
               <input
                 type="checkbox"
                 checked={allowOddLot}
@@ -153,19 +151,17 @@ export function BudgetDecisionPanel({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-sm font-bold text-ink">
-                      {decision.symbol}
-                    </span>
-                    <span className="rounded-full bg-[#f5f6f8] px-2.5 py-0.5 font-mono text-[10px] font-semibold text-muted">
+                    <span className="font-mono text-sm font-bold text-ink">{decision.symbol}</span>
+                    <span className="rounded-full bg-elevated px-2.5 py-0.5 font-mono text-[10px] font-semibold text-muted">
                       #{decision.symbol_rank}/{decision.universe_size} · {decision.exchange}
                     </span>
                     <span
                       className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold ${
                         isBuy
-                          ? "bg-[#cefa26] text-[#0d0e10]"
+                          ? "bg-[var(--lumin-lime)] text-[var(--lumin-lime-ink)]"
                           : isWait
-                            ? "bg-amber-100 text-amber-800"
-                            : "bg-rose-100 text-rose-700"
+                            ? "bg-warn/15 text-warn"
+                            : "bg-loss/15 text-loss"
                       }`}
                     >
                       {verdictLabelEn(verdictCode)}
@@ -184,7 +180,7 @@ export function BudgetDecisionPanel({
                       id: "master",
                       label: "Score",
                       value: Math.min(100, Math.max(0, decision.master_score)),
-                      color: isBuy ? "#0d0e10" : isWait ? "#d97706" : "#d92d20",
+                      color: isBuy ? "#52bd78" : isWait ? "#c48424" : "#c63e37",
                     },
                   ]}
                   centerValue={decision.master_score.toFixed(0)}
@@ -196,7 +192,7 @@ export function BudgetDecisionPanel({
               </div>
 
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                <div className="rounded-2xl bg-[#f5f6f8] p-3">
+                <div className="rounded-2xl bg-elevated p-3">
                   <div className="text-[11px] text-muted">Quantity</div>
                   <div className="mt-1 font-mono text-sm font-bold text-ink tabular-nums">
                     {decision.should_place_order
@@ -204,21 +200,21 @@ export function BudgetDecisionPanel({
                       : "0 sh"}
                   </div>
                 </div>
-                <div className="rounded-2xl bg-[#f5f6f8] p-3">
+                <div className="rounded-2xl bg-elevated p-3">
                   <div className="text-[11px] text-muted">Limit Entry</div>
                   <div className="mt-1 font-mono text-sm font-bold text-ink tabular-nums">
                     {formatVnd(decision.recommended_entry_vnd)} ₫
                   </div>
                 </div>
-                <div className="rounded-2xl bg-[#f5f6f8] p-3">
+                <div className="rounded-2xl bg-elevated p-3">
                   <div className="text-[11px] text-muted">Stop Loss</div>
                   <div className="mt-1 font-mono text-sm font-bold text-loss tabular-nums">
                     {formatVnd(decision.stop_loss_vnd)} ₫
                   </div>
                 </div>
-                <div className="rounded-2xl bg-[#0d0e10] p-3 text-white">
-                  <div className="text-[11px] text-[#9ca3af]">Take Profit</div>
-                  <div className="mt-1 font-mono text-sm font-bold text-[#cefa26] tabular-nums">
+                <div className="rounded-2xl bg-[#181d1b] p-3 text-white">
+                  <div className="text-[11px] text-[#9aa59f]">Take Profit</div>
+                  <div className="mt-1 font-mono text-sm font-bold text-[var(--lumin-lime)] tabular-nums">
                     {formatVnd(decision.take_profit_vnd)} ₫
                   </div>
                 </div>
@@ -232,25 +228,25 @@ export function BudgetDecisionPanel({
                 </span>
 
                 {decision.should_place_order && decision.recommended_shares > 0 ? (
-                  <button
+                  <WaterButton
                     type="button"
+                    tone="lime"
                     onClick={() => onExecuteRecommendedOrder(decision.recommended_shares)}
                     disabled={loading}
-                    className="lumin-pill-lime"
                   >
                     {isLiveMode
                       ? `Buy ${decision.recommended_shares} ${decision.symbol} (Live)`
                       : `Buy ${decision.recommended_shares} ${decision.symbol} (Paper)`}
-                  </button>
+                  </WaterButton>
                 ) : decision.preview_shares_if_triggered > 0 ? (
-                  <button
+                  <WaterButton
                     type="button"
+                    tone="ghost"
                     onClick={() => onExecuteRecommendedOrder(decision.preview_shares_if_triggered)}
                     disabled={loading}
-                    className="lumin-pill-ghost"
                   >
                     Stage {decision.preview_shares_if_triggered} {decision.symbol}
-                  </button>
+                  </WaterButton>
                 ) : null}
               </div>
             </>

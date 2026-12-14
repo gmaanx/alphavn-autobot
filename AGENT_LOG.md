@@ -86,3 +86,9 @@
   - Replaced native OS `<select>` dropdowns with a custom searchable [LuminSelect.tsx](file:///d:/makemoney/entradex/frontend/src/components/ui/LuminSelect.tsx) combobox and added CSS `appearance: base-select` branded picker styling in [index.css](file:///d:/makemoney/entradex/frontend/src/index.css).
   - Converted 100% of frontend labels, modals, notifications, formatters (`en-US`), charts, tables, and drawers across all 4 workspaces to concise English and removed 3 obsolete cockpit components.
 - **Verification:** `npm run build` (`4.41s`), `pytest tests/test_no_comments.py` (`2 passed`), live Playwright verification at `1440x920` desktop and `390x844` mobile.
+
+### v28.5 — Toned-Down Palette, KnapSpot Rising-Water Hover & Light/Dark Theme Toggle (`2026-12-14`)
+- **Muted Palette (Light & Dark):** Replaced glare-prone `#cefa26` acid lime with architectural soft sage-lime (`#c8de76` Light / `#b8d463` Dark), warm stone light canvas (`#f2f3f1`), and calm obsidian dark canvas (`#0d100f` / `#151918`).
+- **KnapSpot Rising-Water Button Physics:** Added `frontend/src/components/ui/WaterButton.tsx` implementing the 4-harmonic organic rising-water dual-layer inversion effect (mouse-entry slosh tilt, wall curl, SVG `<clipPath>` text/icon inversion at the liquid edge, `1.25px` meniscus crest line, `prefers-reduced-motion` support) plus curved CSS rising-water transitions on pill, icon, and tab controls.
+- **Persistent Light/Dark Theme Toggle:** Added `frontend/src/utils/theme.ts`, FOUC-prevention script + `<meta name="color-scheme">` in `frontend/index.html`, `#theme-toggle-btn` (`Sun`/`Moon`) in `HeaderBar.tsx`, and live dark-theme synchronization in `CandlestickChart.tsx` and `QuantLabWorkspace.tsx`.
+- **Verification:** `npm run build` (`5.17s`), `pytest tests/test_no_comments.py` (`2 passed`), live Playwright verification across Light mode, KnapSpot water hover state, Dark Dashboard, Dark Markets candlestick chart, and Dark Orders.

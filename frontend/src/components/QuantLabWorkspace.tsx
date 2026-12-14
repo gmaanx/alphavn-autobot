@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ColorType, createChart, type IChartApi, type Time } from "lightweight-charts";
+import { ColorType, createChart, type IChartApi, type ISeriesApi, type Time } from "lightweight-charts";
 import { Play, Search } from "lucide-react";
 import type { BacktestConfigPayload, BacktestReport, EquityCurvePoint } from "../types/terminal";
 import { formatCompactVnd, formatInt, formatPct, formatVnd } from "../utils/format";
+import { useThemeMode } from "../utils/theme";
+import { WaterButton } from "./ui/WaterButton";
 
 interface QuantLabWorkspaceProps {
   report: BacktestReport | null;
@@ -16,9 +18,47 @@ const PRESET_BASKETS: Array<{ label: string; tickers: string[] }> = [
   { label: "Mid-Cap", tickers: ["SHB", "POW", "VIX", "VND", "HPG", "SSI"] },
 ];
 
+function backtestPalette(dark: boolean) {
+  return dark
+    ? {
+        bg: "#151918",
+        text: "#98a49e",
+        gridVert: "#1d2321",
+        gridHorz: "#232a27",
+        border: "#28302c",
+        stratLine: "#b8d463",
+        stratTop: "rgba(184, 212, 99, 0.34)",
+        stratBottom: "rgba(184, 212, 99, 0.02)",
+        benchLine: "#727e78",
+        ddLine: "#e87872",
+        ddTop: "rgba(232, 120, 114, 0.04)",
+        ddBottom: "rgba(232, 120, 114, 0.24)",
+      }
+    : {
+        bg: "#ffffff",
+        text: "#666e6a",
+        gridVert: "#f2f4f2",
+        gridHorz: "#ecefec",
+        border: "#e3e7e3",
+        stratLine: "#151817",
+        stratTop: "rgba(200, 222, 118, 0.42)",
+        stratBottom: "rgba(200, 222, 118, 0.03)",
+        benchLine: "#8e9691",
+        ddLine: "#c64640",
+        ddTop: "rgba(198, 70, 64, 0.04)",
+        ddBottom: "rgba(198, 70, 64, 0.20)",
+      };
+}
+
 function EquityAndDrawdownCharts({ curve }: { curve: EquityCurvePoint[] }) {
+  const { theme } = useThemeMode();
   const eqRef = useRef<HTMLDivElement | null>(null);
   const ddRef = useRef<HTMLDivElement | null>(null);
+  const eqChartRef = useRef<IChartApi | null>(null);
+  const ddChartRef = useRef<IChartApi | null>(null);
+  const stratSeriesRef = useRef<ISeriesApi<"Area"> | null>(null);
+  const benchSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const ddSeriesRef = useRef<ISeriesApi<"Area"> | null>(null);
 
   useEffect(() => {
     const eqEl = eqRef.current;
@@ -27,29 +67,31 @@ function EquityAndDrawdownCharts({ curve }: { curve: EquityCurvePoint[] }) {
       return;
     }
 
+    const pal = backtestPalette(document.documentElement.dataset.theme === "dark");
+
     const eqChart: IChartApi = createChart(eqEl, {
       width: eqEl.clientWidth,
       height: 260,
       layout: {
-        background: { type: ColorType.Solid, color: "#ffffff" },
-        textColor: "#6c7076",
+        background: { type: ColorType.Solid, color: pal.bg },
+        textColor: pal.text,
         fontFamily: "Geist, -apple-system, BlinkMacSystemFont, sans-serif",
         fontSize: 11,
       },
-      grid: { vertLines: { color: "#f3f4f6" }, horzLines: { color: "#eef0f3" } },
-      rightPriceScale: { borderColor: "#ebedf0" },
-      timeScale: { borderColor: "#ebedf0" },
+      grid: { vertLines: { color: pal.gridVert }, horzLines: { color: pal.gridHorz } },
+      rightPriceScale: { borderColor: pal.border },
+      timeScale: { borderColor: pal.border },
     });
 
     const stratSeries = eqChart.addAreaSeries({
-      lineColor: "#0d0e10",
-      topColor: "rgba(206, 250, 38, 0.45)",
-      bottomColor: "rgba(206, 250, 38, 0.02)",
+      lineColor: pal.stratLine,
+      topColor: pal.stratTop,
+      bottomColor: pal.stratBottom,
       lineWidth: 2,
       title: "AlphaVN",
     });
     const benchSeries = eqChart.addLineSeries({
-      color: "#9ca3af",
+      color: pal.benchLine,
       lineWidth: 1,
       title: "VN-Index",
     });
@@ -62,25 +104,31 @@ function EquityAndDrawdownCharts({ curve }: { curve: EquityCurvePoint[] }) {
       width: ddEl.clientWidth,
       height: 150,
       layout: {
-        background: { type: ColorType.Solid, color: "#ffffff" },
-        textColor: "#6c7076",
+        background: { type: ColorType.Solid, color: pal.bg },
+        textColor: pal.text,
         fontFamily: "Geist, -apple-system, BlinkMacSystemFont, sans-serif",
         fontSize: 11,
       },
-      grid: { vertLines: { color: "#f3f4f6" }, horzLines: { color: "#eef0f3" } },
-      rightPriceScale: { borderColor: "#ebedf0" },
-      timeScale: { borderColor: "#ebedf0" },
+      grid: { vertLines: { color: pal.gridVert }, horzLines: { color: pal.gridHorz } },
+      rightPriceScale: { borderColor: pal.border },
+      timeScale: { borderColor: pal.border },
     });
 
     const ddSeries = ddChart.addAreaSeries({
-      lineColor: "#d92d20",
-      topColor: "rgba(217, 45, 32, 0.04)",
-      bottomColor: "rgba(217, 45, 32, 0.22)",
+      lineColor: pal.ddLine,
+      topColor: pal.ddTop,
+      bottomColor: pal.ddBottom,
       lineWidth: 2,
       title: "Drawdown %",
     });
     ddSeries.setData(curve.map((pt) => ({ time: pt.date as Time, value: pt.drawdown_pct })));
     ddChart.timeScale().fitContent();
+
+    eqChartRef.current = eqChart;
+    ddChartRef.current = ddChart;
+    stratSeriesRef.current = stratSeries;
+    benchSeriesRef.current = benchSeries;
+    ddSeriesRef.current = ddSeries;
 
     const ro = new ResizeObserver(() => {
       if (eqEl.clientWidth > 0) {
@@ -96,8 +144,40 @@ function EquityAndDrawdownCharts({ curve }: { curve: EquityCurvePoint[] }) {
       ro.disconnect();
       eqChart.remove();
       ddChart.remove();
+      eqChartRef.current = null;
+      ddChartRef.current = null;
+      stratSeriesRef.current = null;
+      benchSeriesRef.current = null;
+      ddSeriesRef.current = null;
     };
   }, [curve]);
+
+  useEffect(() => {
+    const pal = backtestPalette(theme === "dark");
+    eqChartRef.current?.applyOptions({
+      layout: { background: { type: ColorType.Solid, color: pal.bg }, textColor: pal.text },
+      grid: { vertLines: { color: pal.gridVert }, horzLines: { color: pal.gridHorz } },
+      rightPriceScale: { borderColor: pal.border },
+      timeScale: { borderColor: pal.border },
+    });
+    stratSeriesRef.current?.applyOptions({
+      lineColor: pal.stratLine,
+      topColor: pal.stratTop,
+      bottomColor: pal.stratBottom,
+    });
+    benchSeriesRef.current?.applyOptions({ color: pal.benchLine });
+    ddChartRef.current?.applyOptions({
+      layout: { background: { type: ColorType.Solid, color: pal.bg }, textColor: pal.text },
+      grid: { vertLines: { color: pal.gridVert }, horzLines: { color: pal.gridHorz } },
+      rightPriceScale: { borderColor: pal.border },
+      timeScale: { borderColor: pal.border },
+    });
+    ddSeriesRef.current?.applyOptions({
+      lineColor: pal.ddLine,
+      topColor: pal.ddTop,
+      bottomColor: pal.ddBottom,
+    });
+  }, [theme]);
 
   return (
     <div className="space-y-5">
@@ -197,7 +277,7 @@ export function QuantLabWorkspace({ report, loading, onRunBacktest }: QuantLabWo
               type="text"
               value={symbolsInput}
               onChange={(e) => setSymbolsInput(e.target.value)}
-              className="mt-1.5 w-full rounded-full border border-hairline bg-[#f5f6f8] px-3.5 py-2 font-mono text-xs text-ink"
+              className="mt-1.5 w-full rounded-full border border-hairline bg-elevated px-3.5 py-2 font-mono text-xs text-ink"
             />
           </div>
 
@@ -211,7 +291,7 @@ export function QuantLabWorkspace({ report, loading, onRunBacktest }: QuantLabWo
               step={10_000_000}
               value={initialCapital}
               onChange={(e) => setInitialCapital(Number(e.target.value))}
-              className="mt-1.5 w-full rounded-full border border-hairline bg-[#f5f6f8] px-3.5 py-2 font-mono text-xs text-ink tabular-nums"
+              className="mt-1.5 w-full rounded-full border border-hairline bg-elevated px-3.5 py-2 font-mono text-xs text-ink tabular-nums"
             />
           </div>
 
@@ -227,7 +307,7 @@ export function QuantLabWorkspace({ report, loading, onRunBacktest }: QuantLabWo
                 max={400}
                 value={trainWindow}
                 onChange={(e) => setTrainWindow(Number(e.target.value))}
-                className="w-full rounded-full border border-hairline bg-[#f5f6f8] px-2.5 py-2 font-mono text-xs text-ink tabular-nums"
+                className="w-full rounded-full border border-hairline bg-elevated px-2.5 py-2 font-mono text-xs text-ink tabular-nums"
               />
               <input
                 aria-label="Test window bars"
@@ -236,7 +316,7 @@ export function QuantLabWorkspace({ report, loading, onRunBacktest }: QuantLabWo
                 max={180}
                 value={testWindow}
                 onChange={(e) => setTestWindow(Number(e.target.value))}
-                className="w-full rounded-full border border-hairline bg-[#f5f6f8] px-2.5 py-2 font-mono text-xs text-ink tabular-nums"
+                className="w-full rounded-full border border-hairline bg-elevated px-2.5 py-2 font-mono text-xs text-ink tabular-nums"
               />
             </div>
           </div>
@@ -252,7 +332,7 @@ export function QuantLabWorkspace({ report, loading, onRunBacktest }: QuantLabWo
               max={10}
               value={horizonBars}
               onChange={(e) => setHorizonBars(Math.min(10, Math.max(5, Number(e.target.value))))}
-              className="mt-1.5 w-full rounded-full border border-hairline bg-[#f5f6f8] px-3 py-2 font-mono text-xs text-ink tabular-nums"
+              className="mt-1.5 w-full rounded-full border border-hairline bg-elevated px-3 py-2 font-mono text-xs text-ink tabular-nums"
             />
           </div>
 
@@ -267,7 +347,7 @@ export function QuantLabWorkspace({ report, loading, onRunBacktest }: QuantLabWo
               max={90}
               value={convictionThreshold}
               onChange={(e) => setConvictionThreshold(Number(e.target.value))}
-              className="mt-1.5 w-full rounded-full border border-hairline bg-[#f5f6f8] px-3 py-2 font-mono text-xs text-ink tabular-nums"
+              className="mt-1.5 w-full rounded-full border border-hairline bg-elevated px-3 py-2 font-mono text-xs text-ink tabular-nums"
             />
           </div>
 
@@ -284,7 +364,7 @@ export function QuantLabWorkspace({ report, loading, onRunBacktest }: QuantLabWo
                 max={5}
                 value={riskPerTradePct}
                 onChange={(e) => setRiskPerTradePct(Number(e.target.value))}
-                className="w-full rounded-full border border-hairline bg-[#f5f6f8] px-2.5 py-2 font-mono text-xs text-ink tabular-nums"
+                className="w-full rounded-full border border-hairline bg-elevated px-2.5 py-2 font-mono text-xs text-ink tabular-nums"
               />
               <input
                 aria-label="Slippage bps"
@@ -293,21 +373,21 @@ export function QuantLabWorkspace({ report, loading, onRunBacktest }: QuantLabWo
                 max={50}
                 value={slippageBps}
                 onChange={(e) => setSlippageBps(Number(e.target.value))}
-                className="w-full rounded-full border border-hairline bg-[#f5f6f8] px-2.5 py-2 font-mono text-xs text-ink tabular-nums"
+                className="w-full rounded-full border border-hairline bg-elevated px-2.5 py-2 font-mono text-xs text-ink tabular-nums"
               />
             </div>
           </div>
 
           <div className="flex items-end">
-            <button
-              type="button"
+            <WaterButton
+              tone="black"
               onClick={handleTrigger}
               disabled={loading}
-              className="lumin-pill-black w-full py-2.5 disabled:opacity-50"
+              className="w-full py-2.5 text-xs"
             >
               <Play className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{loading ? "Running…" : "Run"}</span>
-            </button>
+            </WaterButton>
           </div>
         </div>
       </section>
@@ -346,7 +426,7 @@ export function QuantLabWorkspace({ report, loading, onRunBacktest }: QuantLabWo
                   Fees &amp; tax: {formatVnd(kpis.total_fees_and_tax_vnd)} ₫
                 </p>
               </div>
-              <div className="flex items-center gap-2 rounded-full border border-hairline bg-[#f5f6f8] px-3.5 py-1.5">
+              <div className="flex items-center gap-2 rounded-full border border-hairline bg-elevated px-3.5 py-1.5">
                 <Search className="h-3.5 w-3.5 text-subtle" aria-hidden="true" />
                 <input
                   type="search"

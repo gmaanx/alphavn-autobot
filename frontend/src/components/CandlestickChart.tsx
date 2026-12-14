@@ -10,6 +10,7 @@ import {
   type Time,
 } from "lightweight-charts";
 import type { ChartCandlePoint, ChartExecutionMarker } from "../types/terminal";
+import { useThemeMode } from "../utils/theme";
 
 interface CandlestickChartProps {
   candles: ChartCandlePoint[];
@@ -26,6 +27,7 @@ export function CandlestickChart({
   showAtrStop,
   showMarkers,
 }: CandlestickChartProps) {
+  const { theme } = useThemeMode();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -45,37 +47,37 @@ export function CandlestickChart({
       height: el.clientHeight || 420,
       layout: {
         background: { type: ColorType.Solid, color: "#ffffff" },
-        textColor: "#6c7076",
+        textColor: "#666d68",
         fontFamily: "Geist, -apple-system, BlinkMacSystemFont, sans-serif",
         fontSize: 11,
       },
       grid: {
-        vertLines: { color: "#f3f4f6" },
-        horzLines: { color: "#eef0f3" },
+        vertLines: { color: "#f1f3f0" },
+        horzLines: { color: "#ecefe9" },
       },
       crosshair: {
         mode: CrosshairMode.Normal,
-        vertLine: { color: "#0d0e10", width: 1, style: LineStyle.Dashed },
-        horzLine: { color: "#0d0e10", width: 1, style: LineStyle.Dashed },
+        vertLine: { color: "#666d68", width: 1, style: LineStyle.Dashed },
+        horzLine: { color: "#666d68", width: 1, style: LineStyle.Dashed },
       },
       rightPriceScale: {
-        borderColor: "#ebedf0",
+        borderColor: "#e5e7e3",
         scaleMargins: { top: 0.08, bottom: 0.22 },
       },
       timeScale: {
-        borderColor: "#ebedf0",
+        borderColor: "#e5e7e3",
         timeVisible: true,
         secondsVisible: false,
       },
     });
 
     const candleSeries = chart.addCandlestickSeries({
-      upColor: "#15803d",
-      downColor: "#d92d20",
-      borderUpColor: "#15803d",
-      borderDownColor: "#d92d20",
-      wickUpColor: "#15803d",
-      wickDownColor: "#d92d20",
+      upColor: "#1f7a43",
+      downColor: "#c63e37",
+      borderUpColor: "#1f7a43",
+      borderDownColor: "#c63e37",
+      wickUpColor: "#1f7a43",
+      wickDownColor: "#c63e37",
       priceFormat: { type: "price", precision: 0, minMove: 10 },
     });
 
@@ -88,21 +90,21 @@ export function CandlestickChart({
     });
 
     const ema20Series = chart.addLineSeries({
-      color: "#0d0e10",
+      color: "#2a332e",
       lineWidth: 2,
       priceLineVisible: false,
       lastValueVisible: false,
     });
 
     const ema50Series = chart.addLineSeries({
-      color: "#84cc16",
+      color: "#8ab042",
       lineWidth: 2,
       priceLineVisible: false,
       lastValueVisible: false,
     });
 
     const atrStopSeries = chart.addLineSeries({
-      color: "#d97706",
+      color: "#c48424",
       lineWidth: 1,
       lineStyle: LineStyle.Dashed,
       priceLineVisible: false,
@@ -135,6 +137,39 @@ export function CandlestickChart({
   }, []);
 
   useEffect(() => {
+    const chart = chartRef.current;
+    const candleSeries = candleSeriesRef.current;
+    const ema20Series = ema20SeriesRef.current;
+    const ema50Series = ema50SeriesRef.current;
+    if (!chart || !candleSeries || !ema20Series || !ema50Series) {
+      return;
+    }
+    const isDark = theme === "dark";
+    chart.applyOptions({
+      layout: {
+        background: { type: ColorType.Solid, color: isDark ? "#151918" : "#ffffff" },
+        textColor: isDark ? "#939e97" : "#666d68",
+      },
+      grid: {
+        vertLines: { color: isDark ? "#1d2321" : "#f1f3f0" },
+        horzLines: { color: isDark ? "#202724" : "#ecefe9" },
+      },
+      rightPriceScale: { borderColor: isDark ? "#262d2a" : "#e5e7e3" },
+      timeScale: { borderColor: isDark ? "#262d2a" : "#e5e7e3" },
+    });
+    candleSeries.applyOptions({
+      upColor: isDark ? "#52bd78" : "#1f7a43",
+      downColor: isDark ? "#e36862" : "#c63e37",
+      borderUpColor: isDark ? "#52bd78" : "#1f7a43",
+      borderDownColor: isDark ? "#e36862" : "#c63e37",
+      wickUpColor: isDark ? "#52bd78" : "#1f7a43",
+      wickDownColor: isDark ? "#e36862" : "#c63e37",
+    });
+    ema20Series.applyOptions({ color: isDark ? "#d8e0db" : "#2a332e" });
+    ema50Series.applyOptions({ color: isDark ? "#b8d463" : "#8ab042" });
+  }, [theme]);
+
+  useEffect(() => {
     const candleSeries = candleSeriesRef.current;
     const volumeSeries = volumeSeriesRef.current;
     const ema20Series = ema20SeriesRef.current;
@@ -156,7 +191,7 @@ export function CandlestickChart({
     const volData = candles.map((c) => ({
       time: c.time as Time,
       value: c.volume,
-      color: c.close >= c.open ? "rgba(21, 128, 61, 0.24)" : "rgba(217, 45, 32, 0.22)",
+      color: c.close >= c.open ? "rgba(82, 189, 120, 0.25)" : "rgba(227, 104, 98, 0.24)",
     }));
     volumeSeries.setData(volData);
 

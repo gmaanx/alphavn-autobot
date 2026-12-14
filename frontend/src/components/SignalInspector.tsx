@@ -2,6 +2,7 @@ import { AlertTriangle, Check, ExternalLink, RefreshCw, X } from "lucide-react";
 import type { AIAnalysisEnvelope, AlphaSignal, TradeProposal } from "../types/terminal";
 import { formatInt, formatVnd } from "../utils/format";
 import { CapsuleProgressRow, DonutRingGauge } from "./ui/BotanicalViz";
+import { WaterButton } from "./ui/WaterButton";
 
 interface SignalInspectorProps {
   signal: AlphaSignal | null;
@@ -57,18 +58,19 @@ export function SignalInspector({
       <section className="lumin-card p-5">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-ink">AI News Audit</h3>
-          <button
+          <WaterButton
             type="button"
+            tone="lime"
             onClick={() => onRunDeepAi(true)}
             disabled={aiLoading}
-            className="lumin-pill-lime px-3 py-1 text-[11px] disabled:opacity-50"
+            className="px-3 py-1 text-[11px] disabled:opacity-50"
           >
             <RefreshCw
               className={`h-3 w-3 ${aiLoading ? "animate-spin" : ""}`}
               aria-hidden="true"
             />
             <span>{verdict ? "Re-scan" : "Scan News"}</span>
-          </button>
+          </WaterButton>
         </div>
 
         {verdict && aiAnalysis ? (
@@ -77,10 +79,10 @@ export function SignalInspector({
               <span
                 className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold ${
                   verdict.decision === "APPROVE"
-                    ? "bg-[#0d0e10] text-[#cefa26]"
+                    ? "bg-[var(--lumin-black)] text-[var(--lumin-lime)]"
                     : verdict.decision === "VETO"
-                      ? "bg-rose-50 text-loss"
-                      : "bg-amber-50 text-warn"
+                      ? "bg-loss/15 text-loss"
+                      : "bg-warn/15 text-warn"
                 }`}
               >
                 {verdict.decision} · {verdict.ai_confidence}%
@@ -90,7 +92,7 @@ export function SignalInspector({
               </span>
             </div>
 
-            <p className="rounded-2xl bg-[#f5f6f8] p-3 text-[11px] leading-relaxed text-ink">
+            <p className="rounded-2xl bg-elevated p-3 text-[11px] leading-relaxed text-ink">
               {verdict.catalyst_summary}
             </p>
 
@@ -99,7 +101,7 @@ export function SignalInspector({
                 {aiAnalysis.news_sources.slice(0, 3).map((n, idx) => (
                   <li
                     key={idx}
-                    className="flex items-center justify-between gap-2 rounded-xl px-2 py-1 text-muted hover:bg-[#f5f6f8] hover:text-ink"
+                    className="flex items-center justify-between gap-2 rounded-xl px-2 py-1 text-muted hover:bg-elevated hover:text-ink"
                   >
                     <span className="line-clamp-1">
                       [{n.source}] {n.title}
@@ -136,7 +138,7 @@ export function SignalInspector({
                 id: "score",
                 label: "Score",
                 value: scoreVal,
-                color: scoreVal >= 65 ? "#0d0e10" : scoreVal >= 50 ? "#d97706" : "#d92d20",
+                color: scoreVal >= 65 ? "#52bd78" : scoreVal >= 50 ? "#c48424" : "#c63e37",
               },
             ]}
             centerValue={scoreVal.toFixed(0)}
@@ -169,13 +171,9 @@ export function SignalInspector({
           })}
         </div>
 
-        <button
-          type="button"
-          onClick={onStageProposal}
-          className="lumin-pill-black mt-4 w-full py-2.5"
-        >
+        <WaterButton type="button" tone="black" onClick={onStageProposal} className="mt-4 w-full py-2.5">
           Stage Order Proposal (1.5% Risk)
-        </button>
+        </WaterButton>
       </section>
 
       {activeProposals.length > 0 ? (
@@ -185,7 +183,7 @@ export function SignalInspector({
           </h3>
           <div className="mt-3 space-y-2.5">
             {activeProposals.map((prop) => (
-              <div key={prop.proposal_id} className="rounded-2xl bg-[#f5f6f8] p-3 text-xs">
+              <div key={prop.proposal_id} className="rounded-2xl bg-elevated p-3 text-xs">
                 <div className="flex items-center justify-between font-mono">
                   <span className="font-bold text-ink">
                     BUY {formatInt(prop.quantity)} {prop.symbol}
@@ -195,7 +193,7 @@ export function SignalInspector({
                   </span>
                 </div>
                 {prop.status === "VETOED_DOWNGRADED" ? (
-                  <div className="mt-2 flex items-center gap-1.5 rounded-xl bg-amber-50 px-2.5 py-1 text-[10px] font-medium text-amber-800">
+                  <div className="mt-2 flex items-center gap-1.5 rounded-xl bg-warn/15 px-2.5 py-1 text-[10px] font-medium text-warn">
                     <AlertTriangle className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
                     <span>AI Veto Warning</span>
                   </div>
@@ -205,22 +203,24 @@ export function SignalInspector({
                   <span>TP {formatVnd(prop.take_profit_vnd)}</span>
                 </div>
                 <div className="mt-2.5 grid grid-cols-2 gap-2">
-                  <button
+                  <WaterButton
                     type="button"
+                    tone="black"
                     onClick={() => onApproveProposal(prop.proposal_id)}
-                    className="lumin-pill-black py-1.5 text-[11px]"
+                    className="py-1.5 text-[11px]"
                   >
                     <Check className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Approve</span>
-                  </button>
-                  <button
+                  </WaterButton>
+                  <WaterButton
                     type="button"
+                    tone="danger"
                     onClick={() => onRejectProposal(prop.proposal_id)}
-                    className="lumin-pill-ghost py-1.5 text-[11px] text-loss"
+                    className="py-1.5 text-[11px]"
                   >
                     <X className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Reject</span>
-                  </button>
+                  </WaterButton>
                 </div>
               </div>
             ))}

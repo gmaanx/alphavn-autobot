@@ -848,10 +848,10 @@ export function App() {
           <div
             className={`rounded-2xl border px-4 py-2 font-mono text-xs ${
               bannerMsg.tone === "error"
-                ? "border-rose-200 bg-rose-50 text-loss"
+                ? "border-loss/30 bg-loss/15 text-loss"
                 : bannerMsg.tone === "warn"
-                  ? "border-amber-200 bg-amber-50 text-warn"
-                  : "border-hairline bg-white text-ink"
+                  ? "border-warn/30 bg-warn/15 text-warn"
+                  : "border-hairline bg-panel text-ink"
             }`}
           >
             {bannerMsg.text}

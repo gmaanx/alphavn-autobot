@@ -33,6 +33,7 @@ import type {
 } from "../types/terminal";
 import { formatCompactVnd, formatInt, formatPct, formatVnd } from "../utils/format";
 import { CornerArrowButton } from "./ui/BotanicalViz";
+import { WaterButton } from "./ui/WaterButton";
 import { CalibrationAndCampaignDrawers } from "./cockpit/CalibrationAndCampaignDrawers";
 import { LegendsAndMathVaultDrawer } from "./cockpit/LegendsAndMathVaultDrawer";
 import { ManualAdvisorAndMlDrawers } from "./cockpit/ManualAdvisorAndMlDrawers";
@@ -246,7 +247,8 @@ export function BeginnerGuidedWorkspace({
     : [];
   const topRlArm = rlEntries[0];
 
-  const firstName = (dnseStatus?.investor_name ?? "Trader").trim().split(/\s+/).slice(-1)[0] || "Trader";
+  const firstName =
+    (dnseStatus?.investor_name ?? "Trader").trim().split(/\s+/).slice(-1)[0] || "Trader";
   const holdings = portfolio?.holdings ?? [];
   const queuePreview = autoBotStatus?.autonomous_queue_preview ?? [];
 
@@ -275,30 +277,20 @@ export function BeginnerGuidedWorkspace({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-medium tracking-tight text-ink sm:text-[2rem]">
-          {inPracticeReplay
-            ? `Replay · ${replay?.symbol ?? "HPG"}`
-            : `Hello, ${firstName}`}
+          {inPracticeReplay ? `Replay · ${replay?.symbol ?? "HPG"}` : `Hello, ${firstName}`}
         </h1>
 
         <div className="flex flex-wrap items-center gap-2">
           {inPracticeReplay ? (
             <>
-              <button
-                type="button"
-                onClick={onStepPracticeDay}
-                className="lumin-pill-black"
-              >
+              <WaterButton type="button" tone="black" onClick={onStepPracticeDay}>
                 <FastForward className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Next Bar</span>
-              </button>
-              <button
-                type="button"
-                onClick={onExitPracticeMode}
-                className="lumin-pill-ghost"
-              >
+              </WaterButton>
+              <WaterButton type="button" tone="ghost" onClick={onExitPracticeMode}>
                 <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Exit Replay</span>
-              </button>
+              </WaterButton>
             </>
           ) : (
             <>
@@ -311,30 +303,29 @@ export function BeginnerGuidedWorkspace({
               >
                 <RefreshCw className="h-4 w-4" aria-hidden="true" />
               </button>
-              <span className="lumin-pill-ghost hidden font-mono text-xs text-muted sm:inline-flex">
-                {isLiveMode
-                  ? `DNSE ${dnseStatus?.account_no || "—"}`
-                  : "Paper Simulator"}
+              <span className="hidden rounded-full border border-hairline bg-panel px-3.5 py-2 font-mono text-xs text-muted sm:inline-flex">
+                {isLiveMode ? `DNSE ${dnseStatus?.account_no || "—"}` : "Paper Simulator"}
               </span>
               {isLiveMode ? (
-                <button
+                <WaterButton
                   type="button"
+                  tone="black"
                   disabled={autoBotScanning}
                   onClick={onRunAutoBotNow}
-                  className="lumin-pill-black disabled:opacity-50"
+                  className="disabled:opacity-50"
                 >
                   <Play className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{autoBotScanning ? "Scanning…" : "Run Scan"}</span>
-                </button>
+                </WaterButton>
               ) : (
-                <button
+                <WaterButton
                   type="button"
+                  tone="black"
                   onClick={() => onSwitchBrokerMode("DNSE_LIGHTSPEED_V2")}
-                  className="lumin-pill-black"
                 >
                   <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Switch to Live</span>
-                </button>
+                </WaterButton>
               )}
             </>
           )}
@@ -342,7 +333,10 @@ export function BeginnerGuidedWorkspace({
       </div>
 
       {isLiveMode && dnseStatus?.last_error ? (
-        <div role="status" className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
+        <div
+          role="status"
+          className="rounded-2xl border border-warn/40 bg-warn/10 px-4 py-2.5 text-xs text-warn"
+        >
           DNSE Notice: {dnseStatus.last_error}
         </div>
       ) : null}
@@ -351,11 +345,11 @@ export function BeginnerGuidedWorkspace({
         <section className="lumin-dark-card flex flex-col justify-between gap-6 p-6 lg:col-span-4 xl:col-span-3">
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-xs text-[#9ca3af]">Total balance</span>
+              <span className="text-xs text-[#9aa59f]">Total balance</span>
               <CornerArrowButton dark onClick={onOpenOrders} ariaLabel="Open orders" />
             </div>
             <div className="mt-2 font-mono text-3xl font-semibold tracking-tight text-white tabular-nums">
-              {formatVnd(liveNavVnd)} <span className="text-lg font-normal text-[#9ca3af]">₫</span>
+              {formatVnd(liveNavVnd)} <span className="text-lg font-normal text-[#9aa59f]">₫</span>
             </div>
 
             <div className="mt-6 grid grid-cols-4 gap-2 text-center">
@@ -363,7 +357,7 @@ export function BeginnerGuidedWorkspace({
                 type="button"
                 disabled={autoBotScanning}
                 onClick={onRunAutoBotNow}
-                className="flex flex-col items-center gap-1.5 text-[11px] text-[#9ca3af] hover:text-white disabled:opacity-50"
+                className="flex flex-col items-center gap-1.5 text-[11px] text-[#9aa59f] hover:text-white disabled:opacity-50"
               >
                 <span className="lumin-dark-action">
                   <Play className="h-4 w-4" aria-hidden="true" />
@@ -373,7 +367,7 @@ export function BeginnerGuidedWorkspace({
               <button
                 type="button"
                 onClick={onRefreshLiveAccount}
-                className="flex flex-col items-center gap-1.5 text-[11px] text-[#9ca3af] hover:text-white"
+                className="flex flex-col items-center gap-1.5 text-[11px] text-[#9aa59f] hover:text-white"
               >
                 <span className="lumin-dark-action">
                   <RefreshCw className="h-4 w-4" aria-hidden="true" />
@@ -383,7 +377,7 @@ export function BeginnerGuidedWorkspace({
               <button
                 type="button"
                 onClick={() => setShowOtpPanel((v) => !v)}
-                className="flex flex-col items-center gap-1.5 text-[11px] text-[#9ca3af] hover:text-white"
+                className="flex flex-col items-center gap-1.5 text-[11px] text-[#9aa59f] hover:text-white"
               >
                 <span className="lumin-dark-action">
                   <KeyRound className="h-4 w-4" aria-hidden="true" />
@@ -393,7 +387,7 @@ export function BeginnerGuidedWorkspace({
               <button
                 type="button"
                 onClick={onSendSampleNtfy}
-                className="flex flex-col items-center gap-1.5 text-[11px] text-[#9ca3af] hover:text-white"
+                className="flex flex-col items-center gap-1.5 text-[11px] text-[#9aa59f] hover:text-white"
               >
                 <span className="lumin-dark-action">
                   <Bell className="h-4 w-4" aria-hidden="true" />
@@ -406,7 +400,7 @@ export function BeginnerGuidedWorkspace({
           <div className="space-y-4">
             <div>
               <div className="mb-2 flex items-center justify-between text-xs">
-                <span className="text-[#9ca3af]">Capital deployed</span>
+                <span className="text-[#9aa59f]">Capital deployed</span>
                 <span className="font-mono font-semibold text-white tabular-nums">
                   {exposurePct.toFixed(1)}%
                 </span>
@@ -417,16 +411,16 @@ export function BeginnerGuidedWorkspace({
                   style={{ width: `${Math.max(4, exposurePct)}%` }}
                 />
               </div>
-              <div className="mt-1.5 flex items-center justify-between font-mono text-[11px] text-[#9ca3af] tabular-nums">
+              <div className="mt-1.5 flex items-center justify-between font-mono text-[11px] text-[#9aa59f] tabular-nums">
                 <span>Cash {formatVnd(liveCashVnd)} ₫</span>
                 <span>0% Margin</span>
               </div>
             </div>
 
             <div className="space-y-2.5">
-              <div className="flex items-center justify-between rounded-2xl bg-[#181a1d] px-4 py-3">
+              <div className="flex items-center justify-between rounded-2xl bg-[#1c211f] px-4 py-3">
                 <div>
-                  <div className="text-[11px] text-[#9ca3af]">Unrealized P&amp;L</div>
+                  <div className="text-[11px] text-[#9aa59f]">Unrealized P&amp;L</div>
                   <div className="mt-0.5 font-mono text-sm font-semibold text-white tabular-nums">
                     {pnlVnd >= 0 ? "+" : ""}
                     {formatVnd(pnlVnd)} ₫
@@ -434,21 +428,21 @@ export function BeginnerGuidedWorkspace({
                 </div>
                 <span
                   className={`font-mono text-xs font-bold tabular-nums ${
-                    pnlPct >= 0 ? "text-[#cefa26]" : "text-rose-400"
+                    pnlPct >= 0 ? "text-[var(--lumin-lime)]" : "text-rose-400"
                   }`}
                 >
                   {formatPct(pnlPct, 2, true)}
                 </span>
               </div>
 
-              <div className="flex items-center justify-between rounded-2xl bg-[#181a1d] px-4 py-3">
+              <div className="flex items-center justify-between rounded-2xl bg-[#1c211f] px-4 py-3">
                 <div>
-                  <div className="text-[11px] text-[#9ca3af]">Trading account</div>
+                  <div className="text-[11px] text-[#9aa59f]">Trading account</div>
                   <div className="mt-0.5 font-mono text-sm font-semibold text-white tabular-nums">
                     {dnseStatus?.account_no || "Paper"}
                   </div>
                 </div>
-                <span className="rounded-full bg-white/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-[#cefa26]">
+                <span className="rounded-full bg-white/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--lumin-lime)]">
                   Lot G1
                 </span>
               </div>
@@ -474,24 +468,24 @@ export function BeginnerGuidedWorkspace({
                   return (
                     <div
                       key={h.symbol}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#0d0e10] px-4 py-3.5 text-white"
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#181d1b] px-4 py-3.5 text-white"
                     >
                       <button
                         type="button"
                         onClick={() => onOpenProChart(h.symbol)}
                         className="flex items-center gap-3 text-left"
                       >
-                        <span className="inline-grid h-9 w-9 flex-none place-items-center rounded-full bg-white font-mono text-xs font-bold text-[#0d0e10]">
+                        <span className="inline-grid h-9 w-9 flex-none place-items-center rounded-full bg-[#eef2ef] font-mono text-xs font-bold text-[#141715]">
                           {h.symbol}
                         </span>
                         <div>
                           <div className="flex items-center gap-2">
                             <span className="font-mono text-sm font-bold">{h.symbol}</span>
-                            <span className="rounded-full bg-white/10 px-2 py-0.5 font-mono text-[10px] text-[#cbd0d6]">
+                            <span className="rounded-full bg-white/10 px-2 py-0.5 font-mono text-[10px] text-[#cbd3ce]">
                               {h.total_qty} sh
                             </span>
                           </div>
-                          <div className="mt-0.5 font-mono text-[11px] text-[#9ca3af] tabular-nums">
+                          <div className="mt-0.5 font-mono text-[11px] text-[#9aa59f] tabular-nums">
                             Avg {formatVnd(h.avg_cost_vnd)} → {formatVnd(h.market_price_vnd)} ₫
                           </div>
                         </div>
@@ -501,25 +495,28 @@ export function BeginnerGuidedWorkspace({
                         <div className="text-right font-mono tabular-nums">
                           <div
                             className={`text-sm font-bold ${
-                              h.unrealized_pnl_pct >= 0 ? "text-[#cefa26]" : "text-rose-400"
+                              h.unrealized_pnl_pct >= 0
+                                ? "text-[var(--lumin-lime)]"
+                                : "text-rose-400"
                             }`}
                           >
                             {formatPct(h.unrealized_pnl_pct * 100, 2, true)}
                           </div>
-                          <div className="text-[10px] text-[#9ca3af]">
+                          <div className="text-[10px] text-[#9aa59f]">
                             {canSell ? "Sellable" : "Settling T+2.5"}
                           </div>
                         </div>
                         {canSell ? (
-                          <button
+                          <WaterButton
                             type="button"
+                            tone="lime"
                             onClick={() => onSellPosition(h.symbol, h.sellable_qty, h.market_price_vnd)}
-                            className="rounded-full bg-[#cefa26] px-3 py-1.5 font-mono text-[11px] font-bold text-[#0d0e10] hover:bg-[#c1ee17]"
+                            className="px-3 py-1 text-[11px]"
                           >
                             Sell
-                          </button>
+                          </WaterButton>
                         ) : sellAdvice ? (
-                          <span className="rounded-full border border-white/15 px-2.5 py-1 font-mono text-[10px] text-[#d1d5db]">
+                          <span className="rounded-full border border-white/15 px-2.5 py-1 font-mono text-[10px] text-[#d1d8d4]">
                             SL {formatVnd(sellAdvice.trailing_stop_vnd)}
                           </span>
                         ) : null}
@@ -528,7 +525,7 @@ export function BeginnerGuidedWorkspace({
                   );
                 })
               ) : (
-                <div className="rounded-2xl bg-[#0d0e10] px-4 py-4 text-xs text-[#cbd0d6]">
+                <div className="rounded-2xl bg-[#181d1b] px-4 py-4 text-xs text-[#cbd3ce]">
                   {loading ? "Syncing holdings…" : "100% Cash · Ready for next setup"}
                 </div>
               )}
@@ -542,14 +539,14 @@ export function BeginnerGuidedWorkspace({
                     onClick={() => onOpenProChart(qc.underlying_symbol || qc.symbol)}
                     className={`flex w-full items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left transition-colors ${
                       isLime
-                        ? "bg-[#cefa26] text-[#0d0e10] hover:bg-[#c1ee17]"
-                        : "border border-hairline bg-white text-ink hover:bg-[#f6f7f9]"
+                        ? "bg-[var(--lumin-lime)] text-[var(--lumin-lime-ink)] hover:bg-[var(--lumin-lime-hover)]"
+                        : "border border-hairline bg-panel text-ink hover:bg-elevated"
                     }`}
                   >
                     <div className="flex items-center gap-3">
                       <span
                         className={`inline-grid h-9 w-9 flex-none place-items-center rounded-full font-mono text-xs font-bold ${
-                          isLime ? "bg-[#0d0e10] text-white" : "bg-[#f2f4f7] text-ink"
+                          isLime ? "bg-[#151817] text-white" : "bg-elevated text-ink"
                         }`}
                       >
                         #{qc.rank}
@@ -558,7 +555,7 @@ export function BeginnerGuidedWorkspace({
                         <div className="font-mono text-sm font-bold">{qc.symbol}</div>
                         <div
                           className={`font-mono text-[11px] tabular-nums ${
-                            isLime ? "text-[#1f2937]" : "text-muted"
+                            isLime ? "opacity-75" : "text-muted"
                           }`}
                         >
                           {formatVnd(qc.entry_price_vnd)} ₫ · {qc.exchange}
@@ -566,10 +563,8 @@ export function BeginnerGuidedWorkspace({
                       </div>
                     </div>
                     <div className="text-right font-mono tabular-nums">
-                      <div className="text-sm font-bold">
-                        +{qc.net_upside_pct.toFixed(1)}%
-                      </div>
-                      <div className={`text-[10px] ${isLime ? "text-[#1f2937]" : "text-muted"}`}>
+                      <div className="text-sm font-bold">+{qc.net_upside_pct.toFixed(1)}%</div>
+                      <div className={`text-[10px] ${isLime ? "opacity-75" : "text-muted"}`}>
                         g* +{qc.kelly_log_growth_g_star_pct.toFixed(2)}%
                       </div>
                     </div>
@@ -631,13 +626,13 @@ export function BeginnerGuidedWorkspace({
               onClick={() => onToggleAutoBot(!(autoBotStatus?.enabled ?? true))}
               className="lumin-lime-card lumin-hover flex flex-col justify-between p-4 text-left"
             >
-              <span className="inline-flex w-fit items-center gap-1 rounded-full bg-[#0d0e10] px-2.5 py-1 font-mono text-[10px] font-bold text-white">
-                <Bot className="h-3 w-3 text-[#cefa26]" aria-hidden="true" />
+              <span className="inline-flex w-fit items-center gap-1 rounded-full bg-[#151817] px-2.5 py-1 font-mono text-[10px] font-bold text-white">
+                <Bot className="h-3 w-3 text-[var(--lumin-lime)]" aria-hidden="true" />
                 {autoBotStatus?.enabled ? "ON" : "OFF"}
               </span>
               <div className="mt-5">
-                <div className="text-xs font-bold text-[#0d0e10]">Auto-Bot</div>
-                <div className="text-[11px] text-[#27272a]">
+                <div className="text-xs font-bold">Auto-Bot</div>
+                <div className="text-[11px] opacity-75">
                   {autoBotStatus?.interval_seconds ?? 15}s loop
                 </div>
               </div>
@@ -648,13 +643,13 @@ export function BeginnerGuidedWorkspace({
               onClick={() => setShowOtpPanel((v) => !v)}
               className="lumin-lime-card lumin-hover flex flex-col justify-between p-4 text-left"
             >
-              <span className="inline-flex w-fit items-center gap-1 rounded-full bg-[#0d0e10] px-2.5 py-1 font-mono text-[10px] font-bold text-white tabular-nums">
-                <KeyRound className="h-3 w-3 text-[#cefa26]" aria-hidden="true" />
+              <span className="inline-flex w-fit items-center gap-1 rounded-full bg-[#151817] px-2.5 py-1 font-mono text-[10px] font-bold text-white tabular-nums">
+                <KeyRound className="h-3 w-3 text-[var(--lumin-lime)]" aria-hidden="true" />
                 {otpUnlocked ? `${dnseStatus?.trading_token_minutes_left ?? 0}m` : "LOCKED"}
               </span>
               <div className="mt-5">
-                <div className="text-xs font-bold text-[#0d0e10]">OTP Key</div>
-                <div className="text-[11px] text-[#27272a]">
+                <div className="text-xs font-bold">OTP Key</div>
+                <div className="text-[11px] opacity-75">
                   {otpUnlocked ? "Verified" : "Unlock 8h"}
                 </div>
               </div>
@@ -666,15 +661,13 @@ export function BeginnerGuidedWorkspace({
               onClick={() => void handleRetune1000()}
               className="lumin-lime-card lumin-hover flex flex-col justify-between p-4 text-left disabled:opacity-60"
             >
-              <span className="inline-flex w-fit items-center gap-1 rounded-full bg-[#0d0e10] px-2.5 py-1 font-mono text-[10px] font-bold text-white">
-                <Layers className="h-3 w-3 text-[#cefa26]" aria-hidden="true" />
+              <span className="inline-flex w-fit items-center gap-1 rounded-full bg-[#151817] px-2.5 py-1 font-mono text-[10px] font-bold text-white">
+                <Layers className="h-3 w-3 text-[var(--lumin-lime)]" aria-hidden="true" />
                 {topupBundle?.topup_plan.should_topup_now ? "BUY" : "HOLD"}
               </span>
               <div className="mt-5">
-                <div className="text-xs font-bold text-[#0d0e10]">
-                  {retuning1000 ? "Tuning…" : "Top-Up"}
-                </div>
-                <div className="font-mono text-[11px] text-[#27272a] tabular-nums">
+                <div className="text-xs font-bold">{retuning1000 ? "Tuning…" : "Top-Up"}</div>
+                <div className="font-mono text-[11px] opacity-75 tabular-nums">
                   {topupBundle
                     ? `${topupBundle.calibration_1000.sniper_gate_win_rate_pct.toFixed(0)}% OOS`
                     : "Lot G1"}
@@ -705,20 +698,21 @@ export function BeginnerGuidedWorkspace({
           <section className="lumin-card lumin-hover flex-1 p-5">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold text-ink">Activity</h2>
-              <button
+              <WaterButton
                 type="button"
+                tone="ghost"
                 onClick={() => onJumpPracticeWave("HPG")}
-                className="lumin-pill-ghost py-1 text-[11px]"
+                className="px-3 py-1 text-[11px]"
               >
                 <Sparkles className="h-3 w-3" aria-hidden="true" />
                 <span>Replay</span>
-              </button>
+              </WaterButton>
             </div>
 
             <div className="mt-4 divide-y divide-hairline">
               <div className="flex items-center justify-between gap-3 py-3 first:pt-0">
                 <div className="flex items-center gap-3">
-                  <span className="inline-grid h-9 w-9 flex-none place-items-center rounded-full bg-[#0d0e10] text-white">
+                  <span className="inline-grid h-9 w-9 flex-none place-items-center rounded-full bg-[var(--lumin-black)] text-[var(--lumin-lime)]">
                     <Activity className="h-4 w-4" aria-hidden="true" />
                   </span>
                   <div>
@@ -735,7 +729,7 @@ export function BeginnerGuidedWorkspace({
 
               <div className="flex items-center justify-between gap-3 py-3">
                 <div className="flex items-center gap-3">
-                  <span className="inline-grid h-9 w-9 flex-none place-items-center rounded-full bg-[#f3f4f6] text-ink">
+                  <span className="inline-grid h-9 w-9 flex-none place-items-center rounded-full bg-elevated text-ink">
                     <Compass className="h-4 w-4" aria-hidden="true" />
                   </span>
                   <div>
@@ -761,7 +755,7 @@ export function BeginnerGuidedWorkspace({
 
               <div className="flex items-center justify-between gap-3 py-3">
                 <div className="flex items-center gap-3">
-                  <span className="inline-grid h-9 w-9 flex-none place-items-center rounded-full bg-[#f3f4f6] text-ink">
+                  <span className="inline-grid h-9 w-9 flex-none place-items-center rounded-full bg-elevated text-ink">
                     <ShieldCheck className="h-4 w-4" aria-hidden="true" />
                   </span>
                   <div>
@@ -782,7 +776,7 @@ export function BeginnerGuidedWorkspace({
 
               <div className="flex items-center justify-between gap-3 py-3 last:pb-0">
                 <div className="flex items-center gap-3">
-                  <span className="inline-grid h-9 w-9 flex-none place-items-center rounded-full bg-[#f3f4f6] text-ink">
+                  <span className="inline-grid h-9 w-9 flex-none place-items-center rounded-full bg-elevated text-ink">
                     <Layers className="h-4 w-4" aria-hidden="true" />
                   </span>
                   <div>

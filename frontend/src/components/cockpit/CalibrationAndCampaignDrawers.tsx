@@ -28,28 +28,28 @@ export function CalibrationAndCampaignDrawers({
 
           <div className="space-y-4 p-4 text-xs">
             <div className="grid grid-cols-2 gap-3 font-mono text-[11px] tabular-nums lg:grid-cols-4">
-              <div className="rounded-2xl bg-[#f5f6f8] p-3">
+              <div className="rounded-2xl bg-elevated p-3">
                 <div className="font-sans text-[11px] text-muted">Random Baseline</div>
                 <div className="mt-1 font-bold text-ink">
                   {topupBundle.calibration_1000.random_baseline_win_rate_pct.toFixed(1)}% (
                   {formatPct(topupBundle.calibration_1000.random_baseline_net_ret_pct, 2, true)})
                 </div>
               </div>
-              <div className="rounded-2xl bg-[#f5f6f8] p-3">
+              <div className="rounded-2xl bg-elevated p-3">
                 <div className="font-sans text-[11px] text-muted">Top 8% Gate</div>
                 <div className="mt-1 font-bold text-gain">
                   {topupBundle.calibration_1000.sniper_gate_win_rate_pct.toFixed(1)}% · PF{" "}
                   {topupBundle.calibration_1000.sniper_profit_factor.toFixed(2)}
                 </div>
               </div>
-              <div className="rounded-2xl bg-[#0d0e10] p-3 text-white">
-                <div className="font-sans text-[11px] text-[#9ca3af]">Top 3% Gate</div>
-                <div className="mt-1 font-bold text-[#cefa26]">
+              <div className="rounded-2xl border border-white/10 bg-[#141917] p-3 text-[#f2f5f3]">
+                <div className="font-sans text-[11px] text-[#9aa59f]">Top 3% Gate</div>
+                <div className="mt-1 font-bold text-[var(--lumin-lime)]">
                   {topupBundle.calibration_1000.diamond_gate_win_rate_pct.toFixed(1)}% · PF{" "}
                   {topupBundle.calibration_1000.diamond_profit_factor.toFixed(2)}
                 </div>
               </div>
-              <div className="rounded-2xl bg-[#f5f6f8] p-3">
+              <div className="rounded-2xl bg-elevated p-3">
                 <div className="font-sans text-[11px] text-muted">Confusion Matrix</div>
                 <div className="mt-1 font-bold text-ink">
                   TP {topupBundle.calibration_1000.confusion_tp} · FP{" "}
@@ -121,12 +121,16 @@ export function CalibrationAndCampaignDrawers({
                   key={ms.step_index}
                   className={`rounded-2xl p-3 font-mono text-[11px] tabular-nums ${
                     ms.achieved
-                      ? "bg-[#cefa26] text-[#0d0e10]"
-                      : "bg-[#f5f6f8] text-muted"
+                      ? "bg-[var(--lumin-lime)] text-[var(--lumin-lime-fg)]"
+                      : "bg-elevated text-muted"
                   }`}
                 >
-                  <div className="font-sans font-semibold text-ink">Step {ms.step_index}</div>
-                  <div className="mt-1 font-bold text-ink">{formatVnd(ms.target_nav_vnd)} ₫</div>
+                  <div className={`font-sans font-semibold ${ms.achieved ? "text-[var(--lumin-lime-fg)]" : "text-ink"}`}>
+                    Step {ms.step_index}
+                  </div>
+                  <div className={`mt-1 font-bold ${ms.achieved ? "text-[var(--lumin-lime-fg)]" : "text-ink"}`}>
+                    {formatVnd(ms.target_nav_vnd)} ₫
+                  </div>
                 </div>
               ))}
             </div>
@@ -136,7 +140,7 @@ export function CalibrationAndCampaignDrawers({
                 {plan.campaign_1m.cw_sniper_report.watchlist.slice(0, 3).map((cw) => (
                   <article
                     key={cw.cw_symbol}
-                    className="flex flex-col justify-between gap-2 rounded-2xl border border-hairline bg-[#fafbfc] p-3.5"
+                    className="flex flex-col justify-between gap-2 rounded-2xl border border-hairline bg-elevated p-3.5"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>

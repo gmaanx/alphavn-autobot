@@ -1,6 +1,7 @@
 import type { RefObject } from "react";
 import type { DNSEConnectionStatus, OrderSide, PortfolioSummary } from "../../types/terminal";
 import { formatVnd } from "../../utils/format";
+import { WaterButton } from "../ui/WaterButton";
 
 export type ConfirmModalKind = "kill" | "reset" | "live_order" | null;
 
@@ -53,7 +54,7 @@ export function AppConfirmDialog({
         </h1>
 
         {modalKind === "live_order" && stagedLiveOrder ? (
-          <div className="mt-4 space-y-2.5 rounded-2xl bg-[#f5f6f8] p-4 text-xs">
+          <div className="mt-4 space-y-2.5 rounded-2xl bg-elevated p-4 text-xs">
             <div className="flex justify-between">
               <span className="text-muted">Broker</span>
               <span className="font-mono font-bold text-ink">
@@ -96,21 +97,19 @@ export function AppConfirmDialog({
         )}
 
         <form method="dialog" className="mt-5 flex justify-end gap-2">
-          <button value="cancel" autoFocus className="lumin-pill-ghost">
+          <WaterButton type="submit" value="cancel" tone="ghost" autoFocus className="px-4 py-2 text-xs">
             Cancel
-          </button>
-          <button
+          </WaterButton>
+          <WaterButton
+            type="submit"
             value="confirm"
-            className={
-              modalKind === "live_order"
-                ? "lumin-pill-lime"
-                : "rounded-full bg-loss px-4 py-2 text-xs font-semibold text-white hover:opacity-90"
-            }
+            tone={modalKind === "live_order" ? "lime" : "danger"}
+            className="px-4 py-2 text-xs"
           >
             {modalKind === "live_order" && stagedLiveOrder
               ? `Submit ${stagedLiveOrder.side}`
               : "Confirm"}
-          </button>
+          </WaterButton>
         </form>
       </div>
     </dialog>

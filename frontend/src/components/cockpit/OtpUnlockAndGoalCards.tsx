@@ -1,6 +1,7 @@
 import { type FormEvent } from "react";
 import { KeyRound, Mail, Smartphone, X } from "lucide-react";
 import type { DNSEConnectionStatus, DNSEOtpType, LiveAutoBotStatus } from "../../types/terminal";
+import { WaterButton } from "../ui/WaterButton";
 
 interface OtpUnlockFormPanelProps {
   dnseStatus: DNSEConnectionStatus | null;
@@ -64,12 +65,14 @@ export function OtpUnlockFormPanel({
         ) : null}
       </div>
 
-      <div className="mt-3 flex gap-1.5 rounded-full bg-[#f5f6f8] p-1">
+      <div className="mt-3 flex gap-1.5 rounded-full bg-elevated p-1">
         <button
           type="button"
           onClick={() => setOtpType("smart_otp")}
           className={`flex-1 rounded-full py-1.5 text-xs font-semibold transition-colors ${
-            otpType === "smart_otp" ? "bg-[#0d0e10] text-white" : "text-muted hover:text-ink"
+            otpType === "smart_otp"
+              ? "bg-[var(--lumin-black)] text-[var(--lumin-black-fg)]"
+              : "text-muted hover:text-ink"
           }`}
         >
           Smart OTP
@@ -78,7 +81,9 @@ export function OtpUnlockFormPanel({
           type="button"
           onClick={() => setOtpType("email_otp")}
           className={`flex-1 rounded-full py-1.5 text-xs font-semibold transition-colors ${
-            otpType === "email_otp" ? "bg-[#0d0e10] text-white" : "text-muted hover:text-ink"
+            otpType === "email_otp"
+              ? "bg-[var(--lumin-black)] text-[var(--lumin-black-fg)]"
+              : "text-muted hover:text-ink"
           }`}
         >
           Email OTP
@@ -109,15 +114,11 @@ export function OtpUnlockFormPanel({
           onBlur={handleOtpBlur}
           aria-invalid={otpFieldError ? "true" : undefined}
           required
-          className="otp-code-input min-w-0 flex-1 border border-hairline bg-[#f5f6f8] text-ink"
+          className="otp-code-input min-w-0 flex-1 border border-hairline bg-elevated text-ink"
         />
-        <button
-          type="submit"
-          disabled={otpBusy}
-          className="lumin-pill-black px-5 disabled:opacity-50"
-        >
+        <WaterButton type="submit" tone="black" disabled={otpBusy} className="px-5 disabled:opacity-50">
           {otpBusy ? "…" : "Verify"}
-        </button>
+        </WaterButton>
       </div>
 
       {otpFieldError ? (
@@ -128,25 +129,27 @@ export function OtpUnlockFormPanel({
 
       <div className="mt-3 flex items-center justify-between gap-2">
         {otpType === "smart_otp" ? (
-          <button
+          <WaterButton
             type="button"
+            tone="ghost"
             disabled={otpBusy}
             onClick={() => void onRequestSmartOtpHandoff()}
-            className="lumin-pill-ghost text-[11px]"
+            className="text-[11px]"
           >
             <Smartphone className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Push to Entrade X</span>
-          </button>
+          </WaterButton>
         ) : (
-          <button
+          <WaterButton
             type="button"
+            tone="ghost"
             disabled={otpBusy}
             onClick={() => void onRequestEmailOtp()}
-            className="lumin-pill-ghost text-[11px]"
+            className="text-[11px]"
           >
             <Mail className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Send Email OTP</span>
-          </button>
+          </WaterButton>
         )}
         <span className="text-[11px] text-subtle">Valid 8h</span>
       </div>
@@ -194,8 +197,8 @@ export function AutoBotGoalRadioCards({
             key={gm.code}
             className={`cursor-pointer rounded-2xl border p-3.5 transition-all ${
               selected
-                ? "border-[#0d0e10] bg-[#0d0e10] text-white"
-                : "border-hairline bg-[#f7f8fa] text-ink hover:border-[#cfd4dc] hover:bg-white"
+                ? "border-[var(--lumin-black)] bg-[var(--lumin-black)] text-white"
+                : "border-hairline bg-elevated text-ink hover:bg-panel"
             }`}
           >
             <input
@@ -216,10 +219,10 @@ export function AutoBotGoalRadioCards({
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold">{gm.title}</span>
               {selected ? (
-                <span className="h-2 w-2 rounded-full bg-[#cefa26]" aria-hidden="true" />
+                <span className="h-2 w-2 rounded-full bg-[var(--lumin-lime)]" aria-hidden="true" />
               ) : null}
             </div>
-            <div className={`mt-1 text-[11px] ${selected ? "text-[#9ca3af]" : "text-muted"}`}>
+            <div className={`mt-1 text-[11px] ${selected ? "text-[#9aa59f]" : "text-muted"}`}>
               {gm.desc}
             </div>
           </label>

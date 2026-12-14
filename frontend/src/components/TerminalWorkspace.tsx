@@ -17,6 +17,7 @@ import { CandlestickChart } from "./CandlestickChart";
 import { OpportunityScanner } from "./OpportunityScanner";
 import { SignalInspector } from "./SignalInspector";
 import { LuminSelect } from "./ui/LuminSelect";
+import { WaterButton } from "./ui/WaterButton";
 
 interface TerminalWorkspaceProps {
   symbols: SymbolMeta[];
@@ -127,7 +128,7 @@ export function TerminalWorkspace({
             className="w-40"
           />
 
-          <div className="flex rounded-full border border-hairline bg-white p-0.5">
+          <div className="flex rounded-full border border-hairline bg-panel p-0.5">
             {(
               [
                 { id: "1D", label: "1D" },
@@ -139,7 +140,9 @@ export function TerminalWorkspace({
                 type="button"
                 onClick={() => onSelectTimeframe(tf.id)}
                 className={`rounded-full px-3 py-1 font-mono text-xs font-semibold transition-colors ${
-                  timeframe === tf.id ? "bg-[#0d0e10] text-white" : "text-muted hover:text-ink"
+                  timeframe === tf.id
+                    ? "bg-[var(--lumin-black)] text-white"
+                    : "text-muted hover:text-ink"
                 }`}
               >
                 {tf.label}
@@ -148,35 +151,27 @@ export function TerminalWorkspace({
           </div>
 
           {replayActive ? (
-            <button
-              type="button"
-              onClick={() => onReplayAction("pause")}
-              className="lumin-pill-ghost"
-            >
+            <WaterButton type="button" tone="ghost" onClick={() => onReplayAction("pause")}>
               <Pause className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Pause</span>
-            </button>
+            </WaterButton>
           ) : (
-            <button
+            <WaterButton
               type="button"
+              tone="lime"
               onClick={() => onReplayAction(replay?.paused ? "resume" : "start")}
-              className="lumin-pill-lime"
             >
               <Play className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Replay</span>
-            </button>
+            </WaterButton>
           )}
 
           {replay?.running || replay?.paused ? (
             <>
-              <button
-                type="button"
-                onClick={() => onReplayAction("step")}
-                className="lumin-pill-ghost"
-              >
+              <WaterButton type="button" tone="ghost" onClick={() => onReplayAction("step")}>
                 <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>+1</span>
-              </button>
+              </WaterButton>
               <button
                 type="button"
                 onClick={() => onReplayAction("stop")}
@@ -217,7 +212,7 @@ export function TerminalWorkspace({
                     <span>O {formatVnd(lastCandle.open)}</span>
                     <span>H {formatVnd(lastCandle.high)}</span>
                     <span>L {formatVnd(lastCandle.low)}</span>
-                    <span className="rounded-full bg-[#f2f4f7] px-2.5 py-0.5 font-semibold text-ink">
+                    <span className="rounded-full bg-elevated px-2.5 py-0.5 font-semibold text-ink">
                       C {formatVnd(lastCandle.close)}
                     </span>
                   </div>
@@ -229,7 +224,9 @@ export function TerminalWorkspace({
                   type="button"
                   onClick={onToggleEma}
                   className={`rounded-full px-3 py-1 font-mono text-[11px] font-semibold transition-colors ${
-                    showEma ? "bg-[#0d0e10] text-white" : "bg-[#f5f6f8] text-muted hover:text-ink"
+                    showEma
+                      ? "bg-[var(--lumin-black)] text-white"
+                      : "bg-elevated text-muted hover:text-ink"
                   }`}
                 >
                   EMA 20/50
@@ -239,8 +236,8 @@ export function TerminalWorkspace({
                   onClick={onToggleAtrStop}
                   className={`rounded-full px-3 py-1 font-mono text-[11px] font-semibold transition-colors ${
                     showAtrStop
-                      ? "bg-[#0d0e10] text-white"
-                      : "bg-[#f5f6f8] text-muted hover:text-ink"
+                      ? "bg-[var(--lumin-black)] text-white"
+                      : "bg-elevated text-muted hover:text-ink"
                   }`}
                 >
                   ATR Stop
@@ -250,8 +247,8 @@ export function TerminalWorkspace({
                   onClick={onToggleMarkers}
                   className={`rounded-full px-3 py-1 font-mono text-[11px] font-semibold transition-colors ${
                     showMarkers
-                      ? "bg-[#0d0e10] text-white"
-                      : "bg-[#f5f6f8] text-muted hover:text-ink"
+                      ? "bg-[var(--lumin-black)] text-white"
+                      : "bg-elevated text-muted hover:text-ink"
                   }`}
                 >
                   Fills

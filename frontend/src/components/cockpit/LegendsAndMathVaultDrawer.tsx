@@ -50,7 +50,7 @@ export function LegendsAndMathVaultDrawer({
                 Strategy Filters ({world.composite_world_score.toFixed(1)}/100)
               </span>
               <div className="flex flex-wrap items-center gap-2">
-                <div className="flex items-center gap-1.5 rounded-full border border-hairline bg-[#f5f6f8] px-3 py-1">
+                <div className="flex items-center gap-1.5 rounded-full border border-hairline bg-elevated px-3 py-1">
                   <Search className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
                   <input
                     type="search"
@@ -61,15 +61,15 @@ export function LegendsAndMathVaultDrawer({
                     className="w-36 bg-transparent text-xs text-ink outline-none placeholder:text-subtle"
                   />
                 </div>
-                <div className="flex rounded-full bg-[#f5f6f8] p-0.5 text-[11px]">
+                <div className="flex rounded-full bg-elevated p-0.5 text-[11px]">
                   {(["ALL", "BULL", "BEAR"] as const).map((f) => (
                     <button
                       key={f}
                       type="button"
                       onClick={() => setMasterSignalFilter(f)}
-                      className={`rounded-full px-2.5 py-1 font-semibold ${
+                      className={`rounded-full px-2.5 py-1 font-semibold transition-colors ${
                         masterSignalFilter === f
-                          ? "bg-[#0d0e10] text-white"
+                          ? "bg-[var(--lumin-black)] text-[var(--lumin-black-fg)]"
                           : "text-muted hover:text-ink"
                       }`}
                     >
@@ -104,7 +104,7 @@ export function LegendsAndMathVaultDrawer({
                 .map((vote) => (
                   <div
                     key={vote.framework_id}
-                    className="flex items-center justify-between rounded-xl border border-hairline bg-[#fafbfc] px-3 py-2"
+                    className="flex items-center justify-between rounded-xl border border-hairline bg-elevated px-3 py-2"
                   >
                     <span className="truncate font-medium text-ink">{vote.master_name}</span>
                     <span className="ml-2 font-mono text-[11px] font-bold text-gain tabular-nums">
@@ -123,7 +123,7 @@ export function LegendsAndMathVaultDrawer({
                 Quant Formulas (PSR {mathReport.probabilistic_sharpe_pct.toFixed(1)}% · Omega{" "}
                 {mathReport.omega_ratio.toFixed(2)}x)
               </span>
-              <div className="flex items-center gap-1.5 rounded-full border border-hairline bg-[#f5f6f8] px-3 py-1">
+              <div className="flex items-center gap-1.5 rounded-full border border-hairline bg-elevated px-3 py-1">
                 <Search className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
                 <input
                   type="search"
@@ -150,7 +150,7 @@ export function LegendsAndMathVaultDrawer({
                 .map((fm) => (
                   <div
                     key={fm.formula_id}
-                    className="flex items-center justify-between rounded-xl border border-hairline bg-[#fafbfc] px-3 py-2 font-mono text-[11px]"
+                    className="flex items-center justify-between rounded-xl border border-hairline bg-elevated px-3 py-2 font-mono text-[11px]"
                   >
                     <span className="truncate text-ink">
                       {fm.formula_id} · {fm.citation}
