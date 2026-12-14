@@ -16,6 +16,7 @@ import { BudgetDecisionPanel } from "./BudgetDecisionPanel";
 import { CandlestickChart } from "./CandlestickChart";
 import { OpportunityScanner } from "./OpportunityScanner";
 import { SignalInspector } from "./SignalInspector";
+import { LuminSelect } from "./ui/LuminSelect";
 
 interface TerminalWorkspaceProps {
   symbols: SymbolMeta[];
@@ -103,9 +104,92 @@ export function TerminalWorkspace({
 }: TerminalWorkspaceProps) {
   const lastCandle = candles[candles.length - 1];
   const replayActive = Boolean(replay?.running && !replay?.paused);
+  const symbolOptions = symbols.map((s) => ({
+    value: s.symbol,
+    label: s.symbol,
+    badge: s.exchange,
+  }));
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-medium tracking-tight text-ink sm:text-[2rem]">Markets</h1>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <LuminSelect
+            id="terminal-symbol-select"
+            ariaLabel="Select ticker"
+            value={selectedSymbol}
+            options={symbolOptions}
+            onChange={onSelectSymbol}
+            searchable
+            searchPlaceholder="Search ticker…"
+            className="w-40"
+          />
+
+          <div className="flex rounded-full border border-hairline bg-white p-0.5">
+            {(
+              [
+                { id: "1D", label: "1D" },
+                { id: "15m", label: "15m" },
+              ] as const
+            ).map((tf) => (
+              <button
+                key={tf.id}
+                type="button"
+                onClick={() => onSelectTimeframe(tf.id)}
+                className={`rounded-full px-3 py-1 font-mono text-xs font-semibold transition-colors ${
+                  timeframe === tf.id ? "bg-[#0d0e10] text-white" : "text-muted hover:text-ink"
+                }`}
+              >
+                {tf.label}
+              </button>
+            ))}
+          </div>
+
+          {replayActive ? (
+            <button
+              type="button"
+              onClick={() => onReplayAction("pause")}
+              className="lumin-pill-ghost"
+            >
+              <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Pause</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onReplayAction(replay?.paused ? "resume" : "start")}
+              className="lumin-pill-lime"
+            >
+              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Replay</span>
+            </button>
+          )}
+
+          {replay?.running || replay?.paused ? (
+            <>
+              <button
+                type="button"
+                onClick={() => onReplayAction("step")}
+                className="lumin-pill-ghost"
+              >
+                <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>+1</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onReplayAction("stop")}
+                aria-label="Stop replay"
+                className="lumin-icon-btn"
+              >
+                <Square className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </>
+          ) : null}
+        </div>
+      </div>
+
       <BudgetDecisionPanel
         budgetVnd={budgetVnd}
         riskProfile={riskProfile}
@@ -122,133 +206,56 @@ export function TerminalWorkspace({
         onExecuteRecommendedOrder={onExecuteRecommendedOrder}
       />
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="flex flex-col gap-4 lg:col-span-8 xl:col-span-9">
-          <section className="bento-card overflow-hidden">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <div className="flex min-w-0 flex-col gap-5 lg:col-span-8 xl:col-span-9">
+          <section className="lumin-card overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-5 py-3.5">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h2 className="text-base font-bold text-ink">Biểu đồ nến</h2>
-                <label htmlFor="terminal-symbol-select" className="sr-only">
-                  Chọn mã cổ phiếu
-                </label>
-                <select
-                  id="terminal-symbol-select"
-                  value={selectedSymbol}
-                  onChange={(e) => onSelectSymbol(e.target.value)}
-                  className="rounded-full border border-hairline bg-elevated px-3.5 py-1.5 font-mono text-xs font-bold text-ink"
-                >
-                  {symbols.map((s) => (
-                    <option key={s.symbol} value={s.symbol}>
-                      {s.symbol} · {s.exchange} ({s.sector})
-                    </option>
-                  ))}
-                </select>
-
-                <div className="flex rounded-full border border-hairline bg-elevated p-0.5">
-                  {(
-                    [
-                      { id: "1D", label: "Ngày (1D)" },
-                      { id: "15m", label: "15 Phút" },
-                    ] as const
-                  ).map((tf) => (
-                    <button
-                      key={tf.id}
-                      type="button"
-                      onClick={() => onSelectTimeframe(tf.id)}
-                      className={`rounded-full px-3 py-1 font-mono text-xs transition-colors ${
-                        timeframe === tf.id
-                          ? "bg-[#2f4f35] font-semibold text-[#c5ed82]"
-                          : "text-muted hover:text-ink"
-                      }`}
-                    >
-                      {tf.label}
-                    </button>
-                  ))}
-                </div>
-
+              <div className="flex flex-wrap items-center gap-3">
+                <h2 className="font-mono text-base font-bold text-ink">{selectedSymbol}</h2>
                 {lastCandle ? (
-                  <div className="hidden items-center gap-3 pl-1 font-mono text-[11px] text-muted tabular-nums xl:flex">
-                    <span>Mở {formatVnd(lastCandle.open)}</span>
-                    <span>Cao {formatVnd(lastCandle.high)}</span>
-                    <span>Thấp {formatVnd(lastCandle.low)}</span>
-                    <span className="rounded-full bg-[#eef5e6] px-2.5 py-0.5 font-bold text-gain">
-                      Đóng {formatVnd(lastCandle.close)}
+                  <div className="flex flex-wrap items-center gap-3 font-mono text-xs text-muted tabular-nums">
+                    <span>O {formatVnd(lastCandle.open)}</span>
+                    <span>H {formatVnd(lastCandle.high)}</span>
+                    <span>L {formatVnd(lastCandle.low)}</span>
+                    <span className="rounded-full bg-[#f2f4f7] px-2.5 py-0.5 font-semibold text-ink">
+                      C {formatVnd(lastCandle.close)}
                     </span>
                   </div>
                 ) : null}
               </div>
 
-              <div className="flex flex-wrap items-center gap-3 text-xs">
-                <div className="flex items-center gap-3 text-[11px] text-muted">
-                  <label className="flex cursor-pointer items-center gap-1.5">
-                    <input type="checkbox" checked={showEma} onChange={onToggleEma} />
-                    <span>EMA 20/50</span>
-                  </label>
-                  <label className="flex cursor-pointer items-center gap-1.5">
-                    <input type="checkbox" checked={showAtrStop} onChange={onToggleAtrStop} />
-                    <span>ATR Stop</span>
-                  </label>
-                  <label className="flex cursor-pointer items-center gap-1.5">
-                    <input type="checkbox" checked={showMarkers} onChange={onToggleMarkers} />
-                    <span>Điểm khớp</span>
-                  </label>
-                </div>
-
-                <div className="flex items-center gap-1.5 border-l border-hairline pl-3">
-                  {replayActive ? (
-                    <button
-                      type="button"
-                      onClick={() => onReplayAction("pause")}
-                      aria-label="Tạm dừng phát lại"
-                      className="flex items-center gap-1 rounded-full border border-warn/45 bg-warn/15 px-3 py-1 font-mono text-[11px] font-semibold text-warn"
-                    >
-                      <Pause className="h-3 w-3" aria-hidden="true" />
-                      <span>Tạm dừng</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => onReplayAction(replay?.paused ? "resume" : "start")}
-                      aria-label="Bắt đầu phát lại lịch sử"
-                      title="Tua lại các phiên trong quá khứ để luyện tập bắt sóng ngoài giờ giao dịch"
-                      className="botanical-pill-lime action-button py-1 text-[11px]"
-                    >
-                      <Play className="h-3 w-3" aria-hidden="true" />
-                      <span>Phát lại</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => onReplayAction("step")}
-                    aria-label="Qua 1 nến tiếp theo"
-                    title="Nhích từng cây nến một để xem quyết định của AI thay đổi thế nào"
-                    className="botanical-pill-ghost action-button py-1 text-[11px]"
-                  >
-                    <SkipForward className="h-3 w-3" aria-hidden="true" />
-                    <span>+1 Nến</span>
-                  </button>
-                  {replay?.running || replay?.paused ? (
-                    <button
-                      type="button"
-                      onClick={() => onReplayAction("stop")}
-                      aria-label="Dừng phát lại"
-                      className="botanical-pill-ghost action-button px-2 py-1 text-[11px] text-muted hover:text-loss"
-                    >
-                      <Square className="h-3 w-3" aria-hidden="true" />
-                    </button>
-                  ) : null}
-                  <select
-                    aria-label="Tốc độ phát lại"
-                    value={String(replay?.speed_multiplier ?? 2)}
-                    onChange={(e) => onReplayAction("speed", Number(e.target.value))}
-                    className="rounded-full border border-hairline bg-elevated px-2.5 py-1 font-mono text-[11px] text-muted"
-                  >
-                    <option value="1">1x</option>
-                    <option value="2">2x</option>
-                    <option value="5">5x</option>
-                    <option value="10">10x</option>
-                  </select>
-                </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={onToggleEma}
+                  className={`rounded-full px-3 py-1 font-mono text-[11px] font-semibold transition-colors ${
+                    showEma ? "bg-[#0d0e10] text-white" : "bg-[#f5f6f8] text-muted hover:text-ink"
+                  }`}
+                >
+                  EMA 20/50
+                </button>
+                <button
+                  type="button"
+                  onClick={onToggleAtrStop}
+                  className={`rounded-full px-3 py-1 font-mono text-[11px] font-semibold transition-colors ${
+                    showAtrStop
+                      ? "bg-[#0d0e10] text-white"
+                      : "bg-[#f5f6f8] text-muted hover:text-ink"
+                  }`}
+                >
+                  ATR Stop
+                </button>
+                <button
+                  type="button"
+                  onClick={onToggleMarkers}
+                  className={`rounded-full px-3 py-1 font-mono text-[11px] font-semibold transition-colors ${
+                    showMarkers
+                      ? "bg-[#0d0e10] text-white"
+                      : "bg-[#f5f6f8] text-muted hover:text-ink"
+                  }`}
+                >
+                  Fills
+                </button>
               </div>
             </div>
 
@@ -272,7 +279,7 @@ export function TerminalWorkspace({
           />
         </div>
 
-        <div className="lg:col-span-4 xl:col-span-3">
+        <div className="min-w-0 lg:col-span-4 xl:col-span-3">
           <SignalInspector
             signal={signal}
             aiAnalysis={aiAnalysis}

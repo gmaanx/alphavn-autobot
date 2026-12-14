@@ -1,4 +1,4 @@
-import { Award, BookOpen, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import type {
   FinalOrderDecision,
   QuantitativeMathReport,
@@ -28,209 +28,142 @@ export function LegendsAndMathVaultDrawer({
   setMasterSignalFilter,
   setFormulaQuery,
 }: LegendsAndMathVaultDrawerProps) {
+  if (!world && !mathReport) {
+    return null;
+  }
+
   return (
-    <>
-        {(world || mathReport) ? (
-          <details>
-            <summary className="text-xs font-semibold text-ink">
-              <span className="font-bold text-ink">
-                Bộ lọc chiến lược &amp; Chỉ số định lượng ({best?.symbol ?? "—"})
+    <details>
+      <summary className="text-xs font-semibold text-ink">
+        <span>Quant Factors &amp; Strategy Filters ({best?.symbol ?? "—"})</span>
+        <span className="ml-auto font-mono text-[11px] text-muted tabular-nums">
+          {world ? `${world.bullish_masters_count}/${world.total_masters}` : "—"} ·{" "}
+          {mathReport ? `${mathReport.bullish_formulas_count}/${mathReport.total_formulas}` : "—"}
+        </span>
+      </summary>
+
+      <div className="space-y-4 p-4 text-xs">
+        {world ? (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-ink">
+                Strategy Filters ({world.composite_world_score.toFixed(1)}/100)
               </span>
-              <span className="ml-auto font-mono text-[11px] text-gain tabular-nums">
-                {world ? `${world.bullish_masters_count}/${world.total_masters} bộ lọc` : ""} · {mathReport ? `${mathReport.bullish_formulas_count}/${mathReport.total_formulas} chỉ số` : ""}
-              </span>
-            </summary>
-
-            <div className="space-y-4 p-4 text-xs">
-              {world ? (
-                <div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
-                    <div className="flex items-center gap-1.5 font-bold text-ink">
-                      <Award className="h-4 w-4 text-gain" aria-hidden="true" />
-                      <span>Hội Đồng {world.total_masters} Huyền Thoại Thế Giới ({world.composite_world_score.toFixed(1)}/100đ)</span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <div className="flex items-center gap-1.5 border border-hairline bg-canvas px-2.5 py-1">
-                        <Search className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
-                        <label htmlFor="legend-search-input" className="sr-only">
-                          Tìm tên huyền thoại
-                        </label>
-                        <input
-                          id="legend-search-input"
-                          type="search"
-                          value={masterQuery}
-                          onChange={(e) => setMasterQuery(e.target.value)}
-                          placeholder="Tìm huyền thoại (Simons, Livermore...)"
-                          className="w-48 bg-transparent text-xs text-ink outline-none placeholder:text-subtle"
-                        />
-                      </div>
-                      <select
-                        aria-label="Lọc tín hiệu huyền thoại"
-                        value={masterSignalFilter}
-                        onChange={(e) => setMasterSignalFilter(e.target.value as "ALL" | "BULL" | "BEAR")}
-                        className="border border-hairline bg-canvas px-2.5 py-1 text-xs text-ink"
-                      >
-                        <option value="ALL">Tất cả ({world.total_masters})</option>
-                        <option value="BULL">Ủng hộ mua ({world.bullish_masters_count})</option>
-                        <option value="BEAR">Cảnh báo tránh ({world.bearish_masters_count})</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="quant-accordion">
-                    {(world.school_summaries && world.school_summaries.length > 0
-                      ? world.school_summaries
-                      : [
-                          {
-                            school_code: "SCH_ALL",
-                            school_name_vi: "Hội đồng Huyền thoại Thế giới",
-                            master_count: world.master_votes.length,
-                            avg_score: world.composite_world_score,
-                            bullish_count: world.bullish_masters_count,
-                            bearish_count: world.bearish_masters_count,
-                          },
-                        ]
-                    ).map((sch, schIdx) => {
-                      const qNorm = masterQuery.trim().toLowerCase();
-                      const schoolVotes = world.master_votes.filter((mv) => {
-                        const matchSchool =
-                          sch.school_code === "SCH_ALL" || (mv.school_vi ?? "") === sch.school_name_vi;
-                        if (!matchSchool) return false;
-                        if (
-                          masterSignalFilter === "BULL" &&
-                          mv.signal !== "MUA_MANH" &&
-                          mv.signal !== "UNG_HO_MUA"
-                        ) {
-                          return false;
-                        }
-                        if (masterSignalFilter === "BEAR" && mv.signal !== "CANH_BAO_BAN") {
-                          return false;
-                        }
-                        if (!qNorm) return true;
-                        return (
-                          mv.master_name.toLowerCase().includes(qNorm) ||
-                          mv.origin_book_or_school.toLowerCase().includes(qNorm) ||
-                          mv.finding_vi.toLowerCase().includes(qNorm)
-                        );
-                      });
-                      if (schoolVotes.length === 0) {
-                        return null;
-                      }
-                      return (
-                        <details
-                          key={sch.school_code}
-                          open={schIdx === 0 || qNorm.length > 0 || masterSignalFilter !== "ALL"}
-                        >
-                          <summary className="text-xs font-semibold text-ink">
-                            <span className="font-bold text-ink">{sch.school_name_vi}</span>
-                            <span className="ml-auto font-mono text-[11px] text-gain tabular-nums">
-                              {sch.bullish_count}/{sch.master_count} Ủng hộ · TB {sch.avg_score.toFixed(1)}
-                            </span>
-                          </summary>
-                          <div className="grid grid-cols-1 gap-2 border-t border-hairline p-3 md:grid-cols-2 lg:grid-cols-3">
-                            {schoolVotes.map((vote) => (
-                              <div
-                                key={vote.framework_id}
-                                className="deferred-quant-card flex flex-col justify-between border border-hairline bg-panel p-2.5 text-xs"
-                              >
-                                <div>
-                                  <div className="flex items-start justify-between gap-2">
-                                    <span className="font-bold text-ink">{vote.master_name}</span>
-                                    <span className="font-mono text-[10px] font-bold text-gain tabular-nums">
-                                      {vote.score.toFixed(0)}đ
-                                    </span>
-                                  </div>
-                                  <p className="mt-1 text-ink">{vote.finding_vi}</p>
-                                </div>
-                                <div className="mt-2 flex items-start gap-1 border-t border-hairline pt-1.5 text-[11px] text-muted">
-                                  <BookOpen className="mt-0.5 h-3 w-3 flex-none text-gain" aria-hidden="true" />
-                                  <span>{vote.core_lesson_vi}</span>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </details>
-                      );
-                    })}
-                  </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5 rounded-full border border-hairline bg-[#f5f6f8] px-3 py-1">
+                  <Search className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
+                  <input
+                    type="search"
+                    aria-label="Search strategy filter"
+                    value={masterQuery}
+                    onChange={(e) => setMasterQuery(e.target.value)}
+                    placeholder="Filter…"
+                    className="w-36 bg-transparent text-xs text-ink outline-none placeholder:text-subtle"
+                  />
                 </div>
-              ) : null}
-
-              {mathReport ? (
-                <div className="border-t border-hairline pt-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
-                    <span className="font-bold text-ink">
-                      Hệ Thống {mathReport.total_formulas} Công Thức Toán Định Lượng (PSR {mathReport.probabilistic_sharpe_pct.toFixed(1)}% · Omega {mathReport.omega_ratio.toFixed(2)}x)
-                    </span>
-                    <div className="flex items-center gap-1.5 border border-hairline bg-canvas px-2.5 py-1">
-                      <Search className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
-                      <label htmlFor="formula-search-input" className="sr-only">
-                        Tìm công thức toán học
-                      </label>
-                      <input
-                        id="formula-search-input"
-                        type="search"
-                        value={formulaQuery}
-                        onChange={(e) => setFormulaQuery(e.target.value)}
-                        placeholder="Tìm công thức (Kalman, VPIN, Hawkes...)"
-                        className="w-52 bg-transparent text-xs text-ink outline-none placeholder:text-subtle"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="quant-accordion">
-                    {mathReport.domain_summaries.map((dom, domIdx) => {
-                      const fq = formulaQuery.trim().toLowerCase();
-                      const domFormulas = mathReport.formulas.filter((fm) => {
-                        if (fm.domain_vi !== dom.domain_name_vi) return false;
-                        if (!fq) return true;
-                        return (
-                          fm.formula_id.toLowerCase().includes(fq) ||
-                          fm.name_vi.toLowerCase().includes(fq) ||
-                          fm.citation.toLowerCase().includes(fq)
-                        );
-                      });
-                      if (domFormulas.length === 0) {
-                        return null;
-                      }
-                      return (
-                        <details key={dom.domain_code} open={domIdx === 0 || fq.length > 0}>
-                          <summary className="text-xs font-semibold text-ink">
-                            <span className="font-bold text-ink">{dom.domain_name_vi}</span>
-                            <span className="ml-auto font-mono text-[11px] text-gain tabular-nums">
-                              {dom.bullish_count}/{dom.formula_count} Tích cực · TB {dom.avg_score.toFixed(1)}
-                            </span>
-                          </summary>
-                          <div className="grid grid-cols-1 gap-2 border-t border-hairline p-3 md:grid-cols-2 lg:grid-cols-3">
-                            {domFormulas.map((fm) => (
-                              <div
-                                key={fm.formula_id}
-                                className="flex flex-col justify-between border border-hairline bg-panel p-2.5 text-xs"
-                              >
-                                <div className="flex items-start justify-between gap-2">
-                                  <span className="font-semibold text-ink">
-                                    <span className="font-mono text-gain">{fm.formula_id}</span> · {fm.name_vi}
-                                  </span>
-                                  <span className="font-mono text-[10px] font-bold text-gain tabular-nums">
-                                    {fm.score.toFixed(1)}/100
-                                  </span>
-                                </div>
-                                <div className="mt-1 flex items-center justify-between font-mono text-[10px] text-subtle tabular-nums">
-                                  <span>{fm.citation}</span>
-                                  <span className="text-ink">= {fm.raw_value}</span>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </details>
-                      );
-                    })}
-                  </div>
+                <div className="flex rounded-full bg-[#f5f6f8] p-0.5 text-[11px]">
+                  {(["ALL", "BULL", "BEAR"] as const).map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setMasterSignalFilter(f)}
+                      className={`rounded-full px-2.5 py-1 font-semibold ${
+                        masterSignalFilter === f
+                          ? "bg-[#0d0e10] text-white"
+                          : "text-muted hover:text-ink"
+                      }`}
+                    >
+                      {f}
+                    </button>
+                  ))}
                 </div>
-              ) : null}
+              </div>
             </div>
-          </details>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {world.master_votes
+                .filter((mv) => {
+                  if (
+                    masterSignalFilter === "BULL" &&
+                    mv.signal !== "MUA_MANH" &&
+                    mv.signal !== "UNG_HO_MUA"
+                  ) {
+                    return false;
+                  }
+                  if (masterSignalFilter === "BEAR" && mv.signal !== "CANH_BAO_BAN") {
+                    return false;
+                  }
+                  const q = masterQuery.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    mv.master_name.toLowerCase().includes(q) ||
+                    mv.origin_book_or_school.toLowerCase().includes(q)
+                  );
+                })
+                .slice(0, 18)
+                .map((vote) => (
+                  <div
+                    key={vote.framework_id}
+                    className="flex items-center justify-between rounded-xl border border-hairline bg-[#fafbfc] px-3 py-2"
+                  >
+                    <span className="truncate font-medium text-ink">{vote.master_name}</span>
+                    <span className="ml-2 font-mono text-[11px] font-bold text-gain tabular-nums">
+                      {vote.score.toFixed(0)}
+                    </span>
+                  </div>
+                ))}
+            </div>
+          </div>
         ) : null}
-    </>
+
+        {mathReport ? (
+          <div className="space-y-3 border-t border-hairline pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-ink">
+                Quant Formulas (PSR {mathReport.probabilistic_sharpe_pct.toFixed(1)}% · Omega{" "}
+                {mathReport.omega_ratio.toFixed(2)}x)
+              </span>
+              <div className="flex items-center gap-1.5 rounded-full border border-hairline bg-[#f5f6f8] px-3 py-1">
+                <Search className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
+                <input
+                  type="search"
+                  aria-label="Search formulas"
+                  value={formulaQuery}
+                  onChange={(e) => setFormulaQuery(e.target.value)}
+                  placeholder="Kalman, VPIN…"
+                  className="w-36 bg-transparent text-xs text-ink outline-none placeholder:text-subtle"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {mathReport.formulas
+                .filter((fm) => {
+                  const fq = formulaQuery.trim().toLowerCase();
+                  if (!fq) return true;
+                  return (
+                    fm.formula_id.toLowerCase().includes(fq) ||
+                    fm.citation.toLowerCase().includes(fq)
+                  );
+                })
+                .slice(0, 18)
+                .map((fm) => (
+                  <div
+                    key={fm.formula_id}
+                    className="flex items-center justify-between rounded-xl border border-hairline bg-[#fafbfc] px-3 py-2 font-mono text-[11px]"
+                  >
+                    <span className="truncate text-ink">
+                      {fm.formula_id} · {fm.citation}
+                    </span>
+                    <span className="ml-2 font-bold text-gain tabular-nums">
+                      {fm.score.toFixed(0)}
+                    </span>
+                  </div>
+                ))}
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </details>
   );
 }

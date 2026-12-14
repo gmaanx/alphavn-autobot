@@ -6,7 +6,6 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldAlert,
-  ShieldCheck,
   SkipForward,
   Square,
   Trash2,
@@ -82,159 +81,152 @@ export function ExecutionRiskWorkspace({
   const isLiveMode = brokerMode === "DNSE_LIGHTSPEED_V2" && !inReplay;
 
   return (
-    <div className="space-y-3">
-      <section className="flex flex-wrap items-center justify-between gap-2 border border-hairline bg-panel px-4 py-2.5 text-xs">
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="font-semibold uppercase tracking-wider text-ink">Nguồn Tài Khoản Đang Hoạt Động:</span>
-          <div className="flex border border-hairline bg-canvas">
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-medium tracking-tight text-ink sm:text-[2rem]">
+          Account &amp; Orders
+        </h1>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex rounded-full border border-hairline bg-white p-0.5">
             <button
               type="button"
               onClick={() => onSwitchBrokerMode("DNSE_LIGHTSPEED_V2")}
-              className={`px-3 py-1 font-mono text-xs font-bold ${
-                isLiveMode ? "bg-gain/20 text-gain" : "text-muted hover:text-ink"
+              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                isLiveMode ? "bg-[#0d0e10] text-white" : "text-muted hover:text-ink"
               }`}
             >
-              THỰC CHIẾN TIỀN THẬT (DNSE)
+              Live DNSE
             </button>
             <button
               type="button"
               onClick={() => onSwitchBrokerMode("PAPER")}
-              className={`px-3 py-1 font-mono text-xs font-bold ${
-                !isLiveMode ? "bg-warn/20 text-warn" : "text-muted hover:text-ink"
+              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                !isLiveMode ? "bg-[#0d0e10] text-white" : "text-muted hover:text-ink"
               }`}
             >
-              VÍ TẬP GIẢ LẬP
+              Paper
             </button>
           </div>
-          {isLiveMode && dnseStatus ? (
-            <span className="font-mono text-[11px] text-muted tabular-nums">
-              Tiểu khoản: {dnseStatus.account_no || "—"} · Lưu ký: {dnseStatus.custody_code || "—"} · Tiền treo chờ khớp: {formatVnd(dnseStatus.order_secured_vnd)} đ
-            </span>
+
+          {isLiveMode ? (
+            <button
+              type="button"
+              onClick={onRefreshLiveAccount}
+              className="lumin-pill-lime"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Sync DNSE</span>
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      <section className="grid grid-cols-2 gap-3.5 lg:grid-cols-5">
+        <div className="lumin-dark-card p-5">
+          <div className="text-xs text-[#9ca3af]">Net Asset Value</div>
+          <div className="mt-2 font-mono text-xl font-bold text-white tabular-nums">
+            {portfolio ? `${formatVnd(portfolio.nav_vnd)} ₫` : "—"}
+          </div>
+          {isLiveMode && dnseStatus?.account_no ? (
+            <div className="mt-1 font-mono text-[10px] text-[#cefa26]">
+              {dnseStatus.account_no} · 0% Margin
+            </div>
           ) : null}
         </div>
 
-        {isLiveMode ? (
-          <button
-            type="button"
-            onClick={onRefreshLiveAccount}
-            className="flex items-center gap-1.5 border border-gain/40 bg-gain/15 px-3 py-1 font-mono text-xs font-semibold text-gain hover:bg-gain/25"
-          >
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Đồng Bộ Từ Sàn DNSE</span>
-          </button>
-        ) : null}
-      </section>
+        <div className="lumin-card p-5">
+          <div className="text-xs text-muted">Available Cash</div>
+          <div className="mt-2 font-mono text-xl font-bold text-ink tabular-nums">
+            {portfolio ? `${formatVnd(portfolio.cash_vnd)} ₫` : "—"}
+          </div>
+        </div>
 
-      <section className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <div className="bento-forest-tile">
-          <div className="tile-muted text-[11px] font-medium">
-            {isLiveMode ? "Tổng tài sản thật DNSE" : "Tổng tài sản ví tập"}
-          </div>
-          <div className="mt-2 font-mono text-lg font-bold text-white tabular-nums">
-            {portfolio ? `${formatVnd(portfolio.nav_vnd)} đ` : "—"}
-          </div>
-        </div>
-        <div className="bento-kpi-tile">
-          <div className="text-[11px] font-medium text-muted">
-            {isLiveMode ? "Tiền mặt thật khả dụng" : "Tiền mặt sẵn có"}
-          </div>
-          <div className="mt-2 font-mono text-lg font-bold text-ink tabular-nums">
-            {portfolio ? `${formatVnd(portfolio.cash_vnd)} đ` : "—"}
-          </div>
-        </div>
-        <div className="bento-kpi-tile">
-          <div className="text-[11px] font-medium text-muted">Lãi / lỗ đang nắm giữ</div>
+        <div className="lumin-card p-5">
+          <div className="text-xs text-muted">Unrealized P&amp;L</div>
           <div
-            className={`mt-2 font-mono text-base font-bold tabular-nums ${
+            className={`mt-2 font-mono text-lg font-bold tabular-nums ${
               (portfolio?.unrealized_pnl_vnd ?? 0) >= 0 ? "text-gain" : "text-loss"
             }`}
           >
             {portfolio
-              ? `${formatVnd(portfolio.unrealized_pnl_vnd)}đ (${formatPct(portfolio.unrealized_pnl_pct, 2, true)})`
+              ? `${formatVnd(portfolio.unrealized_pnl_vnd)} ₫ (${formatPct(portfolio.unrealized_pnl_pct, 2, true)})`
               : "—"}
           </div>
         </div>
-        <div className="bento-kpi-tile">
-          <div className="text-[11px] font-medium text-muted">Tỷ trọng cổ phiếu</div>
-          <div className="mt-2 font-mono text-lg font-bold text-ink tabular-nums">
+
+        <div className="lumin-card p-5">
+          <div className="text-xs text-muted">Equity Exposure</div>
+          <div className="mt-2 font-mono text-xl font-bold text-ink tabular-nums">
             {portfolio ? `${portfolio.total_exposure_pct.toFixed(1)}%` : "—"}
-            <span className="ml-1.5 text-xs font-normal text-subtle">
-              / {((riskConfig?.max_total_exposure_pct ?? 0.85) * 100).toFixed(0)}%
-            </span>
           </div>
         </div>
-        <div className="bento-kpi-tile col-span-2 lg:col-span-1">
-          <div className="text-[11px] font-medium text-muted">Sụt giảm trong ngày</div>
+
+        <div className="lumin-card col-span-2 p-5 lg:col-span-1">
+          <div className="text-xs text-muted">Daily Drawdown</div>
           <div
-            className={`mt-2 font-mono text-lg font-bold tabular-nums ${
+            className={`mt-2 font-mono text-xl font-bold tabular-nums ${
               (portfolio?.daily_drawdown_pct ?? 0) > 1.5 ? "text-loss" : "text-ink"
             }`}
           >
             {portfolio ? `-${portfolio.daily_drawdown_pct.toFixed(2)}%` : "—"}
-            <span className="ml-1.5 text-xs font-normal text-subtle">
-              / -{((riskConfig?.daily_drawdown_kill_pct ?? 0.03) * 100).toFixed(1)}%
-            </span>
           </div>
         </div>
       </section>
 
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-        <section className="border border-hairline bg-panel lg:col-span-8">
-          <div className="border-b border-hairline px-3.5 py-2.5">
-            <h2 className="text-xs font-bold text-ink">
-              {isLiveMode
-                ? "Danh mục nắm giữ & Lịch hàng về T+2.5"
-                : "Danh mục ví tập & Lịch hàng về T+2.5"}
-            </h2>
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <section className="lumin-card overflow-hidden lg:col-span-8">
+          <div className="border-b border-hairline px-5 py-4">
+            <h2 className="text-base font-semibold text-ink">Holdings &amp; T+2.5 Settlement</h2>
           </div>
 
           <div
             tabIndex={0}
             role="region"
-            aria-label="Danh mục cổ phiếu và hàng chờ về T+2.5"
-            className="table-wrapper max-h-[300px] border-0"
+            aria-label="Holdings and settlement schedule"
+            className="table-wrapper max-h-[320px]"
           >
             <table className="text-left text-xs">
               <thead>
-                <tr className="border-b border-hairline text-[10px] uppercase tracking-wider text-muted">
-                  <th scope="col" className="px-3 py-2">Mã CP</th>
-                  <th scope="col" className="px-2 py-2 text-right">Chờ T+0</th>
-                  <th scope="col" className="px-2 py-2 text-right">Chờ T+1</th>
-                  <th scope="col" className="px-2 py-2 text-right">Chờ T+2</th>
-                  <th scope="col" className="px-2.5 py-2 text-right text-gain">Được Phép Bán</th>
-                  <th scope="col" className="px-2.5 py-2 text-right">Giá Vốn</th>
-                  <th scope="col" className="px-2.5 py-2 text-right">Giá Thị Trường</th>
-                  <th scope="col" className="px-2.5 py-2 text-right">Mức Cắt Lỗ</th>
-                  <th scope="col" className="px-2.5 py-2 text-right">Lãi / Lỗ</th>
-                  <th scope="col" className="px-3 py-2 text-center">Thao Tác</th>
+                <tr className="border-b border-hairline text-[11px] font-medium text-muted">
+                  <th scope="col" className="px-4 py-3">Ticker</th>
+                  <th scope="col" className="px-2 py-3 text-right">T+0</th>
+                  <th scope="col" className="px-2 py-3 text-right">T+1</th>
+                  <th scope="col" className="px-2 py-3 text-right">T+2</th>
+                  <th scope="col" className="px-2.5 py-3 text-right text-gain">Sellable</th>
+                  <th scope="col" className="px-2.5 py-3 text-right">Avg Cost</th>
+                  <th scope="col" className="px-2.5 py-3 text-right">Last</th>
+                  <th scope="col" className="px-2.5 py-3 text-right">Stop</th>
+                  <th scope="col" className="px-2.5 py-3 text-right">P&amp;L</th>
+                  <th scope="col" className="px-4 py-3 text-center">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-hairline font-mono text-[11px]">
                 {holdings.map((h) => (
                   <tr key={h.symbol}>
-                    <th scope="row" className="px-3 py-2 font-bold text-ink">
-                      {h.symbol} <span className="text-[10px] font-normal text-subtle">{h.exchange}</span>
+                    <th scope="row" className="px-4 py-2.5 font-bold text-ink">
+                      {h.symbol} <span className="font-normal text-subtle">{h.exchange}</span>
                     </th>
-                    <td className="px-2 py-2 text-right text-warn tabular-nums">{formatInt(h.pending_t0)}</td>
-                    <td className="px-2 py-2 text-right text-warn tabular-nums">{formatInt(h.pending_t1)}</td>
-                    <td className="px-2 py-2 text-right text-warn tabular-nums">{formatInt(h.pending_t2)}</td>
-                    <td className="px-2.5 py-2 text-right font-semibold text-gain tabular-nums">
+                    <td className="px-2 py-2.5 text-right text-warn tabular-nums">{formatInt(h.pending_t0)}</td>
+                    <td className="px-2 py-2.5 text-right text-warn tabular-nums">{formatInt(h.pending_t1)}</td>
+                    <td className="px-2 py-2.5 text-right text-warn tabular-nums">{formatInt(h.pending_t2)}</td>
+                    <td className="px-2.5 py-2.5 text-right font-semibold text-gain tabular-nums">
                       {formatInt(h.sellable_qty)}
                     </td>
-                    <td className="px-2.5 py-2 text-right text-muted tabular-nums">{formatVnd(h.avg_cost_vnd)}</td>
-                    <td className="px-2.5 py-2 text-right text-ink tabular-nums">{formatVnd(h.market_price_vnd)}</td>
-                    <td className="px-2.5 py-2 text-right text-loss tabular-nums">
+                    <td className="px-2.5 py-2.5 text-right text-muted tabular-nums">{formatVnd(h.avg_cost_vnd)}</td>
+                    <td className="px-2.5 py-2.5 text-right text-ink tabular-nums">{formatVnd(h.market_price_vnd)}</td>
+                    <td className="px-2.5 py-2.5 text-right text-loss tabular-nums">
                       {h.active_stop_loss_vnd ? formatVnd(h.active_stop_loss_vnd) : "—"}
                     </td>
                     <td
-                      className={`px-2.5 py-2 text-right tabular-nums ${
+                      className={`px-2.5 py-2.5 text-right font-semibold tabular-nums ${
                         h.unrealized_pnl_pct >= 0 ? "text-gain" : "text-loss"
                       }`}
                     >
                       {formatPct(h.unrealized_pnl_pct * 100, 2, true)}
                     </td>
-                    <td className="px-3 py-2 text-center">
-                      <div className="flex flex-wrap items-center justify-center gap-1">
+                    <td className="px-4 py-2.5 text-center">
+                      <div className="flex flex-wrap items-center justify-center gap-1.5">
                         <button
                           type="button"
                           onClick={() =>
@@ -245,17 +237,13 @@ export function ExecutionRiskWorkspace({
                               h.sellable_qty < 100,
                             )
                           }
-                          className={`border px-2 py-0.5 text-[10px] font-semibold ${
+                          className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${
                             h.sellable_qty > 0
-                              ? "border-loss/50 bg-loss/15 text-loss hover:bg-loss/25"
-                              : "border-warn/40 bg-warn/10 text-warn"
+                              ? "bg-rose-50 text-loss hover:bg-rose-100"
+                              : "bg-amber-50 text-warn"
                           }`}
                         >
-                          {h.sellable_qty > 0
-                            ? isLiveMode
-                              ? `BÁN THẬT ${h.sellable_qty} cp`
-                              : `Bán ${h.sellable_qty} cp`
-                            : "Đang khóa T+2.5"}
+                          {h.sellable_qty > 0 ? `Sell ${h.sellable_qty}` : "T+2.5 Locked"}
                         </button>
                         {isLiveMode && h.sellable_qty > 0 && h.active_stop_loss_vnd ? (
                           <button
@@ -267,10 +255,9 @@ export function ExecutionRiskWorkspace({
                                 h.active_stop_loss_vnd ?? Math.round(h.market_price_vnd * 0.94),
                               )
                             }
-                            title="Gửi lệnh cắt lỗ điều kiện STOP trực tiếp lên máy chủ DNSE (tắt máy tính vẫn tự chạy)"
-                            className="border border-gain/50 bg-gain/15 px-2 py-0.5 text-[10px] font-semibold text-gain hover:bg-gain/25"
+                            className="rounded-full bg-[#0d0e10] px-2.5 py-1 text-[10px] font-semibold text-[#cefa26]"
                           >
-                            Cài STOP Server
+                            Arm Stop
                           </button>
                         ) : null}
                       </div>
@@ -279,10 +266,8 @@ export function ExecutionRiskWorkspace({
                 ))}
                 {holdings.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="px-3 py-8 text-center font-sans text-xs text-muted">
-                      {isLiveMode
-                        ? "Tài khoản thật Entrade X hiện đang giữ 100% tiền mặt, chưa có vị thế cổ phiếu nào đang mở."
-                        : "Chưa có cổ phiếu nào trong Ví Tập."}
+                    <td colSpan={10} className="px-4 py-8 text-center font-sans text-xs text-muted">
+                      No open positions. Holding 100% cash.
                     </td>
                   </tr>
                 ) : null}
@@ -291,244 +276,230 @@ export function ExecutionRiskWorkspace({
           </div>
         </section>
 
-        <section className="space-y-3 lg:col-span-4">
-          <div className="border border-hairline bg-panel p-3.5">
-            <h3 className="border-b border-hairline pb-2 text-xs font-semibold uppercase tracking-wider text-ink">
-              Cấu Hình Tự Động &amp; Bảo Vệ Rủi Ro
-            </h3>
+        <section className="lumin-card space-y-4 p-5 lg:col-span-4">
+          <h3 className="text-base font-semibold text-ink">Risk &amp; Controls</h3>
 
-            <div className="mt-3 space-y-3 text-xs">
-              <div>
-                <div className="mb-1 text-[10px] uppercase tracking-wider text-subtle">
-                  Chế Độ Vào Lệnh
-                </div>
-                <div className="grid grid-cols-2 border border-hairline bg-canvas">
-                  {(["SEMI_AUTO", "FULL_AUTO"] as ExecutionMode[]).map((mode) => {
-                    const active = riskConfig?.execution_mode === mode;
-                    return (
-                      <button
-                        key={mode}
-                        type="button"
-                        onClick={() => onUpdateRisk({ execution_mode: mode })}
-                        className={`py-1.5 font-mono text-xs font-semibold ${
-                          active ? "bg-elevated text-gain" : "text-muted hover:text-ink"
-                        }`}
-                      >
-                        {mode === "SEMI_AUTO" ? "BÁN TỰ ĐỘNG (Duyệt Tay)" : "TỰ ĐỘNG 100%"}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 rounded-full bg-[#f5f6f8] p-1">
+              {(["SEMI_AUTO", "FULL_AUTO"] as ExecutionMode[]).map((mode) => {
+                const active = riskConfig?.execution_mode === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => onUpdateRisk({ execution_mode: mode })}
+                    className={`rounded-full py-1.5 text-xs font-semibold transition-colors ${
+                      active ? "bg-[#0d0e10] text-white" : "text-muted hover:text-ink"
+                    }`}
+                  >
+                    {mode === "SEMI_AUTO" ? "Semi-Auto" : "Full Auto"}
+                  </button>
+                );
+              })}
+            </div>
 
-              <label className="flex cursor-pointer items-center justify-between border border-hairline bg-canvas px-2.5 py-2">
-                <span className="text-[11px] text-ink">Cho phép khớp Lô lẻ (1–99 cp cho vốn nhỏ)</span>
+            <label className="flex cursor-pointer items-center justify-between rounded-2xl bg-[#f5f6f8] px-3.5 py-2.5">
+              <span className="text-ink">Allow odd-lot orders</span>
+              <input
+                type="checkbox"
+                checked={riskConfig?.allow_odd_lot ?? true}
+                onChange={(e) => onUpdateRisk({ allow_odd_lot: e.target.checked })}
+              />
+            </label>
+
+            <label className="flex cursor-pointer items-center justify-between rounded-2xl bg-[#f5f6f8] px-3.5 py-2.5">
+              <span className="text-ink">AI news veto blocks buys</span>
+              <input
+                type="checkbox"
+                checked={riskConfig?.ai_veto_blocks_auto_execution ?? true}
+                onChange={(e) =>
+                  onUpdateRisk({ ai_veto_blocks_auto_execution: e.target.checked })
+                }
+              />
+            </label>
+
+            <label className="flex cursor-pointer items-center justify-between rounded-2xl bg-[#f5f6f8] px-3.5 py-2.5">
+              <span className="text-ink">Allow ATO / ATC automation</span>
+              <input
+                type="checkbox"
+                checked={riskConfig?.allow_ato_atc_automation ?? false}
+                onChange={(e) =>
+                  onUpdateRisk({ allow_ato_atc_automation: e.target.checked })
+                }
+              />
+            </label>
+
+            <div className="border-t border-hairline pt-3">
+              <div className="mb-1.5 text-[11px] font-medium text-muted">Market Replay (Paper)</div>
+              <div className="flex flex-wrap items-center gap-1.5">
                 <input
-                  type="checkbox"
-                  checked={riskConfig?.allow_odd_lot ?? true}
-                  onChange={(e) => onUpdateRisk({ allow_odd_lot: e.target.checked })}
+                  aria-label="Replay ticker"
+                  type="text"
+                  value={replaySym}
+                  onChange={(e) => setReplaySym(e.target.value.toUpperCase())}
+                  className="w-16 rounded-full border border-hairline bg-[#f5f6f8] px-2.5 py-1.5 font-mono text-xs text-ink"
                 />
-              </label>
-
-              <label className="flex cursor-pointer items-center justify-between border border-hairline bg-canvas px-2.5 py-2">
-                <span className="text-[11px] text-ink">Chặn mua tự động nếu AI phát hiện tin xấu</span>
-                <input
-                  type="checkbox"
-                  checked={riskConfig?.ai_veto_blocks_auto_execution ?? true}
-                  onChange={(e) =>
-                    onUpdateRisk({ ai_veto_blocks_auto_execution: e.target.checked })
-                  }
-                />
-              </label>
-
-              <label className="flex cursor-pointer items-center justify-between border border-hairline bg-canvas px-2.5 py-2">
-                <span className="text-[11px] text-ink">Cho phép đặt lệnh phiên ATO / ATC</span>
-                <input
-                  type="checkbox"
-                  checked={riskConfig?.allow_ato_atc_automation ?? false}
-                  onChange={(e) =>
-                    onUpdateRisk({ allow_ato_atc_automation: e.target.checked })
-                  }
-                />
-              </label>
-
-              <div className="border-t border-hairline pt-2.5">
-                <div className="mb-1.5 text-[10px] uppercase tracking-wider text-subtle">
-                  Bộ Tua Lại Thị Trường (Chỉ Dùng Tiền Ảo Khi Luyện Tập)
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <input
-                    aria-label="Mã cổ phiếu phát lại"
-                    type="text"
-                    value={replaySym}
-                    onChange={(e) => setReplaySym(e.target.value.toUpperCase())}
-                    className="w-20 border border-hairline bg-canvas px-2 py-1 font-mono text-xs text-ink"
-                  />
-                  <select
-                    aria-label="Khung thời gian phát lại"
-                    value={replayTf}
-                    onChange={(e) => setReplayTf(e.target.value)}
-                    className="border border-hairline bg-canvas px-2 py-1 font-mono text-xs text-ink"
-                  >
-                    <option value="1D">Ngày (1D)</option>
-                    <option value="15m">15 Phút</option>
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onReplayControl("start", { symbol: replaySym, timeframe: replayTf })
-                    }
-                    className="flex items-center gap-1 border border-gain/40 bg-gain/15 px-2.5 py-1 font-mono text-xs text-gain"
-                  >
-                    <Play className="h-3 w-3" aria-hidden="true" />
-                    <span>Chạy</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onReplayControl("pause")}
-                    aria-label="Tạm dừng phát lại"
-                    className="border border-hairline bg-elevated px-2 py-1 text-muted hover:text-ink"
-                  >
-                    <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onReplayControl("step")}
-                    aria-label="Nhích 1 nến"
-                    className="border border-hairline bg-elevated px-2 py-1 text-muted hover:text-ink"
-                  >
-                    <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onReplayControl("stop")}
-                    aria-label="Dừng phát lại"
-                    className="border border-hairline bg-elevated px-2 py-1 text-muted hover:text-loss"
-                  >
-                    <Square className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="border-t border-hairline pt-2.5">
-                <label htmlFor="ntfy-url-input" className="block text-[10px] uppercase tracking-wider text-subtle">
-                  Kênh Báo Kèo &amp; Khớp Lệnh Về Điện Thoại (ntfy)
-                </label>
-                <div className="mt-1 flex gap-1.5">
-                  <input
-                    id="ntfy-url-input"
-                    type="text"
-                    placeholder="https://ntfy.sh/ten-kenh-rieng-cua-ban"
-                    value={topicDraft}
-                    onChange={(e) => setTopicDraft(e.target.value)}
-                    className="min-w-0 flex-1 border border-hairline bg-canvas px-2.5 py-1 font-mono text-xs text-ink"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => onTestNtfy(topicDraft)}
-                    className="flex items-center gap-1 border border-hairline bg-elevated px-2.5 py-1 font-mono text-xs text-ink hover:border-subtle"
-                  >
-                    <Bell className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Gửi Thử</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 border-t border-hairline pt-3">
+                <select
+                  aria-label="Replay timeframe"
+                  value={replayTf}
+                  onChange={(e) => setReplayTf(e.target.value)}
+                  className="lumin-select py-1.5"
+                >
+                  <option value="1D">1D</option>
+                  <option value="15m">15m</option>
+                </select>
                 <button
                   type="button"
-                  onClick={onOpenKillDialog}
-                  className={`flex items-center justify-center gap-1.5 border py-2 font-mono text-xs font-bold ${
-                    killActive
-                      ? "border-gain/50 bg-gain/15 text-gain"
-                      : "border-loss bg-loss/20 text-loss hover:bg-loss/30"
-                  }`}
+                  onClick={() =>
+                    onReplayControl("start", { symbol: replaySym, timeframe: replayTf })
+                  }
+                  className="lumin-pill-lime py-1.5 text-[11px]"
                 >
-                  <ShieldAlert className="h-4 w-4" aria-hidden="true" />
-                  <span>{killActive ? "MỞ KHÓA LỆNH" : "NGẮT KHẨN CẤP"}</span>
+                  <Play className="h-3 w-3" aria-hidden="true" />
+                  <span>Run</span>
                 </button>
-
-                {!isLiveMode ? (
-                  <button
-                    type="button"
-                    onClick={onOpenResetDialog}
-                    className="flex items-center justify-center gap-1.5 border border-hairline bg-elevated py-2 font-mono text-xs text-muted hover:border-subtle hover:text-ink"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Làm Mới Ví Tập</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={onRefreshLiveAccount}
-                    className="flex items-center justify-center gap-1.5 border border-gain/40 bg-elevated py-2 font-mono text-xs text-gain hover:bg-gain/15"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Tải Lại Số Dư</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => onReplayControl("pause")}
+                  aria-label="Pause replay"
+                  className="lumin-icon-btn h-8 w-8"
+                >
+                  <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onReplayControl("step")}
+                  aria-label="Step one bar"
+                  className="lumin-icon-btn h-8 w-8"
+                >
+                  <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onReplayControl("stop")}
+                  aria-label="Stop replay"
+                  className="lumin-icon-btn h-8 w-8"
+                >
+                  <Square className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
               </div>
+            </div>
+
+            <div className="border-t border-hairline pt-3">
+              <label htmlFor="ntfy-url-input" className="block text-[11px] font-medium text-muted">
+                Push Alert Topic (ntfy)
+              </label>
+              <div className="mt-1.5 flex gap-1.5">
+                <input
+                  id="ntfy-url-input"
+                  type="text"
+                  placeholder="https://ntfy.sh/your-topic"
+                  value={topicDraft}
+                  onChange={(e) => setTopicDraft(e.target.value)}
+                  className="min-w-0 flex-1 rounded-full border border-hairline bg-[#f5f6f8] px-3 py-1.5 font-mono text-xs text-ink"
+                />
+                <button
+                  type="button"
+                  onClick={() => onTestNtfy(topicDraft)}
+                  className="lumin-pill-ghost py-1.5 text-[11px]"
+                >
+                  <Bell className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Test</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 border-t border-hairline pt-3">
+              <button
+                type="button"
+                onClick={onOpenKillDialog}
+                className={`flex items-center justify-center gap-1.5 rounded-full py-2 text-xs font-semibold ${
+                  killActive
+                    ? "bg-[#0d0e10] text-[#cefa26]"
+                    : "bg-rose-50 text-loss hover:bg-rose-100"
+                }`}
+              >
+                <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{killActive ? "Unlock" : "Kill Switch"}</span>
+              </button>
+
+              {!isLiveMode ? (
+                <button
+                  type="button"
+                  onClick={onOpenResetDialog}
+                  className="lumin-pill-ghost py-2"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Reset Paper</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onRefreshLiveAccount}
+                  className="lumin-pill-ghost py-2"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Refresh</span>
+                </button>
+              )}
             </div>
           </div>
         </section>
       </div>
 
       {isLiveMode ? (
-        <section className="border border-gain/40 bg-panel">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline px-3.5 py-2.5">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-gain" aria-hidden="true" />
-              <h3 className="text-xs font-bold text-ink">
-                Lệnh điều kiện STOP trên server DNSE ({stopOrders.length})
-              </h3>
-            </div>
+        <section className="lumin-card overflow-hidden">
+          <div className="border-b border-hairline px-5 py-4">
+            <h3 className="text-base font-semibold text-ink">
+              DNSE Server Stop Orders ({stopOrders.length})
+            </h3>
           </div>
           <div
             tabIndex={0}
             role="region"
-            aria-label="Lệnh điều kiện STOP trên máy chủ DNSE"
-            className="table-wrapper max-h-[200px] border-0"
+            aria-label="Server stop orders"
+            className="table-wrapper max-h-[220px]"
           >
             <table className="text-left text-xs">
               <thead>
-                <tr className="border-b border-hairline text-[10px] uppercase tracking-wider text-muted">
-                  <th scope="col" className="px-3 py-2">Mã CP</th>
-                  <th scope="col" className="px-2 py-2">Chiều</th>
-                  <th scope="col" className="px-2 py-2 text-right">Khối Lượng</th>
-                  <th scope="col" className="px-2.5 py-2 text-right">Điều Kiện Kích Hoạt</th>
-                  <th scope="col" className="px-2.5 py-2 text-right">Giá Đặt LO</th>
-                  <th scope="col" className="px-2.5 py-2">Hạn Hiệu Lực</th>
-                  <th scope="col" className="px-2.5 py-2">Trạng Thái</th>
-                  <th scope="col" className="px-2.5 py-2 text-center">Hủy</th>
+                <tr className="border-b border-hairline text-[11px] font-medium text-muted">
+                  <th scope="col" className="px-4 py-3">Ticker</th>
+                  <th scope="col" className="px-2.5 py-3">Side</th>
+                  <th scope="col" className="px-2.5 py-3 text-right">Qty</th>
+                  <th scope="col" className="px-2.5 py-3 text-right">Trigger</th>
+                  <th scope="col" className="px-2.5 py-3 text-right">Limit</th>
+                  <th scope="col" className="px-2.5 py-3">Expiry</th>
+                  <th scope="col" className="px-2.5 py-3">Status</th>
+                  <th scope="col" className="px-4 py-3 text-center">Cancel</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-hairline font-mono text-[11px]">
                 {stopOrders.map((st) => (
                   <tr key={st.order_id}>
-                    <th scope="row" className="px-3 py-1.5 font-semibold text-ink">{st.symbol}</th>
-                    <td className={`px-2 py-1.5 ${st.side === "BUY" ? "text-gain" : "text-loss"}`}>
-                      {st.side === "BUY" ? "MUA" : "BÁN"}
+                    <th scope="row" className="px-4 py-2 font-semibold text-ink">{st.symbol}</th>
+                    <td className={`px-2.5 py-2 ${st.side === "BUY" ? "text-gain" : "text-loss"}`}>
+                      {st.side}
                     </td>
-                    <td className="px-2 py-1.5 text-right text-ink tabular-nums">{formatInt(st.quantity)}</td>
-                    <td className="px-2.5 py-1.5 text-right text-warn tabular-nums">
-                      Giá {st.condition_operator} {formatVnd(st.stop_price_vnd)}đ
+                    <td className="px-2.5 py-2 text-right text-ink tabular-nums">{formatInt(st.quantity)}</td>
+                    <td className="px-2.5 py-2 text-right text-warn tabular-nums">
+                      {st.condition_operator} {formatVnd(st.stop_price_vnd)}
                     </td>
-                    <td className="px-2.5 py-1.5 text-right text-ink tabular-nums">
-                      {formatVnd(st.order_price_vnd)}đ
+                    <td className="px-2.5 py-2 text-right text-ink tabular-nums">
+                      {formatVnd(st.order_price_vnd)}
                     </td>
-                    <td className="px-2.5 py-1.5 text-muted tabular-nums">
+                    <td className="px-2.5 py-2 text-muted tabular-nums">
                       {st.duration_date_time.slice(0, 10) || "GTD"}
                     </td>
-                    <td className="px-2.5 py-1.5 text-gain">{st.status}</td>
-                    <td className="px-2.5 py-1.5 text-center">
+                    <td className="px-2.5 py-2 text-gain">{st.status}</td>
+                    <td className="px-4 py-2 text-center">
                       {st.status.toLowerCase() === "new" ? (
                         <button
                           type="button"
                           onClick={() => onCancelStopOrder(st.order_id)}
-                          className="inline-flex items-center gap-1 border border-loss/50 bg-loss/15 px-2 py-0.5 text-[10px] text-loss hover:bg-loss/25"
+                          className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[10px] text-loss hover:bg-rose-100"
                         >
                           <Trash2 className="h-3 w-3" aria-hidden="true" />
-                          <span>Hủy</span>
+                          <span>Cancel</span>
                         </button>
                       ) : (
                         <span className="text-subtle">—</span>
@@ -538,8 +509,8 @@ export function ExecutionRiskWorkspace({
                 ))}
                 {stopOrders.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-3 py-5 text-center font-sans text-xs text-muted">
-                      Chưa có lệnh điều kiện STOP nào đang kích hoạt trên server DNSE. Robot sẽ tự động cài đặt ngay khi cổ phiếu của bạn về đủ T+2.5!
+                    <td colSpan={8} className="px-4 py-6 text-center font-sans text-xs text-muted">
+                      No active server stop orders.
                     </td>
                   </tr>
                 ) : null}
@@ -549,45 +520,40 @@ export function ExecutionRiskWorkspace({
         </section>
       ) : null}
 
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-        <section className="border border-hairline bg-panel">
-          <div className="border-b border-hairline px-3.5 py-2">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-ink">
-              {isLiveMode
-                ? `Sổ Lệnh Thực Chiến Trên Entrade X (${orders.length})`
-                : `Lịch Sử Đặt Lệnh Ví Tập (${orders.length})`}
-            </h3>
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <section className="lumin-card overflow-hidden">
+          <div className="border-b border-hairline px-5 py-4">
+            <h3 className="text-base font-semibold text-ink">Order Book ({orders.length})</h3>
           </div>
           <div
             tabIndex={0}
             role="region"
-            aria-label="Sổ lệnh giao dịch"
-            className="table-wrapper max-h-[260px] border-0"
+            aria-label="Order history"
+            className="table-wrapper max-h-[260px]"
           >
             <table className="text-left text-xs">
               <thead>
-                <tr className="border-b border-hairline text-[10px] uppercase tracking-wider text-muted">
-                  <th scope="col" className="px-3 py-2">Mã CP</th>
-                  <th scope="col" className="px-2 py-2">Chiều</th>
-                  <th scope="col" className="px-2 py-2 text-right">Số Lượng</th>
-                  <th scope="col" className="px-2.5 py-2 text-right">Giá Đặt / Khớp</th>
-                  <th scope="col" className="px-2.5 py-2">Trạng Thái</th>
-                  <th scope="col" className="px-3 py-2">Chi Tiết</th>
-                  <th scope="col" className="px-2.5 py-2 text-center">Hủy</th>
+                <tr className="border-b border-hairline text-[11px] font-medium text-muted">
+                  <th scope="col" className="px-4 py-3">Ticker</th>
+                  <th scope="col" className="px-2 py-3">Side</th>
+                  <th scope="col" className="px-2 py-3 text-right">Qty</th>
+                  <th scope="col" className="px-2.5 py-3 text-right">Price</th>
+                  <th scope="col" className="px-2.5 py-3">Status</th>
+                  <th scope="col" className="px-4 py-3 text-center">Cancel</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-hairline font-mono text-[11px]">
                 {orders.map((ord) => (
                   <tr key={ord.order_id}>
-                    <th scope="row" className="px-3 py-1.5 font-semibold text-ink">{ord.symbol}</th>
-                    <td className={`px-2 py-1.5 ${ord.side === "BUY" ? "text-gain" : "text-loss"}`}>
-                      {ord.side === "BUY" ? "MUA" : "BÁN"}
+                    <th scope="row" className="px-4 py-2 font-semibold text-ink">{ord.symbol}</th>
+                    <td className={`px-2 py-2 ${ord.side === "BUY" ? "text-gain" : "text-loss"}`}>
+                      {ord.side}
                     </td>
-                    <td className="px-2 py-1.5 text-right text-ink tabular-nums">{formatInt(ord.quantity)}</td>
-                    <td className="px-2.5 py-1.5 text-right text-ink tabular-nums">
-                      {formatVnd(ord.fill_price_vnd ?? ord.requested_price_vnd)}đ
+                    <td className="px-2 py-2 text-right text-ink tabular-nums">{formatInt(ord.quantity)}</td>
+                    <td className="px-2.5 py-2 text-right text-ink tabular-nums">
+                      {formatVnd(ord.fill_price_vnd ?? ord.requested_price_vnd)}
                     </td>
-                    <td className="px-2.5 py-1.5">
+                    <td className="px-2.5 py-2">
                       <span
                         className={
                           ord.status === "FILLED"
@@ -599,26 +565,19 @@ export function ExecutionRiskWorkspace({
                                 : "text-warn"
                         }
                       >
-                        {ord.status === "FILLED"
-                          ? "ĐÃ KHỚP"
-                          : ord.status === "REJECTED"
-                            ? "TỪ CHỐI"
-                            : ord.status === "CANCELLED"
-                              ? "ĐÃ HỦY"
-                              : "CHỜ KHỚP"}
+                        {ord.status}
                       </span>
                     </td>
-                    <td className="px-3 py-1.5 font-sans text-muted">{ord.reason}</td>
-                    <td className="px-2.5 py-1.5 text-center">
+                    <td className="px-4 py-2 text-center">
                       {isLiveMode && ord.status === "PENDING" && ord.mode === "DNSE_LIGHTSPEED_V2" ? (
                         <button
                           type="button"
                           onClick={() => onCancelLiveOrder(ord.order_id)}
-                          aria-label={`Hủy lệnh ${ord.order_id}`}
-                          className="inline-flex items-center gap-1 border border-loss/50 bg-loss/15 px-2 py-0.5 text-[10px] text-loss hover:bg-loss/25"
+                          aria-label={`Cancel order ${ord.order_id}`}
+                          className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[10px] text-loss"
                         >
                           <Trash2 className="h-3 w-3" aria-hidden="true" />
-                          <span>Hủy</span>
+                          <span>Cancel</span>
                         </button>
                       ) : (
                         <span className="text-subtle">—</span>
@@ -628,8 +587,8 @@ export function ExecutionRiskWorkspace({
                 ))}
                 {orders.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-3 py-6 text-center font-sans text-xs text-muted">
-                      Chưa có lệnh giao dịch nào trong phiên hôm nay.
+                    <td colSpan={6} className="px-4 py-6 text-center font-sans text-xs text-muted">
+                      No orders placed today.
                     </td>
                   </tr>
                 ) : null}
@@ -638,34 +597,32 @@ export function ExecutionRiskWorkspace({
           </div>
         </section>
 
-        <section className="border border-hairline bg-panel">
-          <div className="border-b border-hairline px-3.5 py-2">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-ink">
-              Nhật Ký Hệ Thống, Cảnh Báo AI &amp; Quản Trị Rủi Ro
-            </h3>
+        <section className="lumin-card overflow-hidden">
+          <div className="border-b border-hairline px-5 py-4">
+            <h3 className="text-base font-semibold text-ink">Audit Log</h3>
           </div>
           <div
             tabIndex={0}
             role="region"
-            aria-label="Nhật ký hệ thống"
-            className="table-wrapper max-h-[260px] border-0"
+            aria-label="System audit log"
+            className="table-wrapper max-h-[260px]"
           >
             <table className="text-left text-xs">
               <thead>
-                <tr className="border-b border-hairline text-[10px] uppercase tracking-wider text-muted">
-                  <th scope="col" className="px-3 py-2">Phân Loại</th>
-                  <th scope="col" className="px-2.5 py-2">Mức Độ</th>
-                  <th scope="col" className="px-3 py-2">Nội Dung Chi Tiết</th>
+                <tr className="border-b border-hairline text-[11px] font-medium text-muted">
+                  <th scope="col" className="px-4 py-3">Category</th>
+                  <th scope="col" className="px-2.5 py-3">Level</th>
+                  <th scope="col" className="px-4 py-3">Message</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-hairline text-[11px]">
                 {auditLogs.map((log) => (
                   <tr key={log.log_id}>
-                    <th scope="row" className="px-3 py-1.5 font-mono text-[10px] text-muted">
+                    <th scope="row" className="px-4 py-2 font-mono text-[10px] text-muted">
                       {log.category}
                     </th>
                     <td
-                      className={`px-2.5 py-1.5 font-mono text-[10px] ${
+                      className={`px-2.5 py-2 font-mono text-[10px] ${
                         log.severity === "ERROR" || log.severity === "WARNING"
                           ? "text-warn"
                           : "text-gain"
@@ -673,7 +630,7 @@ export function ExecutionRiskWorkspace({
                     >
                       {log.severity}
                     </td>
-                    <td className="px-3 py-1.5 text-ink">{log.message}</td>
+                    <td className="px-4 py-2 text-ink">{log.message}</td>
                   </tr>
                 ))}
               </tbody>

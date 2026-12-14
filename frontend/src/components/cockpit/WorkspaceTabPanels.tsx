@@ -114,7 +114,7 @@ interface WorkspaceTabPanelsProps {
 export function WorkspaceTabPanels(props: WorkspaceTabPanelsProps) {
   const { activeWorkspace } = props;
   return (
-    <main className="mx-auto max-w-[1920px] p-3">
+    <main className="lumin-frame py-6 sm:py-8">
       <div role="tabpanel" aria-labelledby="tab-beginner" hidden={activeWorkspace !== "beginner"}>
         {activeWorkspace === "beginner" ? (
           <BeginnerGuidedWorkspace
@@ -153,6 +153,7 @@ export function WorkspaceTabPanels(props: WorkspaceTabPanelsProps) {
               props.setSelectedSymbol(sym);
               props.setActiveWorkspace("terminal");
             }}
+            onOpenOrders={() => props.setActiveWorkspace("execution")}
           />
         ) : null}
       </div>

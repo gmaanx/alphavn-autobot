@@ -117,7 +117,7 @@ export function useTerminalStreamEffect({
 
       if (envelope.type === "kill_switch") {
         void refreshDeskData(false);
-        notifyBanner("Trạng thái Ngắt Khẩn Cấp đã được cập nhật", "warn");
+        notifyBanner("Emergency kill switch state updated.", "warn");
         return;
       }
 

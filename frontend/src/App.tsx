@@ -170,7 +170,7 @@ export function App() {
       setSignal(chartRes.signal);
       setAiAnalysis(chartRes.ai_analysis);
     } catch (err) {
-      notifyBanner(err instanceof Error ? err.message : "Không thể tải biểu đồ", "error");
+      notifyBanner(err instanceof Error ? err.message : "Failed to load chart", "error");
     }
   }, [notifyBanner]);
 
@@ -217,7 +217,7 @@ export function App() {
         setSelectedSymbol((cur) => (cur === "HPG" ? top.symbol : cur));
       }
     } catch (err) {
-      notifyBanner(err instanceof Error ? err.message : "Lỗi quét bảng giá", "error");
+      notifyBanner(err instanceof Error ? err.message : "Failed to scan market", "error");
     } finally {
       setScannerLoading(false);
     }
@@ -324,19 +324,19 @@ export function App() {
       await refreshBudgetAdvisor(selectedSymbol, timeframe, budgetRef.current, riskProfile, allowOddLot);
       notifyBanner(
         targetMode === "DNSE_LIGHTSPEED_V2"
-          ? `Đã chuyển sang ĐÁNH THẬT trên Entrade X (Tiểu khoản ${res.dnse.account_no} · Tiền thật: ${formatVnd(res.dnse.available_cash_vnd)} đ)`
-          : "Đã chuyển sang Ví Tập Giả Lập (Không ảnh hưởng tiền thật)",
+          ? `Switched to Live DNSE (${res.dnse.account_no} · Cash ${formatVnd(res.dnse.available_cash_vnd)} ₫)`
+          : "Switched to Paper Simulator",
         targetMode === "DNSE_LIGHTSPEED_V2" ? "info" : "warn",
       );
     } catch (err) {
-      notifyBanner(err instanceof Error ? err.message : "Không thể chuyển chế độ tài khoản", "error");
+      notifyBanner(err instanceof Error ? err.message : "Failed to switch broker mode", "error");
     }
   };
 
   const handleRefreshLiveAccount = async () => {
     await refreshDeskData(true);
     await refreshBudgetAdvisor(selectedSymbol, timeframe, budgetVnd, riskProfile, allowOddLot);
-    notifyBanner("Đã đồng bộ số dư tiền thật, danh mục và sổ lệnh mới nhất từ DNSE Entrade X!");
+    notifyBanner("Synced live balances, holdings, and orders from DNSE.");
   };
 
   const handleToggleAutoBot = async (enabled: boolean) => {
@@ -344,13 +344,11 @@ export function App() {
       const res = await terminalApi.configureAutoBot({ enabled });
       setAutoBotStatus(res.autobot);
       notifyBanner(
-        enabled
-          ? "ĐÃ BẬT ROBOT AI TỰ ĐỘNG 100% — Hệ thống sẽ tự quét 24 Huyền thoại & tự mua/bán trong giờ giao dịch!"
-          : "Đã tạm dừng Robot AI Tự Động.",
+        enabled ? "Auto-Bot enabled." : "Auto-Bot paused.",
         enabled ? "info" : "warn",
       );
     } catch (err) {
-      notifyBanner(err instanceof Error ? err.message : "Không thể đổi trạng thái Robot", "error");
+      notifyBanner(err instanceof Error ? err.message : "Failed to update Auto-Bot state", "error");
     }
   };
 
@@ -361,10 +359,10 @@ export function App() {
       setAutoBotStatus(res.autobot);
       setAutopilotPlan(res.plan);
       setPortfolio(res.portfolio);
-      notifyBanner(res.autobot.last_action_vi);
+      notifyBanner(`Scan complete (${res.autobot.scan_count} cycles).`);
       await refreshDeskData(false);
     } catch (err) {
-      notifyBanner(err instanceof Error ? err.message : "Lỗi quét tự động", "error");
+      notifyBanner(err instanceof Error ? err.message : "Auto-scan failed", "error");
     } finally {
       setAutoBotScanning(false);
     }
@@ -382,11 +380,11 @@ export function App() {
       setBrokerMode(res.broker_mode);
       setPortfolio(res.portfolio);
       notifyBanner(
-        `MỞ KHÓA THÀNH CÔNG! Bạn đã có thể đặt lệnh tiền thật trên Entrade X suốt 8 tiếng tới (${res.dnse.trading_token_minutes_left} phút).`,
+        `OTP verified. Live session active for ${res.dnse.trading_token_minutes_left} minutes.`,
       );
       await refreshDeskData(false);
     } catch (err) {
-      notifyBanner(err instanceof Error ? err.message : "Xác thực OTP thất bại", "error");
+      notifyBanner(err instanceof Error ? err.message : "OTP verification failed", "error");
       throw err;
     } finally {
       setOtpBusy(false);
@@ -396,10 +394,10 @@ export function App() {
   const handleRequestEmailOtp = async () => {
     setOtpBusy(true);
     try {
-      const res = await terminalApi.requestDnseEmailOtp();
-      notifyBanner(res.message_vi);
+      await terminalApi.requestDnseEmailOtp();
+      notifyBanner("Email OTP sent.");
     } catch (err) {
-      notifyBanner(err instanceof Error ? err.message : "Không thể gửi Email OTP", "error");
+      notifyBanner(err instanceof Error ? err.message : "Failed to send Email OTP", "error");
     } finally {
       setOtpBusy(false);
     }
@@ -412,10 +410,10 @@ export function App() {
       if (res.dnse_status) {
         setDnseStatus(res.dnse_status);
       }
-      notifyBanner(res.message_vi, res.unlocked ? "info" : "warn");
+      notifyBanner(res.unlocked ? "Smart OTP unlocked." : "Smart OTP request pushed to Entrade X.", res.unlocked ? "info" : "warn");
       await refreshDeskData(false);
     } catch (err) {
-      notifyBanner(err instanceof Error ? err.message : "Không thể đẩy Smart OTP", "error");
+      notifyBanner(err instanceof Error ? err.message : "Smart OTP push failed", "error");
     } finally {
       setOtpBusy(false);
     }
@@ -426,9 +424,9 @@ export function App() {
       const res = await terminalApi.cancelOrder(orderId);
       setPortfolio(res.portfolio);
       setOrders(res.orders);
-      notifyBanner(`Đã gửi yêu cầu hủy lệnh #${orderId} lên sàn DNSE!`);
+      notifyBanner(`Cancel requested for order #${orderId}.`);
     } catch (err) {
-      notifyBanner(err instanceof Error ? err.message : "Không thể hủy lệnh", "error");
+      notifyBanner(err instanceof Error ? err.message : "Failed to cancel order", "error");
     }
   };
 
@@ -445,11 +443,9 @@ export function App() {
         valid_days: 20,
       });
       setStopOrders(res.stop_orders);
-      notifyBanner(
-        `ĐÃ CÀI LỆNH BẢO VỆ STOP TRÊN SERVER DNSE: Tự bán ${qty} cp ${sym} nếu giá <= ${formatVnd(stopPx)} đ (Tắt máy vẫn tự chạy)!`,
-      );
+      notifyBanner(`Server STOP armed: SELL ${qty} ${sym} <= ${formatVnd(stopPx)} ₫`);
     } catch (err) {
-      notifyBanner(err instanceof Error ? err.message : "Không thể cài lệnh STOP", "error");
+      notifyBanner(err instanceof Error ? err.message : "Failed to arm server STOP", "error");
     }
   };
 
@@ -457,9 +453,9 @@ export function App() {
     try {
       const res = await terminalApi.cancelStopOrder(orderId);
       setStopOrders(res.stop_orders);
-      notifyBanner(`Đã hủy lệnh điều kiện STOP #${orderId} trên server DNSE.`);
+      notifyBanner(`Cancelled server STOP #${orderId}.`);
     } catch (err) {
-      notifyBanner(err instanceof Error ? err.message : "Không thể hủy lệnh STOP", "error");
+      notifyBanner(err instanceof Error ? err.message : "Failed to cancel STOP order", "error");
     }
   };
 
@@ -484,17 +480,17 @@ export function App() {
       if (res.order.status === "FILLED" || res.order.status === "PENDING") {
         notifyBanner(
           isReal
-            ? `ĐÃ GỬI LỆNH THẬT LÊN SÀN ENTRADE X: ${req.side === "BUY" ? "MUA" : "BÁN"} ${req.quantity} cp ${req.symbol} @ ${formatVnd(req.priceVnd)} đ (${res.order.reason})`
-            : `Đã khớp giả lập ${req.side === "BUY" ? "MUA" : "BÁN"} ${req.quantity} cp ${req.symbol} @ ${formatVnd(res.order.fill_price_vnd ?? req.priceVnd)} đ!`,
+            ? `Live order sent: ${req.side} ${req.quantity} ${req.symbol} @ ${formatVnd(req.priceVnd)} ₫`
+            : `Paper filled: ${req.side} ${req.quantity} ${req.symbol} @ ${formatVnd(res.order.fill_price_vnd ?? req.priceVnd)} ₫`,
         );
       } else {
-        notifyBanner(`Lệnh chưa gửi được: ${res.order.reason}`, "error");
+        notifyBanner(`Order rejected: ${res.order.reason}`, "error");
       }
       await refreshDeskData(true);
       await refreshChartAndSignal(selectedSymbol, timeframe);
       await refreshBudgetAdvisor(selectedSymbol, timeframe, budgetVnd, riskProfile, allowOddLot);
     } catch (err) {
-      notifyBanner(err instanceof Error ? err.message : "Đặt lệnh thất bại", "error");
+      notifyBanner(err instanceof Error ? err.message : "Order submission failed", "error");
     }
   };
 
@@ -502,10 +498,7 @@ export function App() {
     if (isLiveMode) {
       if (!dnseStatus?.trading_token_active) {
         setActiveWorkspace("beginner");
-        notifyBanner(
-          "Vui lòng nhập mã OTP 6 số (mở khóa 8 tiếng) ở ô Mở Khóa Đặt Lệnh Thật ngay đầu trang trước khi đặt lệnh tiền thật!",
-          "warn",
-        );
+        notifyBanner("Verify 6-digit OTP on Dashboard before placing live orders.", "warn");
         return;
       }
       setStagedLiveOrder(req);
@@ -524,9 +517,9 @@ export function App() {
       }
       await refreshDeskData(false);
       await refreshChartAndSignal(selectedSymbol, timeframe);
-      notifyBanner(`Đã đặt lại số dư Ví Tập thành ${formatVnd(budgetVnd)} đ`);
+      notifyBanner(`Paper balance set to ${formatVnd(budgetVnd)} ₫`);
     } catch (err) {
-      notifyBanner(err instanceof Error ? err.message : "Không thể đồng bộ ví tập", "error");
+      notifyBanner(err instanceof Error ? err.message : "Failed to reset paper wallet", "error");
     }
   };
 
@@ -589,7 +582,7 @@ export function App() {
       });
       setManualExitAdvice(res.advice);
     } catch (err) {
-      notifyBanner(err instanceof Error ? err.message : "Không thể kiểm tra điểm bán", "error");
+      notifyBanner(err instanceof Error ? err.message : "Exit check failed", "error");
     } finally {
       setExitLoading(false);
     }
@@ -608,12 +601,9 @@ export function App() {
       await refreshDeskData(false);
       await refreshChartAndSignal(sym, "1D");
       await refreshBudgetAdvisor(sym, "1D", budgetVnd, riskProfile, allowOddLot);
-      notifyBanner(
-        `Đang ở chế độ Tập Bắt Sóng Lịch Sử mã ${sym} (${res.replay.current_timestamp?.slice(0, 10) ?? ""}) — Không dùng tiền thật. Bấm 'Quay Về Tài Khoản Thật' khi muốn đánh thật!`,
-        "warn",
-      );
+      notifyBanner(`Replay started on ${sym} (${res.replay.current_timestamp?.slice(0, 10) ?? ""}).`, "warn");
     } catch (err) {
-      notifyBanner(err instanceof Error ? err.message : "Không thể tua tới chân sóng", "error");
+      notifyBanner(err instanceof Error ? err.message : "Failed to start replay", "error");
     }
   };
 
@@ -624,7 +614,7 @@ export function App() {
       await refreshDeskData(true);
       await refreshChartAndSignal(selectedSymbol, timeframe);
       await refreshBudgetAdvisor(selectedSymbol, timeframe, budgetVnd, riskProfile, allowOddLot);
-      notifyBanner("Đã quay trở lại Tài Khoản Thật DNSE & dữ liệu thị trường hôm nay!");
+      notifyBanner("Returned to live DNSE feed.");
     } catch {
       return;
     }
@@ -642,18 +632,12 @@ export function App() {
         ),
       );
       notifyBanner(
-        `AI phân tích tin tức ${selectedSymbol}: ${
-          res.ai_analysis.verdict.decision === "APPROVE"
-            ? "DUYỆT MUA"
-            : res.ai_analysis.verdict.decision === "VETO"
-              ? "PHỦ QUYẾT RỦI RO"
-              : "CHỜ QUAN SÁT"
-        } (${res.ai_analysis.provider})`,
+        `AI News ${selectedSymbol}: ${res.ai_analysis.verdict.decision} (${res.ai_analysis.provider})`,
         res.ai_analysis.verdict.decision === "VETO" ? "warn" : "info",
       );
       await refreshDeskData(false);
     } catch (err) {
-      notifyBanner(err instanceof Error ? err.message : "Phân tích AI thất bại", "error");
+      notifyBanner(err instanceof Error ? err.message : "AI news audit failed", "error");
     } finally {
       setAiLoading(false);
     }
@@ -663,19 +647,17 @@ export function App() {
     try {
       const res = await terminalApi.createProposalFromSignal(selectedSymbol);
       if (res.executed_order) {
-        notifyBanner(
-          `Đã gửi lệnh tự động ${res.executed_order.quantity} cp ${res.executed_order.symbol}`,
-        );
+        notifyBanner(`Auto-order sent: ${res.executed_order.quantity} ${res.executed_order.symbol}`);
       } else if (res.proposal) {
         notifyBanner(
-          `Đã tạo đề xuất chờ duyệt: ${res.proposal.quantity} cp ${res.proposal.symbol}`,
+          `Proposal staged: ${res.proposal.quantity} ${res.proposal.symbol}`,
           res.proposal.status === "VETOED_DOWNGRADED" ? "warn" : "info",
         );
       }
       await refreshDeskData(false);
       await refreshChartAndSignal(selectedSymbol, timeframe);
     } catch (err) {
-      notifyBanner(err instanceof Error ? err.message : "Bộ quản trị rủi ro đã chặn đề xuất này", "error");
+      notifyBanner(err instanceof Error ? err.message : "Risk manager rejected proposal", "error");
     }
   };
 
@@ -684,24 +666,24 @@ export function App() {
       const res = await terminalApi.approveProposal(proposalId);
       notifyBanner(
         res.order.status === "FILLED" || res.order.status === "PENDING"
-          ? `Đã thực thi MUA ${res.order.quantity} cp ${res.order.symbol} (${res.order.reason})`
-          : `Từ chối lệnh: ${res.order.reason}`,
+          ? `Executed BUY ${res.order.quantity} ${res.order.symbol}`
+          : `Order rejected: ${res.order.reason}`,
         res.order.status === "FILLED" || res.order.status === "PENDING" ? "info" : "error",
       );
       await refreshDeskData(true);
       await refreshChartAndSignal(selectedSymbol, timeframe);
     } catch (err) {
-      notifyBanner(err instanceof Error ? err.message : "Lỗi duyệt lệnh", "error");
+      notifyBanner(err instanceof Error ? err.message : "Failed to approve proposal", "error");
     }
   };
 
   const handleRejectProposal = async (proposalId: string) => {
     try {
       await terminalApi.rejectProposal(proposalId);
-      notifyBanner("Đã hủy đề xuất lệnh");
+      notifyBanner("Proposal rejected.");
       await refreshDeskData(false);
     } catch (err) {
-      notifyBanner(err instanceof Error ? err.message : "Lỗi hủy đề xuất", "error");
+      notifyBanner(err instanceof Error ? err.message : "Failed to reject proposal", "error");
     }
   };
 
@@ -731,7 +713,7 @@ export function App() {
         await refreshBudgetAdvisor(targetSym, targetTf, budgetVnd, riskProfile, allowOddLot);
       }
     } catch (err) {
-      notifyBanner(err instanceof Error ? err.message : "Lỗi điều khiển phát lại", "error");
+      notifyBanner(err instanceof Error ? err.message : "Replay control failed", "error");
     }
   };
 
@@ -741,10 +723,10 @@ export function App() {
       const report = await terminalApi.runBacktest(cfg);
       setBacktestReport(report);
       notifyBanner(
-        `Kiểm định hoàn tất: ${report.trades.length} lệnh lịch sử, Sharpe ${report.kpis.sharpe_ratio.toFixed(2)}`,
+        `Backtest complete: ${report.trades.length} trades · Sharpe ${report.kpis.sharpe_ratio.toFixed(2)}`,
       );
     } catch (err) {
-      notifyBanner(err instanceof Error ? err.message : "Lỗi chạy kiểm định", "error");
+      notifyBanner(err instanceof Error ? err.message : "Backtest failed", "error");
     } finally {
       setBacktestLoading(false);
     }
@@ -761,9 +743,9 @@ export function App() {
       if (patch.allow_odd_lot !== undefined) {
         setAllowOddLot(patch.allow_odd_lot);
       }
-      notifyBanner("Đã lưu cấu hình quản trị rủi ro");
+      notifyBanner("Risk settings saved.");
     } catch (err) {
-      notifyBanner(err instanceof Error ? err.message : "Lỗi cập nhật cấu hình", "error");
+      notifyBanner(err instanceof Error ? err.message : "Failed to save risk settings", "error");
     }
   };
 
@@ -774,12 +756,12 @@ export function App() {
       await refreshDeskData(false);
       notifyBanner(
         res.result.delivered
-          ? "Đã bắn thông báo thử nghiệm về điện thoại qua ntfy!"
-          : `Đã ghi nhận kiểm tra ntfy (${res.result.error || "chưa nhập link kênh"})`,
+          ? "Test push notification delivered."
+          : `Push test failed (${res.result.error || "topic missing"}).`,
         res.result.delivered ? "info" : "warn",
       );
     } catch (err) {
-      notifyBanner(err instanceof Error ? err.message : "Lỗi kiểm tra ntfy", "error");
+      notifyBanner(err instanceof Error ? err.message : "Notification test failed", "error");
     }
   };
 
@@ -805,12 +787,12 @@ export function App() {
       const nextState = !(portfolio?.kill_switch_active ?? false);
       const res = await terminalApi.setKillSwitch(
         nextState,
-        nextState ? "Người dùng bấm Ngắt Khẩn Cấp" : "Người dùng mở khóa giao dịch",
+        nextState ? "User triggered Kill Switch" : "User unlocked trading",
       );
       setPortfolio(res.portfolio);
       await refreshDeskData(false);
       notifyBanner(
-        nextState ? "ĐÃ NGẮT KHẨN CẤP — Toàn bộ lệnh mua mới bị khóa" : "Đã mở khóa giao dịch bình thường",
+        nextState ? "Kill switch armed — new buy orders halted." : "Trading engine unlocked.",
         nextState ? "error" : "info",
       );
     } else if (currentKind === "reset") {
@@ -818,7 +800,7 @@ export function App() {
       setPortfolio(res.portfolio);
       await refreshDeskData(false);
       await refreshChartAndSignal(selectedSymbol, timeframe);
-      notifyBanner(`Đã làm mới Ví Tập về mức vốn ${formatVnd(budgetVnd)} đ`);
+      notifyBanner(`Paper balance reset to ${formatVnd(budgetVnd)} ₫`);
     }
   };
 
@@ -833,7 +815,7 @@ export function App() {
   if (!authChecked) {
     return (
       <div className="flex min-h-dvh items-center justify-center bg-canvas font-mono text-xs text-muted">
-        Đang kết nối AlphaVN Terminal...
+        Connecting to AlphaVN…
       </div>
     );
   }
@@ -843,7 +825,7 @@ export function App() {
   }
 
   return (
-    <div className="min-h-dvh bg-canvas text-ink">
+    <div id="top" className="min-h-dvh bg-canvas text-ink">
       <HeaderBar
         activeWorkspace={activeWorkspace}
         onSelectWorkspace={setActiveWorkspace}
@@ -861,15 +843,19 @@ export function App() {
       {bannerMsg ? (
         <div
           role="status"
-          className={`mx-auto max-w-[1920px] border-b px-4 py-1.5 font-mono text-xs ${
-            bannerMsg.tone === "error"
-              ? "border-loss/50 bg-loss/15 text-loss"
-              : bannerMsg.tone === "warn"
-                ? "border-warn/50 bg-warn/15 text-warn"
-                : "border-gain/40 bg-gain/10 text-gain"
-          }`}
+          className={`lumin-frame mt-3`}
         >
-          {bannerMsg.text}
+          <div
+            className={`rounded-2xl border px-4 py-2 font-mono text-xs ${
+              bannerMsg.tone === "error"
+                ? "border-rose-200 bg-rose-50 text-loss"
+                : bannerMsg.tone === "warn"
+                  ? "border-amber-200 bg-amber-50 text-warn"
+                  : "border-hairline bg-white text-ink"
+            }`}
+          >
+            {bannerMsg.text}
+          </div>
         </div>
       ) : null}
 

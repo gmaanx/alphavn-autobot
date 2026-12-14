@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from "react";
-import { ChartNoAxesCombined, Eye, EyeOff, Lock, ShieldCheck } from "lucide-react";
+import { Eye, EyeOff, Lock, ShieldCheck } from "lucide-react";
 
 interface LoginGateProps {
   onLogin: (password: string) => Promise<void>;
@@ -14,7 +14,7 @@ export function LoginGate({ onLogin }: LoginGateProps) {
   const handleSubmit = async (ev: FormEvent<HTMLFormElement>) => {
     ev.preventDefault();
     if (!password.trim()) {
-      setErrorMsg("Vui lòng nhập mật khẩu bảo vệ tài khoản.");
+      setErrorMsg("Enter your access password.");
       document.getElementById("cloud-access-password")?.focus();
       return;
     }
@@ -23,7 +23,7 @@ export function LoginGate({ onLogin }: LoginGateProps) {
     try {
       await onLogin(password);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Mật khẩu không chính xác.");
+      setErrorMsg(err instanceof Error ? err.message : "Invalid password.");
       document.getElementById("cloud-access-password")?.focus();
     } finally {
       setSubmitting(false);
@@ -32,13 +32,22 @@ export function LoginGate({ onLogin }: LoginGateProps) {
 
   return (
     <div className="flex min-h-dvh items-center justify-center bg-canvas p-4 text-ink">
-      <section className="login-panel border border-hairline bg-panel">
-        <div className="portfolio-cover login-cover">
-          <span className="terminal-mark">
-            <ChartNoAxesCombined aria-hidden="true" />
-          </span>
-          <h1 id="cloud-login-heading">Đăng nhập AlphaVN</h1>
-          <p>Truy cập tài khoản DNSE Entrade X</p>
+      <section className="lumin-card w-full max-w-md overflow-hidden">
+        <div className="lumin-dark-card rounded-none p-7">
+          <div className="flex items-center gap-2.5 text-lg font-bold tracking-tight text-white">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect width="24" height="24" rx="12" fill="#cefa26" />
+              <path
+                d="M12 4.5C12.7 9.1 14.9 11.3 19.5 12C14.9 12.7 12.7 14.9 12 19.5C11.3 14.9 9.1 12.7 4.5 12C9.1 11.3 11.3 9.1 12 4.5Z"
+                fill="#0d0e10"
+              />
+            </svg>
+            <span>alphavn</span>
+          </div>
+          <h1 id="cloud-login-heading" className="mt-4 text-2xl font-semibold text-white">
+            Sign in
+          </h1>
+          <p className="mt-1 text-xs text-[#9ca3af]">DNSE Entrade X Execution Terminal</p>
         </div>
 
         <form
@@ -46,16 +55,13 @@ export function LoginGate({ onLogin }: LoginGateProps) {
           action="/api/auth/login"
           aria-labelledby="cloud-login-heading"
           onSubmit={(ev) => void handleSubmit(ev)}
-          className="space-y-5 p-6 sm:p-8"
+          className="space-y-4 p-6"
         >
           <div>
             <label htmlFor="cloud-access-password" className="block text-xs font-semibold text-ink">
-              Mật khẩu truy cập <span aria-hidden="true" className="text-warn">*</span>
+              Access Password
             </label>
-            <p id="cloud-login-hint" className="mt-0.5 text-[11px] text-muted">
-              Dùng mật khẩu `APP_ACCESS_PASSWORD` đã đặt trong phần Secrets.
-            </p>
-            <div className="mt-2 flex gap-1.5">
+            <div className="mt-2 flex gap-2">
               <input
                 id="cloud-access-password"
                 name="password"
@@ -70,16 +76,15 @@ export function LoginGate({ onLogin }: LoginGateProps) {
                     setErrorMsg("");
                   }
                 }}
-                aria-describedby={errorMsg ? "cloud-login-hint cloud-login-error" : "cloud-login-hint"}
                 aria-invalid={errorMsg ? "true" : undefined}
-                className="min-w-0 flex-1 border border-hairline bg-canvas px-3 py-2 font-mono text-base text-ink"
+                className="min-w-0 flex-1 rounded-full border border-hairline bg-[#f5f6f8] px-4 py-2.5 font-mono text-sm text-ink"
               />
               <button
                 type="button"
                 aria-pressed={showPassword}
-                aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                aria-label={showPassword ? "Hide password" : "Show password"}
                 onClick={() => setShowPassword((v) => !v)}
-                className="flex items-center justify-center border border-hairline bg-elevated px-3 text-muted hover:text-ink"
+                className="lumin-icon-btn h-10 w-10"
               >
                 {showPassword ? (
                   <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -89,7 +94,7 @@ export function LoginGate({ onLogin }: LoginGateProps) {
               </button>
             </div>
             {errorMsg ? (
-              <p id="cloud-login-error" role="status" className="mt-1.5 text-xs font-medium text-loss">
+              <p role="status" className="mt-1.5 text-xs font-medium text-loss">
                 {errorMsg}
               </p>
             ) : null}
@@ -98,17 +103,15 @@ export function LoginGate({ onLogin }: LoginGateProps) {
           <button
             type="submit"
             disabled={submitting}
-            className="report-action action-button w-full px-4 py-3 text-sm disabled:opacity-50"
+            className="lumin-pill-black w-full py-3 text-xs disabled:opacity-50"
           >
             <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{submitting ? "Đang đăng nhập…" : "Đăng nhập"}</span>
+            <span>{submitting ? "Signing in…" : "Sign in"}</span>
           </button>
 
-          <div className="flex items-start gap-2 border-t border-hairline pt-3 text-[11px] text-subtle">
-            <ShieldCheck className="mt-0.5 h-4 w-4 flex-none text-gain" aria-hidden="true" />
-            <span>
-              Phiên đăng nhập có hiệu lực trong 24 giờ.
-            </span>
+          <div className="flex items-center gap-2 border-t border-hairline pt-3 text-[11px] text-subtle">
+            <ShieldCheck className="h-4 w-4 flex-none text-gain" aria-hidden="true" />
+            <span>Session remains valid for 24 hours.</span>
           </div>
         </form>
       </section>

@@ -2,7 +2,7 @@ export function formatVnd(value: number | null | undefined): string {
   if (value === null || value === undefined || Number.isNaN(value)) {
     return "—";
   }
-  return new Intl.NumberFormat("vi-VN", {
+  return new Intl.NumberFormat("en-US", {
     maximumFractionDigits: 0,
   }).format(Math.round(value));
 }
@@ -14,15 +14,15 @@ export function formatCompactVnd(value: number | null | undefined): string {
   const absVal = Math.abs(value);
   const sign = value < 0 ? "-" : "";
   if (absVal >= 1_000_000_000) {
-    return `${sign}${(absVal / 1_000_000_000).toFixed(2)} tỷ`;
+    return `${sign}${(absVal / 1_000_000_000).toFixed(2)}B`;
   }
   if (absVal >= 1_000_000) {
-    return `${sign}${(absVal / 1_000_000).toFixed(2)} tr`;
+    return `${sign}${(absVal / 1_000_000).toFixed(2)}M`;
   }
   if (absVal >= 1_000) {
     return `${sign}${Math.round(absVal / 1_000)}K`;
   }
-  return `${sign}${formatVnd(absVal)}đ`;
+  return `${sign}${formatVnd(absVal)} ₫`;
 }
 
 export function formatPct(value: number | null | undefined, digits = 2, signed = false): string {
@@ -37,5 +37,5 @@ export function formatInt(value: number | null | undefined): string {
   if (value === null || value === undefined || Number.isNaN(value)) {
     return "0";
   }
-  return new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 0 }).format(value);
+  return new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(value);
 }

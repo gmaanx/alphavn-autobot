@@ -11,9 +11,9 @@ interface QuantLabWorkspaceProps {
 }
 
 const PRESET_BASKETS: Array<{ label: string; tickers: string[] }> = [
-  { label: "Rổ VN30 Chủ Lực", tickers: ["FPT", "VCB", "SSI", "HPG", "MWG", "TCB"] },
-  { label: "Rổ Ngân Hàng", tickers: ["VCB", "TCB", "ACB", "MBB", "STB", "SHB"] },
-  { label: "Rổ Vừa Túi Tiền (10K–25K)", tickers: ["SHB", "POW", "VIX", "VND", "HPG", "SSI"] },
+  { label: "VN30 Leaders", tickers: ["FPT", "VCB", "SSI", "HPG", "MWG", "TCB"] },
+  { label: "Banking", tickers: ["VCB", "TCB", "ACB", "MBB", "STB", "SHB"] },
+  { label: "Mid-Cap", tickers: ["SHB", "POW", "VIX", "VND", "HPG", "SSI"] },
 ];
 
 function EquityAndDrawdownCharts({ curve }: { curve: EquityCurvePoint[] }) {
@@ -32,24 +32,24 @@ function EquityAndDrawdownCharts({ curve }: { curve: EquityCurvePoint[] }) {
       height: 260,
       layout: {
         background: { type: ColorType.Solid, color: "#ffffff" },
-        textColor: "#536056",
+        textColor: "#6c7076",
         fontFamily: "Geist, -apple-system, BlinkMacSystemFont, sans-serif",
         fontSize: 11,
       },
-      grid: { vertLines: { color: "#eef2ea" }, horzLines: { color: "#e8ede3" } },
-      rightPriceScale: { borderColor: "#e0e5dc" },
-      timeScale: { borderColor: "#e0e5dc" },
+      grid: { vertLines: { color: "#f3f4f6" }, horzLines: { color: "#eef0f3" } },
+      rightPriceScale: { borderColor: "#ebedf0" },
+      timeScale: { borderColor: "#ebedf0" },
     });
 
     const stratSeries = eqChart.addAreaSeries({
-      lineColor: "#2f4f35",
-      topColor: "rgba(165, 214, 114, 0.42)",
-      bottomColor: "rgba(165, 214, 114, 0.02)",
+      lineColor: "#0d0e10",
+      topColor: "rgba(206, 250, 38, 0.45)",
+      bottomColor: "rgba(206, 250, 38, 0.02)",
       lineWidth: 2,
-      title: "Chiến thuật AlphaVN",
+      title: "AlphaVN",
     });
     const benchSeries = eqChart.addLineSeries({
-      color: "#8b988b",
+      color: "#9ca3af",
       lineWidth: 1,
       title: "VN-Index",
     });
@@ -63,21 +63,21 @@ function EquityAndDrawdownCharts({ curve }: { curve: EquityCurvePoint[] }) {
       height: 150,
       layout: {
         background: { type: ColorType.Solid, color: "#ffffff" },
-        textColor: "#536056",
+        textColor: "#6c7076",
         fontFamily: "Geist, -apple-system, BlinkMacSystemFont, sans-serif",
         fontSize: 11,
       },
-      grid: { vertLines: { color: "#eef2ea" }, horzLines: { color: "#e8ede3" } },
-      rightPriceScale: { borderColor: "#e0e5dc" },
-      timeScale: { borderColor: "#e0e5dc" },
+      grid: { vertLines: { color: "#f3f4f6" }, horzLines: { color: "#eef0f3" } },
+      rightPriceScale: { borderColor: "#ebedf0" },
+      timeScale: { borderColor: "#ebedf0" },
     });
 
     const ddSeries = ddChart.addAreaSeries({
-      lineColor: "#b84a42",
-      topColor: "rgba(184, 74, 66, 0.04)",
-      bottomColor: "rgba(184, 74, 66, 0.24)",
+      lineColor: "#d92d20",
+      topColor: "rgba(217, 45, 32, 0.04)",
+      bottomColor: "rgba(217, 45, 32, 0.22)",
       lineWidth: 2,
-      title: "Sụt giảm %",
+      title: "Drawdown %",
     });
     ddSeries.setData(curve.map((pt) => ({ time: pt.date as Time, value: pt.drawdown_pct })));
     ddChart.timeScale().fitContent();
@@ -100,24 +100,20 @@ function EquityAndDrawdownCharts({ curve }: { curve: EquityCurvePoint[] }) {
   }, [curve]);
 
   return (
-    <div className="space-y-3">
-      <div className="border border-hairline bg-panel p-3">
-        <div className="mb-2 flex items-center justify-between text-xs">
-          <h3 className="font-semibold uppercase tracking-wider text-ink">
-            Đường Tăng Trưởng Vốn Thực Tế So Với VN-Index (VND)
-          </h3>
+    <div className="space-y-5">
+      <div className="lumin-card p-5">
+        <div className="mb-3 flex items-center justify-between text-xs">
+          <h3 className="text-sm font-semibold text-ink">Equity Curve vs VN-Index</h3>
           <div className="flex items-center gap-4 font-mono text-[11px]">
-            <span className="text-gain">● Chiến thuật AlphaVN</span>
-            <span className="text-muted">● Chỉ số VN-Index</span>
+            <span className="text-ink">● AlphaVN</span>
+            <span className="text-muted">● VN-Index</span>
           </div>
         </div>
         <div ref={eqRef} className="w-full" />
       </div>
 
-      <div className="border border-hairline bg-panel p-3">
-        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink">
-          Mức Độ Sụt Giảm Vốn Từ Đỉnh — Drawdown (%)
-        </h3>
+      <div className="lumin-card p-5">
+        <h3 className="mb-3 text-sm font-semibold text-ink">Drawdown (%)</h3>
         <div ref={ddRef} className="w-full" />
       </div>
     </div>
@@ -173,43 +169,41 @@ export function QuantLabWorkspace({ report, loading, onRunBacktest }: QuantLabWo
   const kpis = report?.kpis;
 
   return (
-    <div className="space-y-3">
-      <section className="border border-hairline bg-panel p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-3">
-          <h2 className="text-sm font-bold text-ink">
-            Kiểm định chiến thuật (Walk-Forward)
-          </h2>
-          <div className="flex flex-wrap gap-1.5">
-            {PRESET_BASKETS.map((preset) => (
-              <button
-                key={preset.label}
-                type="button"
-                onClick={() => setSymbolsInput(preset.tickers.join(", "))}
-                className="border border-hairline bg-elevated px-2.5 py-1 text-xs text-muted hover:border-subtle hover:text-ink"
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-medium tracking-tight text-ink sm:text-[2rem]">Backtest</h1>
+        <div className="flex flex-wrap gap-2">
+          {PRESET_BASKETS.map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              onClick={() => setSymbolsInput(preset.tickers.join(", "))}
+              className="lumin-pill-ghost"
+            >
+              {preset.label}
+            </button>
+          ))}
         </div>
+      </div>
 
-        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-8">
+      <section className="lumin-card p-5">
+        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-8">
           <div className="sm:col-span-2">
-            <label htmlFor="bt-symbols" className="block text-[10px] uppercase tracking-wider text-subtle">
-              Danh Sách Mã Kiểm Thử
+            <label htmlFor="bt-symbols" className="block text-[11px] font-medium text-muted">
+              Tickers
             </label>
             <input
               id="bt-symbols"
               type="text"
               value={symbolsInput}
               onChange={(e) => setSymbolsInput(e.target.value)}
-              className="mt-1 w-full border border-hairline bg-canvas px-2.5 py-1.5 font-mono text-xs text-ink"
+              className="mt-1.5 w-full rounded-full border border-hairline bg-[#f5f6f8] px-3.5 py-2 font-mono text-xs text-ink"
             />
           </div>
 
           <div>
-            <label htmlFor="bt-cap" className="block text-[10px] uppercase tracking-wider text-subtle">
-              Vốn Mô Phỏng (VND)
+            <label htmlFor="bt-cap" className="block text-[11px] font-medium text-muted">
+              Capital (VND)
             </label>
             <input
               id="bt-cap"
@@ -217,15 +211,15 @@ export function QuantLabWorkspace({ report, loading, onRunBacktest }: QuantLabWo
               step={10_000_000}
               value={initialCapital}
               onChange={(e) => setInitialCapital(Number(e.target.value))}
-              className="mt-1 w-full border border-hairline bg-canvas px-2.5 py-1.5 font-mono text-xs text-ink tabular-nums"
+              className="mt-1.5 w-full rounded-full border border-hairline bg-[#f5f6f8] px-3.5 py-2 font-mono text-xs text-ink tabular-nums"
             />
           </div>
 
           <div>
-            <label htmlFor="bt-train" className="block text-[10px] uppercase tracking-wider text-subtle">
-              Phiên Học / Phiên Test
+            <label htmlFor="bt-train" className="block text-[11px] font-medium text-muted">
+              Train / Test
             </label>
-            <div className="mt-1 grid grid-cols-2 gap-1">
+            <div className="mt-1.5 grid grid-cols-2 gap-1.5">
               <input
                 id="bt-train"
                 type="number"
@@ -233,23 +227,23 @@ export function QuantLabWorkspace({ report, loading, onRunBacktest }: QuantLabWo
                 max={400}
                 value={trainWindow}
                 onChange={(e) => setTrainWindow(Number(e.target.value))}
-                className="border border-hairline bg-canvas px-2 py-1.5 font-mono text-xs text-ink tabular-nums"
+                className="w-full rounded-full border border-hairline bg-[#f5f6f8] px-2.5 py-2 font-mono text-xs text-ink tabular-nums"
               />
               <input
-                aria-label="Số phiên kiểm thử"
+                aria-label="Test window bars"
                 type="number"
                 min={20}
                 max={180}
                 value={testWindow}
                 onChange={(e) => setTestWindow(Number(e.target.value))}
-                className="border border-hairline bg-canvas px-2 py-1.5 font-mono text-xs text-ink tabular-nums"
+                className="w-full rounded-full border border-hairline bg-[#f5f6f8] px-2.5 py-2 font-mono text-xs text-ink tabular-nums"
               />
             </div>
           </div>
 
           <div>
-            <label htmlFor="bt-horizon" className="block text-[10px] uppercase tracking-wider text-subtle">
-              Chu Kỳ Đánh (5–10 Ngày)
+            <label htmlFor="bt-horizon" className="block text-[11px] font-medium text-muted">
+              Horizon (Days)
             </label>
             <input
               id="bt-horizon"
@@ -258,13 +252,13 @@ export function QuantLabWorkspace({ report, loading, onRunBacktest }: QuantLabWo
               max={10}
               value={horizonBars}
               onChange={(e) => setHorizonBars(Math.min(10, Math.max(5, Number(e.target.value))))}
-              className="mt-1 w-full border border-hairline bg-canvas px-2.5 py-1.5 font-mono text-xs text-ink tabular-nums"
+              className="mt-1.5 w-full rounded-full border border-hairline bg-[#f5f6f8] px-3 py-2 font-mono text-xs text-ink tabular-nums"
             />
           </div>
 
           <div>
-            <label htmlFor="bt-conv" className="block text-[10px] uppercase tracking-wider text-subtle">
-              Điểm Mua Tối Thiểu
+            <label htmlFor="bt-conv" className="block text-[11px] font-medium text-muted">
+              Min Score
             </label>
             <input
               id="bt-conv"
@@ -273,15 +267,15 @@ export function QuantLabWorkspace({ report, loading, onRunBacktest }: QuantLabWo
               max={90}
               value={convictionThreshold}
               onChange={(e) => setConvictionThreshold(Number(e.target.value))}
-              className="mt-1 w-full border border-hairline bg-canvas px-2.5 py-1.5 font-mono text-xs text-ink tabular-nums"
+              className="mt-1.5 w-full rounded-full border border-hairline bg-[#f5f6f8] px-3 py-2 font-mono text-xs text-ink tabular-nums"
             />
           </div>
 
           <div>
-            <label htmlFor="bt-risk" className="block text-[10px] uppercase tracking-wider text-subtle">
-              Rủi Ro % / Trượt Giá bps
+            <label htmlFor="bt-risk" className="block text-[11px] font-medium text-muted">
+              Risk % / Slip
             </label>
-            <div className="mt-1 grid grid-cols-2 gap-1">
+            <div className="mt-1.5 grid grid-cols-2 gap-1.5">
               <input
                 id="bt-risk"
                 type="number"
@@ -290,16 +284,16 @@ export function QuantLabWorkspace({ report, loading, onRunBacktest }: QuantLabWo
                 max={5}
                 value={riskPerTradePct}
                 onChange={(e) => setRiskPerTradePct(Number(e.target.value))}
-                className="border border-hairline bg-canvas px-2 py-1.5 font-mono text-xs text-ink tabular-nums"
+                className="w-full rounded-full border border-hairline bg-[#f5f6f8] px-2.5 py-2 font-mono text-xs text-ink tabular-nums"
               />
               <input
-                aria-label="Độ trượt giá bps"
+                aria-label="Slippage bps"
                 type="number"
                 min={0}
                 max={50}
                 value={slippageBps}
                 onChange={(e) => setSlippageBps(Number(e.target.value))}
-                className="border border-hairline bg-canvas px-2 py-1.5 font-mono text-xs text-ink tabular-nums"
+                className="w-full rounded-full border border-hairline bg-[#f5f6f8] px-2.5 py-2 font-mono text-xs text-ink tabular-nums"
               />
             </div>
           </div>
@@ -309,10 +303,10 @@ export function QuantLabWorkspace({ report, loading, onRunBacktest }: QuantLabWo
               type="button"
               onClick={handleTrigger}
               disabled={loading}
-              className="flex w-full items-center justify-center gap-1.5 border border-gain/60 bg-gain/15 px-3 py-1.5 font-mono text-xs font-semibold text-gain hover:bg-gain/25 disabled:opacity-50"
+              className="lumin-pill-black w-full py-2.5 disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{loading ? "Đang Chạy..." : "Chạy Kiểm Định"}</span>
+              <span>{loading ? "Running…" : "Run"}</span>
             </button>
           </div>
         </div>
@@ -320,20 +314,20 @@ export function QuantLabWorkspace({ report, loading, onRunBacktest }: QuantLabWo
 
       {kpis && report ? (
         <>
-          <section className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
+          <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-8">
             {[
-              { label: "Lãi Kép Năm (CAGR)", val: formatPct(kpis.cagr_pct, 2, true), tone: kpis.cagr_pct >= 0 ? "text-gain" : "text-loss" },
-              { label: "Chỉ Số Sharpe", val: kpis.sharpe_ratio.toFixed(2), tone: kpis.sharpe_ratio >= 1 ? "text-gain" : "text-ink" },
-              { label: "Chỉ Số Sortino", val: kpis.sortino_ratio.toFixed(2), tone: kpis.sortino_ratio >= 1.2 ? "text-gain" : "text-ink" },
-              { label: "Hệ Số Lãi/Lỗ (PF)", val: kpis.profit_factor.toFixed(2), tone: kpis.profit_factor >= 1.2 ? "text-gain" : "text-warn" },
-              { label: "Sụt Giảm Tối Đa", val: `-${kpis.max_drawdown_pct.toFixed(2)}%`, tone: "text-loss" },
-              { label: "Tỷ Lệ Thắng", val: `${kpis.win_rate_pct.toFixed(1)}% (${kpis.total_trades} lệnh)`, tone: "text-ink" },
-              { label: "Kỳ Vọng / Lệnh", val: formatCompactVnd(kpis.expectancy_vnd), tone: kpis.expectancy_vnd >= 0 ? "text-gain" : "text-loss" },
-              { label: "Vượt VN-Index", val: formatPct(kpis.benchmark_alpha_pct, 2, true), tone: kpis.benchmark_alpha_pct >= 0 ? "text-gain" : "text-loss" },
+              { label: "CAGR", val: formatPct(kpis.cagr_pct, 2, true), tone: kpis.cagr_pct >= 0 ? "text-gain" : "text-loss" },
+              { label: "Sharpe", val: kpis.sharpe_ratio.toFixed(2), tone: kpis.sharpe_ratio >= 1 ? "text-gain" : "text-ink" },
+              { label: "Sortino", val: kpis.sortino_ratio.toFixed(2), tone: kpis.sortino_ratio >= 1.2 ? "text-gain" : "text-ink" },
+              { label: "Profit Factor", val: kpis.profit_factor.toFixed(2), tone: kpis.profit_factor >= 1.2 ? "text-gain" : "text-warn" },
+              { label: "Max DD", val: `-${kpis.max_drawdown_pct.toFixed(2)}%`, tone: "text-loss" },
+              { label: "Win Rate", val: `${kpis.win_rate_pct.toFixed(1)}%`, tone: "text-ink" },
+              { label: "Expectancy", val: formatCompactVnd(kpis.expectancy_vnd), tone: kpis.expectancy_vnd >= 0 ? "text-gain" : "text-loss" },
+              { label: "Alpha", val: formatPct(kpis.benchmark_alpha_pct, 2, true), tone: kpis.benchmark_alpha_pct >= 0 ? "text-gain" : "text-loss" },
             ].map((card) => (
-              <div key={card.label} className="border border-hairline bg-panel p-3">
-                <div className="text-[10px] uppercase tracking-wider text-subtle">{card.label}</div>
-                <div className={`mt-1 font-mono text-sm font-bold tabular-nums ${card.tone}`}>
+              <div key={card.label} className="lumin-card p-4">
+                <div className="text-[11px] text-muted">{card.label}</div>
+                <div className={`mt-1.5 font-mono text-base font-bold tabular-nums ${card.tone}`}>
                   {card.val}
                 </div>
               </div>
@@ -342,25 +336,25 @@ export function QuantLabWorkspace({ report, loading, onRunBacktest }: QuantLabWo
 
           <EquityAndDrawdownCharts curve={report.equity_curve} />
 
-          <section className="border border-hairline bg-panel">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline px-3 py-2">
+          <section className="lumin-card overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-5 py-4">
               <div>
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-ink">
-                  Nhật Ký Từng Lệnh Mua Bán Trong Quá Khứ ({filteredTrades.length})
+                <h3 className="text-sm font-semibold text-ink">
+                  Trade Ledger ({filteredTrades.length})
                 </h3>
-                <p className="text-[11px] text-muted tabular-nums">
-                  Tổng phí sàn 0.06% + thuế bán 0.10% đã khấu trừ thực tế: {formatVnd(kpis.total_fees_and_tax_vnd)} VND
+                <p className="font-mono text-[11px] text-muted tabular-nums">
+                  Fees &amp; tax: {formatVnd(kpis.total_fees_and_tax_vnd)} ₫
                 </p>
               </div>
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-subtle" aria-hidden="true" />
+              <div className="flex items-center gap-2 rounded-full border border-hairline bg-[#f5f6f8] px-3.5 py-1.5">
+                <Search className="h-3.5 w-3.5 text-subtle" aria-hidden="true" />
                 <input
                   type="search"
-                  aria-label="Tìm mã cổ phiếu trong lịch sử kiểm định"
-                  placeholder="Tìm mã hoặc lý do bán..."
+                  aria-label="Filter backtest trades"
+                  placeholder="Filter ticker…"
                   value={tradeQuery}
                   onChange={(e) => setTradeQuery(e.target.value)}
-                  className="border border-hairline bg-canvas py-1 pl-8 pr-3 text-xs text-ink"
+                  className="w-40 bg-transparent text-xs text-ink outline-none placeholder:text-subtle"
                 />
               </div>
             </div>
@@ -368,51 +362,51 @@ export function QuantLabWorkspace({ report, loading, onRunBacktest }: QuantLabWo
             <div
               tabIndex={0}
               role="region"
-              aria-label="Sổ lệnh kiểm định chiến thuật"
-              className="table-wrapper max-h-[340px] border-0"
+              aria-label="Backtest trade ledger"
+              className="table-wrapper max-h-[340px]"
             >
               <table className="text-left text-xs">
                 <thead>
-                  <tr className="border-b border-hairline text-[10px] uppercase tracking-wider text-muted">
-                    <th scope="col" className="px-3 py-2">Mã CP</th>
-                    <th scope="col" className="px-2.5 py-2">Ngày Mua</th>
-                    <th scope="col" className="px-2.5 py-2">Ngày Bán</th>
-                    <th scope="col" className="px-2.5 py-2 text-right">Số Lượng</th>
-                    <th scope="col" className="px-2.5 py-2 text-right">Giá Mua</th>
-                    <th scope="col" className="px-2.5 py-2 text-right">Giá Bán</th>
-                    <th scope="col" className="px-2.5 py-2 text-right">Phí + Thuế</th>
-                    <th scope="col" className="px-2.5 py-2 text-right">Lãi/Lỗ Ròng</th>
-                    <th scope="col" className="px-2.5 py-2 text-right">Tỷ Suất</th>
-                    <th scope="col" className="px-2.5 py-2 text-right">Số Phiên</th>
-                    <th scope="col" className="px-3 py-2">Lý Do Bán</th>
+                  <tr className="border-b border-hairline text-[11px] font-medium text-muted">
+                    <th scope="col" className="px-4 py-3">Ticker</th>
+                    <th scope="col" className="px-2.5 py-3">Entry</th>
+                    <th scope="col" className="px-2.5 py-3">Exit</th>
+                    <th scope="col" className="px-2.5 py-3 text-right">Qty</th>
+                    <th scope="col" className="px-2.5 py-3 text-right">Buy</th>
+                    <th scope="col" className="px-2.5 py-3 text-right">Sell</th>
+                    <th scope="col" className="px-2.5 py-3 text-right">Fees</th>
+                    <th scope="col" className="px-2.5 py-3 text-right">Net P&amp;L</th>
+                    <th scope="col" className="px-2.5 py-3 text-right">Return</th>
+                    <th scope="col" className="px-2.5 py-3 text-right">Bars</th>
+                    <th scope="col" className="px-4 py-3">Exit Reason</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-hairline font-mono text-[11px]">
                   {filteredTrades.map((tr) => (
                     <tr key={tr.trade_id}>
-                      <th scope="row" className="px-3 py-2 font-semibold text-ink">{tr.symbol}</th>
-                      <td className="px-2.5 py-2 text-muted tabular-nums">{tr.entry_date}</td>
-                      <td className="px-2.5 py-2 text-muted tabular-nums">{tr.exit_date}</td>
-                      <td className="px-2.5 py-2 text-right text-ink tabular-nums">{formatInt(tr.quantity)}</td>
-                      <td className="px-2.5 py-2 text-right text-ink tabular-nums">{formatVnd(tr.entry_price_vnd)}</td>
-                      <td className="px-2.5 py-2 text-right text-ink tabular-nums">{formatVnd(tr.exit_price_vnd)}</td>
-                      <td className="px-2.5 py-2 text-right text-muted tabular-nums">{formatVnd(tr.fees_and_tax_vnd)}</td>
-                      <td className={`px-2.5 py-2 text-right font-semibold tabular-nums ${tr.net_pnl_vnd >= 0 ? "text-gain" : "text-loss"}`}>
+                      <th scope="row" className="px-4 py-2.5 font-bold text-ink">{tr.symbol}</th>
+                      <td className="px-2.5 py-2.5 text-muted tabular-nums">{tr.entry_date}</td>
+                      <td className="px-2.5 py-2.5 text-muted tabular-nums">{tr.exit_date}</td>
+                      <td className="px-2.5 py-2.5 text-right text-ink tabular-nums">{formatInt(tr.quantity)}</td>
+                      <td className="px-2.5 py-2.5 text-right text-ink tabular-nums">{formatVnd(tr.entry_price_vnd)}</td>
+                      <td className="px-2.5 py-2.5 text-right text-ink tabular-nums">{formatVnd(tr.exit_price_vnd)}</td>
+                      <td className="px-2.5 py-2.5 text-right text-muted tabular-nums">{formatVnd(tr.fees_and_tax_vnd)}</td>
+                      <td className={`px-2.5 py-2.5 text-right font-semibold tabular-nums ${tr.net_pnl_vnd >= 0 ? "text-gain" : "text-loss"}`}>
                         {formatVnd(tr.net_pnl_vnd)}
                       </td>
-                      <td className={`px-2.5 py-2 text-right tabular-nums ${tr.net_return_pct >= 0 ? "text-gain" : "text-loss"}`}>
+                      <td className={`px-2.5 py-2.5 text-right tabular-nums ${tr.net_return_pct >= 0 ? "text-gain" : "text-loss"}`}>
                         {formatPct(tr.net_return_pct * 100, 2, true)}
                       </td>
-                      <td className="px-2.5 py-2 text-right text-muted tabular-nums">{tr.holding_bars}</td>
-                      <td className="px-3 py-2 text-muted">
-                        {tr.exit_reason === "TRAILING_TAKE_PROFIT" ? "Chốt lời mục tiêu" : "Chạm cắt lỗ ATR"}
+                      <td className="px-2.5 py-2.5 text-right text-muted tabular-nums">{tr.holding_bars}</td>
+                      <td className="px-4 py-2.5 font-sans text-muted">
+                        {tr.exit_reason === "TRAILING_TAKE_PROFIT" ? "Take Profit" : "ATR Stop"}
                       </td>
                     </tr>
                   ))}
                   {filteredTrades.length === 0 ? (
                     <tr>
-                      <td colSpan={11} className="px-3 py-6 text-center font-sans text-xs text-muted">
-                        Không có lệnh nào khớp với bộ lọc hiện tại.
+                      <td colSpan={11} className="px-4 py-8 text-center font-sans text-xs text-muted">
+                        No trades match the filter.
                       </td>
                     </tr>
                   ) : null}
@@ -422,8 +416,8 @@ export function QuantLabWorkspace({ report, loading, onRunBacktest }: QuantLabWo
           </section>
         </>
       ) : (
-        <div className="border border-hairline bg-panel p-10 text-center text-xs text-muted">
-          Chọn rổ cổ phiếu bên trên và bấm &ldquo;Chạy Kiểm Định&rdquo; để xem hiệu quả sinh lời thực tế qua 500+ phiên giao dịch lịch sử.
+        <div className="lumin-card p-10 text-center text-xs text-muted">
+          Choose a basket above and click Run to execute a T+2.5 walk-forward simulation.
         </div>
       )}
     </div>
