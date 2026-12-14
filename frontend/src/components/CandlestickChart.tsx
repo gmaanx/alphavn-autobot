@@ -144,29 +144,40 @@ export function CandlestickChart({
     if (!chart || !candleSeries || !ema20Series || !ema50Series) {
       return;
     }
-    const isDark = theme === "dark";
-    chart.applyOptions({
-      layout: {
-        background: { type: ColorType.Solid, color: isDark ? "#151918" : "#ffffff" },
-        textColor: isDark ? "#939e97" : "#666d68",
-      },
-      grid: {
-        vertLines: { color: isDark ? "#1d2321" : "#f1f3f0" },
-        horzLines: { color: isDark ? "#202724" : "#ecefe9" },
-      },
-      rightPriceScale: { borderColor: isDark ? "#262d2a" : "#e5e7e3" },
-      timeScale: { borderColor: isDark ? "#262d2a" : "#e5e7e3" },
-    });
-    candleSeries.applyOptions({
-      upColor: isDark ? "#52bd78" : "#1f7a43",
-      downColor: isDark ? "#e36862" : "#c63e37",
-      borderUpColor: isDark ? "#52bd78" : "#1f7a43",
-      borderDownColor: isDark ? "#e36862" : "#c63e37",
-      wickUpColor: isDark ? "#52bd78" : "#1f7a43",
-      wickDownColor: isDark ? "#e36862" : "#c63e37",
-    });
-    ema20Series.applyOptions({ color: isDark ? "#d8e0db" : "#2a332e" });
-    ema50Series.applyOptions({ color: isDark ? "#b8d463" : "#8ab042" });
+    const applyTheme = (isDark: boolean) => {
+      chart.applyOptions({
+        layout: {
+          background: { type: ColorType.Solid, color: isDark ? "#151918" : "#ffffff" },
+          textColor: isDark ? "#939e97" : "#666d68",
+        },
+        grid: {
+          vertLines: { color: isDark ? "#1d2321" : "#f1f3f0" },
+          horzLines: { color: isDark ? "#202724" : "#ecefe9" },
+        },
+        rightPriceScale: { borderColor: isDark ? "#262d2a" : "#e5e7e3" },
+        timeScale: { borderColor: isDark ? "#262d2a" : "#e5e7e3" },
+      });
+      candleSeries.applyOptions({
+        upColor: isDark ? "#52bd78" : "#1f7a43",
+        downColor: isDark ? "#e36862" : "#c63e37",
+        borderUpColor: isDark ? "#52bd78" : "#1f7a43",
+        borderDownColor: isDark ? "#e36862" : "#c63e37",
+        wickUpColor: isDark ? "#52bd78" : "#1f7a43",
+        wickDownColor: isDark ? "#e36862" : "#c63e37",
+      });
+      ema20Series.applyOptions({ color: isDark ? "#d8e0db" : "#2a332e" });
+      ema50Series.applyOptions({ color: isDark ? "#b8d463" : "#8ab042" });
+    };
+
+    applyTheme(theme === "dark");
+
+    const onSyncTheme = () => {
+      applyTheme(document.documentElement.dataset.theme === "dark");
+    };
+    window.addEventListener("alphavn-theme-change", onSyncTheme);
+    return () => {
+      window.removeEventListener("alphavn-theme-change", onSyncTheme);
+    };
   }, [theme]);
 
   useEffect(() => {

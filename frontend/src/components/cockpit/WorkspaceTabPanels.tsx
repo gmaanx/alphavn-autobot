@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { BeginnerGuidedWorkspace } from "../BeginnerGuidedWorkspace";
 import { ExecutionRiskWorkspace } from "../ExecutionRiskWorkspace";
 import { QuantLabWorkspace } from "../QuantLabWorkspace";
@@ -111,11 +112,35 @@ interface WorkspaceTabPanelsProps {
   openResetModal: () => void;
 }
 
+const WORKSPACE_ORDER: WorkspaceId[] = ["beginner", "terminal", "quantlab", "execution"];
+
 export function WorkspaceTabPanels(props: WorkspaceTabPanelsProps) {
   const { activeWorkspace } = props;
+  const prevWorkspaceRef = useRef<WorkspaceId>(activeWorkspace);
+  const directionRef = useRef<"none" | "forward" | "backward">("none");
+
+  if (prevWorkspaceRef.current !== activeWorkspace) {
+    const prevIdx = WORKSPACE_ORDER.indexOf(prevWorkspaceRef.current);
+    const nextIdx = WORKSPACE_ORDER.indexOf(activeWorkspace);
+    directionRef.current = nextIdx >= prevIdx ? "forward" : "backward";
+    prevWorkspaceRef.current = activeWorkspace;
+  }
+
+  const panelMotionClass =
+    directionRef.current === "forward"
+      ? "workspace-panel-enter-forward"
+      : directionRef.current === "backward"
+        ? "workspace-panel-enter-backward"
+        : "";
+
   return (
     <main className="lumin-frame py-6 sm:py-8">
-      <div role="tabpanel" aria-labelledby="tab-beginner" hidden={activeWorkspace !== "beginner"}>
+      <div
+        role="tabpanel"
+        aria-labelledby="tab-beginner"
+        hidden={activeWorkspace !== "beginner"}
+        className={activeWorkspace === "beginner" ? panelMotionClass : undefined}
+      >
         {activeWorkspace === "beginner" ? (
           <BeginnerGuidedWorkspace
             plan={props.autopilotPlan}
@@ -158,7 +183,12 @@ export function WorkspaceTabPanels(props: WorkspaceTabPanelsProps) {
         ) : null}
       </div>
 
-      <div role="tabpanel" aria-labelledby="tab-terminal" hidden={activeWorkspace !== "terminal"}>
+      <div
+        role="tabpanel"
+        aria-labelledby="tab-terminal"
+        hidden={activeWorkspace !== "terminal"}
+        className={activeWorkspace === "terminal" ? panelMotionClass : undefined}
+      >
         {activeWorkspace === "terminal" ? (
           <TerminalWorkspace
             symbols={props.symbols}
@@ -205,7 +235,12 @@ export function WorkspaceTabPanels(props: WorkspaceTabPanelsProps) {
         ) : null}
       </div>
 
-      <div role="tabpanel" aria-labelledby="tab-quantlab" hidden={activeWorkspace !== "quantlab"}>
+      <div
+        role="tabpanel"
+        aria-labelledby="tab-quantlab"
+        hidden={activeWorkspace !== "quantlab"}
+        className={activeWorkspace === "quantlab" ? panelMotionClass : undefined}
+      >
         {activeWorkspace === "quantlab" ? (
           <QuantLabWorkspace
             report={props.backtestReport}
@@ -215,7 +250,12 @@ export function WorkspaceTabPanels(props: WorkspaceTabPanelsProps) {
         ) : null}
       </div>
 
-      <div role="tabpanel" aria-labelledby="tab-execution" hidden={activeWorkspace !== "execution"}>
+      <div
+        role="tabpanel"
+        aria-labelledby="tab-execution"
+        hidden={activeWorkspace !== "execution"}
+        className={activeWorkspace === "execution" ? panelMotionClass : undefined}
+      >
         {activeWorkspace === "execution" ? (
           <ExecutionRiskWorkspace
             brokerMode={props.brokerMode}

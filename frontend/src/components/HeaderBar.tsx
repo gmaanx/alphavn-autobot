@@ -1,3 +1,4 @@
+import { useMemo, type MouseEvent } from "react";
 import { Moon, ShieldAlert, ShieldCheck, Sun } from "lucide-react";
 import type {
   BrokerMode,
@@ -8,6 +9,7 @@ import type {
   WorkspaceId,
 } from "../types/terminal";
 import { useThemeMode } from "../utils/theme";
+import { LiquidNavTabs, type LiquidNavTabItem } from "./ui/LiquidNavTabs";
 
 interface HeaderBarProps {
   activeWorkspace: WorkspaceId;
@@ -54,6 +56,24 @@ export function HeaderBar({
       .map((w) => w[0]?.toUpperCase() ?? "")
       .join("") || "AV";
 
+  const navTabs = useMemo<LiquidNavTabItem[]>(
+    () =>
+      WORKSPACE_TABS.map((tab) => ({
+        id: tab.id,
+        label: tab.label,
+        badge: tab.id === "execution" && pendingProposalsCount > 0 ? pendingProposalsCount : undefined,
+      })),
+    [pendingProposalsCount],
+  );
+
+  const handleToggleThemeClick = (ev: MouseEvent<HTMLButtonElement>) => {
+    const rect = ev.currentTarget.getBoundingClientRect();
+    toggleTheme({
+      x: rect.left + rect.width * 0.5,
+      y: rect.top + rect.height * 0.5,
+    });
+  };
+
   return (
     <header className="lumin-navbar">
       <div className="lumin-frame lumin-nav-inner">
@@ -87,29 +107,11 @@ export function HeaderBar({
           <span>alphavn</span>
         </a>
 
-        <nav role="tablist" aria-label="Workspace navigation" className="lumin-nav-links">
-          {WORKSPACE_TABS.map((tab) => {
-            const isSelected = activeWorkspace === tab.id;
-            return (
-              <button
-                key={tab.id}
-                id={`tab-${tab.id}`}
-                type="button"
-                role="tab"
-                aria-selected={isSelected}
-                onClick={() => onSelectWorkspace(tab.id)}
-                className="lumin-nav-tab inline-flex items-center gap-1.5"
-              >
-                <span>{tab.label}</span>
-                {tab.id === "execution" && pendingProposalsCount > 0 ? (
-                  <span className="rounded-full bg-[var(--lumin-lime)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--lumin-lime-ink)]">
-                    {pendingProposalsCount}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
-        </nav>
+        <LiquidNavTabs
+          tabs={navTabs}
+          activeId={activeWorkspace}
+          onSelect={onSelectWorkspace}
+        />
 
         <div className="flex items-center gap-2">
           <button
@@ -134,16 +136,18 @@ export function HeaderBar({
           <button
             type="button"
             id="theme-toggle-btn"
-            onClick={toggleTheme}
+            onClick={handleToggleThemeClick}
             aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
             title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
             className="lumin-icon-btn"
           >
-            {theme === "dark" ? (
-              <Sun className="h-4 w-4" aria-hidden="true" />
-            ) : (
-              <Moon className="h-4 w-4" aria-hidden="true" />
-            )}
+            <span key={theme} className="theme-icon-pop inline-flex items-center justify-center">
+              {theme === "dark" ? (
+                <Sun className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Moon className="h-4 w-4" aria-hidden="true" />
+              )}
+            </span>
           </button>
 
           <button

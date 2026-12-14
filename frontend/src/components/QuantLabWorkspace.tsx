@@ -153,30 +153,40 @@ function EquityAndDrawdownCharts({ curve }: { curve: EquityCurvePoint[] }) {
   }, [curve]);
 
   useEffect(() => {
-    const pal = backtestPalette(theme === "dark");
-    eqChartRef.current?.applyOptions({
-      layout: { background: { type: ColorType.Solid, color: pal.bg }, textColor: pal.text },
-      grid: { vertLines: { color: pal.gridVert }, horzLines: { color: pal.gridHorz } },
-      rightPriceScale: { borderColor: pal.border },
-      timeScale: { borderColor: pal.border },
-    });
-    stratSeriesRef.current?.applyOptions({
-      lineColor: pal.stratLine,
-      topColor: pal.stratTop,
-      bottomColor: pal.stratBottom,
-    });
-    benchSeriesRef.current?.applyOptions({ color: pal.benchLine });
-    ddChartRef.current?.applyOptions({
-      layout: { background: { type: ColorType.Solid, color: pal.bg }, textColor: pal.text },
-      grid: { vertLines: { color: pal.gridVert }, horzLines: { color: pal.gridHorz } },
-      rightPriceScale: { borderColor: pal.border },
-      timeScale: { borderColor: pal.border },
-    });
-    ddSeriesRef.current?.applyOptions({
-      lineColor: pal.ddLine,
-      topColor: pal.ddTop,
-      bottomColor: pal.ddBottom,
-    });
+    const syncPalette = (isDark: boolean) => {
+      const pal = backtestPalette(isDark);
+      eqChartRef.current?.applyOptions({
+        layout: { background: { type: ColorType.Solid, color: pal.bg }, textColor: pal.text },
+        grid: { vertLines: { color: pal.gridVert }, horzLines: { color: pal.gridHorz } },
+        rightPriceScale: { borderColor: pal.border },
+        timeScale: { borderColor: pal.border },
+      });
+      stratSeriesRef.current?.applyOptions({
+        lineColor: pal.stratLine,
+        topColor: pal.stratTop,
+        bottomColor: pal.stratBottom,
+      });
+      benchSeriesRef.current?.applyOptions({ color: pal.benchLine });
+      ddChartRef.current?.applyOptions({
+        layout: { background: { type: ColorType.Solid, color: pal.bg }, textColor: pal.text },
+        grid: { vertLines: { color: pal.gridVert }, horzLines: { color: pal.gridHorz } },
+        rightPriceScale: { borderColor: pal.border },
+        timeScale: { borderColor: pal.border },
+      });
+      ddSeriesRef.current?.applyOptions({
+        lineColor: pal.ddLine,
+        topColor: pal.ddTop,
+        bottomColor: pal.ddBottom,
+      });
+    };
+    syncPalette(theme === "dark");
+    const onSyncTheme = () => {
+      syncPalette(document.documentElement.dataset.theme === "dark");
+    };
+    window.addEventListener("alphavn-theme-change", onSyncTheme);
+    return () => {
+      window.removeEventListener("alphavn-theme-change", onSyncTheme);
+    };
   }, [theme]);
 
   return (
