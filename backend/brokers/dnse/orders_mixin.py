@@ -233,8 +233,14 @@ class DNSEOrdersMixin:
                 include_trading_token=True,
             )
         except Exception as exc:
+            is_ambiguous = isinstance(
+                exc,
+                (TimeoutError, asyncio.TimeoutError, httpx.TimeoutException, httpx.TransportError, ConnectionError),
+            )
+            err_status = OrderStatus.UNKNOWN if is_ambiguous else OrderStatus.REJECTED
+            err_prefix = "DNSE-UNK" if is_ambiguous else "DNSE-ERR"
             err_rec = OrderRecord(
-                order_id=f"DNSE-ERR-{uuid.uuid4().hex[:8].upper()}",
+                order_id=f"{err_prefix}-{uuid.uuid4().hex[:8].upper()}",
                 client_order_id=f"AVN-{uuid.uuid4().hex[:8].upper()}",
                 symbol=sym,
                 exchange=order.exchange,
@@ -242,22 +248,32 @@ class DNSEOrdersMixin:
                 order_type=order.order_type,
                 quantity=order.quantity,
                 requested_price_vnd=order.price_vnd,
-                status=OrderStatus.REJECTED,
+                status=err_status,
                 mode=self.mode_name,
                 conviction_score=order.conviction_score,
                 stop_loss_vnd=order.stop_loss_vnd,
                 take_profit_vnd=order.take_profit_vnd,
                 ai_decision=order.ai_decision,
-                reason=str(exc),
+                reason=(
+                    f"UNKNOWN_ACK_RECONCILE_REQUIRED: {exc}"
+                    if is_ambiguous
+                    else str(exc)
+                ),
                 created_at=eval_ts,
                 updated_at=eval_ts,
             )
+            if is_ambiguous:
+                self._last_orders = [err_rec, *self._last_orders][:100]
             if self.state_store is not None:
                 self.state_store.save_order(err_rec)
                 self.state_store.log_audit(
-                    category="LIVE_ORDER_REJECTED_EXCHANGE",
-                    severity="ERROR",
-                    message=f"DNSE từ chối lệnh {order.side.value} {order.quantity} {sym}: {exc}",
+                    category="LIVE_ORDER_STATUS_UNKNOWN" if is_ambiguous else "LIVE_ORDER_REJECTED_EXCHANGE",
+                    severity="WARNING" if is_ambiguous else "ERROR",
+                    message=(
+                        f"Mất xác nhận lệnh {order.side.value} {order.quantity} {sym} (UNKNOWN — cần đối soát): {exc}"
+                        if is_ambiguous
+                        else f"DNSE từ chối lệnh {order.side.value} {order.quantity} {sym}: {exc}"
+                    ),
                     payload={"symbol": sym, "quantity": order.quantity, "price": order.price_vnd, "error": str(exc)},
                     timestamp=eval_ts,
                 )

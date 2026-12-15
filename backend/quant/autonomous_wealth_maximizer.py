@@ -1181,11 +1181,22 @@ def build_autonomous_execution_queue(
                 enable_override=bool(pos_dir_t0 and pos_dir_t0.enable_t0_intraday_cushion),
             )
             if t0_sig.should_buy_dip_t0 and t0_sig.cushion_qty >= BOARD_LOT_SIZE:
+                h_df_t0 = bars_map.get(h_sym)
+                if h_df_t0 is not None and len(h_df_t0) >= 20:
+                    adtv20_t0 = float(
+                        (h_df_t0["close"].tail(20).astype(float) * h_df_t0["volume"].tail(20).astype(float)).mean()
+                    )
+                elif h_df_t0 is not None and len(h_df_t0) > 0:
+                    adtv20_t0 = float(
+                        (h_df_t0["close"].astype(float) * h_df_t0["volume"].astype(float)).mean()
+                    )
+                else:
+                    adtv20_t0 = 45_000_000_000.0
                 rt_f_t0 = compute_dynamic_roundtrip_friction(
                     exchange=t0_sig.exchange,
                     price_vnd=t0_sig.dip_entry_price_vnd,
                     order_value_vnd=t0_sig.dip_entry_price_vnd * t0_sig.cushion_qty,
-                    adtv_20d_vnd=45_000_000_000.0,
+                    adtv20_vnd=max(adtv20_t0, 1.0),
                 )
                 p_low_t0, b_t0, f_t0, g_t0 = compute_conformal_quarter_kelly_g_low(
                     p_hat=0.78,

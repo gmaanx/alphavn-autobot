@@ -115,13 +115,9 @@ class WalkForwardBacktester:
         df: pd.DataFrame,
         cfg: BacktestConfig,
         round_trip_cost: float,
+        exchange: Exchange = Exchange.HOSE,
     ) -> tuple[pd.DataFrame, list[WalkForwardFoldInfo]]:
         shifted = build_shifted_feature_frame(df, shift_bars=1)
-        labels = build_forward_labels(
-            shifted,
-            horizon_bars=cfg.horizon_bars,
-            round_trip_friction_pct=round_trip_cost,
-        )
         n = len(shifted)
         oos_probs = np.full(n, np.nan, dtype=float)
         oos_fitted = np.zeros(n, dtype=bool)
@@ -134,8 +130,30 @@ class WalkForwardBacktester:
             train_start = max(0, test_start - cfg.train_window_bars)
             purged_train_end = max(train_start, test_start - cfg.horizon_bars)
 
-            x_train = shifted.iloc[train_start:purged_train_end]
-            y_train = labels.iloc[train_start:purged_train_end]
+            causal_tail = shifted.iloc[max(train_start, purged_train_end - 20) : purged_train_end]
+            if len(causal_tail) > 0:
+                med_px = float(causal_tail["close"].median())
+                adtv20 = float((causal_tail["close"] * causal_tail["volume"]).mean())
+                dyn_rt = compute_dynamic_roundtrip_friction(
+                    price_vnd=med_px,
+                    exchange=exchange,
+                    is_cw=False,
+                    order_value_vnd=min(cfg.initial_capital_vnd * cfg.max_single_position_weight_pct, 50_000_000.0),
+                    adtv20_vnd=max(adtv20, 1.0),
+                )
+            else:
+                dyn_rt = 0.0
+            fold_rt_cost = max(round_trip_cost, dyn_rt)
+
+            fold_slice = shifted.iloc[train_start:test_start]
+            fold_labels = build_forward_labels(
+                fold_slice,
+                horizon_bars=cfg.horizon_bars,
+                round_trip_friction_pct=fold_rt_cost,
+            )
+            train_len = max(0, purged_train_end - train_start)
+            x_train = fold_slice.iloc[:train_len]
+            y_train = fold_labels.iloc[:train_len]
 
             model = WalkForwardLGBMModel()
             model.fit(x_train, y_train)
@@ -208,20 +226,12 @@ class WalkForwardBacktester:
             if df is None or len(df) < cfg.train_window_bars + 15:
                 continue
             sym_exch = exchanges.get(sym, Exchange.HOSE)
-            med_px = float(df["close"].tail(20).median())
-            adtv20 = float((df["close"].tail(20) * df["volume"].tail(20)).mean())
-            dyn_rt = compute_dynamic_roundtrip_friction(
-                price_vnd=med_px,
-                exchange=sym_exch,
-                is_cw=False,
-                order_value_vnd=min(cfg.initial_capital_vnd * cfg.max_single_position_weight_pct, 50_000_000.0),
-                adtv20_vnd=max(adtv20, 1.0),
-            )
             oos_df, sym_folds = self._generate_oos_predictions_for_symbol(
                 symbol=sym,
                 df=df,
                 cfg=cfg,
-                round_trip_cost=max(friction.round_trip_cost_pct, dyn_rt),
+                round_trip_cost=friction.round_trip_cost_pct,
+                exchange=sym_exch,
             )
             if oos_df.empty:
                 continue

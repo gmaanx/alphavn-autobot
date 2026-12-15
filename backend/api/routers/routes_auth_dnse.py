@@ -349,6 +349,8 @@ def register_auth_and_dnse_routes(router: APIRouter, container: TerminalContaine
             port = await container.dnse_adapter.sync_live_state(force=True)
         else:
             container.active_broker_mode = "PAPER"
+            container.settings.live_trading_enabled = False
+            await container.auto_bot.stop_background_loop()
             port = container.paper_broker.get_portfolio_summary()
         await container.ws_hub.broadcast("portfolio_update", port.model_dump(mode="json"))
         await container.ws_hub.broadcast(

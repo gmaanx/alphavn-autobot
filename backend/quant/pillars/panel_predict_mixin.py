@@ -31,6 +31,27 @@ from backend.quant.pillars.panel_features import (
 from backend.quant.pillars.regime_gate import GLOBAL_MARKET_REGIME_GATE
 
 
+def _build_universe_signature(
+    bars_by_symbol: dict[str, pd.DataFrame],
+    vnindex_df: pd.DataFrame | None,
+    bundle_obj: Any,
+) -> str:
+    parts: list[str] = [str(id(bundle_obj))]
+    for sym_k in sorted(bars_by_symbol.keys()):
+        df_k = bars_by_symbol[sym_k]
+        n_rows = len(df_k) if df_k is not None else 0
+        if n_rows > 0:
+            last_ts = str(df_k["ts"].iloc[-1]) if "ts" in df_k.columns else ""
+            last_cl = f"{float(df_k['close'].iloc[-1]):.2f}" if "close" in df_k.columns else ""
+        else:
+            last_ts, last_cl = "", ""
+        parts.append(f"{sym_k}:{n_rows}:{last_ts}:{last_cl}")
+    if vnindex_df is not None and len(vnindex_df) > 0:
+        v_ts = str(vnindex_df["ts"].iloc[-1]) if "ts" in vnindex_df.columns else ""
+        parts.append(f"VNI:{len(vnindex_df)}:{v_ts}")
+    return "|".join(parts)
+
+
 class PanelPredictMixin:
     def predict_universe_batch(
         self,
@@ -41,7 +62,7 @@ class PanelPredictMixin:
         if not bars_by_symbol:
             return {}
         now_m = time.monotonic()
-        sig_hash = f"{len(bars_by_symbol)}:{sum(len(v) for v in list(bars_by_symbol.values())[:12])}"
+        sig_hash = _build_universe_signature(bars_by_symbol, vnindex_df, self._bundle)
         with self._lock:
             c_ts, c_hash, c_map = self._pred_cache
             if (now_m - c_ts) < 45.0 and c_hash == sig_hash and c_map:
@@ -106,12 +127,14 @@ class PanelPredictMixin:
         p_lgb = bundle["lgbm_clf"].predict_proba(x_live)[:, 1]
         p_hgb = bundle["hgb_clf"].predict_proba(x_live)[:, 1]
         p_et = bundle["et_clf"].predict_proba(x_live)[:, 1]
-        p_exp_b = bundle["exp_lgbm"].predict_proba(x_live)[:, 1]
-        p_spr_b = bundle["spr_lgbm"].predict_proba(x_live)[:, 1]
+        exp_m = bundle.get("exp_lgbm")
+        p_exp_b = exp_m.predict_proba(x_live)[:, 1] if exp_m is not None else np.full(len(x_live), float(bundle.get("exp_prior", 0.15)))
+        spr_m = bundle.get("spr_lgbm")
+        p_spr_b = spr_m.predict_proba(x_live)[:, 1] if spr_m is not None else np.full(len(x_live), float(bundle.get("spr_prior", 0.15)))
         sup10_m = bundle.get("super10_lgbm")
-        p_sup10_b = sup10_m.predict_proba(x_live)[:, 1] if sup10_m is not None else p_exp_b * 0.75
+        p_sup10_b = sup10_m.predict_proba(x_live)[:, 1] if sup10_m is not None else np.full(len(x_live), float(bundle.get("super10_prior", 0.05)))
         moon50_m = bundle.get("moonshot50_lgbm")
-        p_moon50_b = moon50_m.predict_proba(x_live)[:, 1] if moon50_m is not None else p_sup10_b * 0.65
+        p_moon50_b = moon50_m.predict_proba(x_live)[:, 1] if moon50_m is not None else np.full(len(x_live), float(bundle.get("moonshot50_prior", 0.02)))
 
         stack_x = np.column_stack([p_log, p_lgb, p_hgb, p_et, p_exp_b, p_spr_b])
         st_w = np.asarray(bundle.get("stack_weights", [0.06, 0.34, 0.32, 0.12, 0.10, 0.06]), dtype=float)

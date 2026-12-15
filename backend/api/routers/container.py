@@ -91,11 +91,7 @@ class TerminalContainer:
                 risk_per_trade_pct=settings.default_risk_per_trade_pct,
                 max_single_position_weight_pct=settings.max_single_position_weight_pct,
                 max_total_exposure_pct=settings.max_total_exposure_pct,
-                daily_drawdown_kill_pct=(
-                    max(settings.daily_drawdown_kill_pct, 0.10)
-                    if live_default_ready
-                    else settings.daily_drawdown_kill_pct
-                ),
+                daily_drawdown_kill_pct=settings.daily_drawdown_kill_pct,
                 min_conviction_score=52.0 if live_default_ready else 62.0,
                 execution_mode=ExecutionMode(settings.execution_mode),
                 ai_veto_blocks_auto_execution=settings.ai_veto_blocks_auto_execution,
@@ -162,6 +158,7 @@ class TerminalContainer:
             alert_client=self.alert_client,
             ws_hub=self.ws_hub,
             market_intel=self.market_intel,
+            is_live_active_fn=self.is_live_broker_active,
         )
         self.telegram_bot = TelegramControllerBot(
             settings=settings,

@@ -14,7 +14,7 @@ from backend.core.models import (
     OrderType,
     TickerHoldingBreakdown,
 )
-from backend.core.vn_rules import ICT_TZ, detect_hose_session, is_covered_warrant_symbol, round_price_to_tick
+from backend.core.vn_rules import ICT_TZ, detect_hose_session, is_covered_warrant_symbol, round_price_to_tick, to_ict
 
 
 class HoldingPulseItem(BaseModel):
@@ -141,6 +141,7 @@ class LiveHoldingPulseWatcher:
     def __init__(self) -> None:
         self._ticks: dict[str, deque[tuple[float, float]]] = {}
         self._peaks: dict[str, float] = {}
+        self._pending_sell_ts: dict[str, datetime] = {}
         self.last_pulses: list[dict[str, Any]] = []
         self.last_updated_iso: str = ""
 
@@ -151,14 +152,31 @@ class LiveHoldingPulseWatcher:
         live_trading_enabled: bool,
         now_override: datetime | None = None,
     ) -> list[HoldingPulseItem]:
-        now_ict = now_override or datetime.now(tz=ICT_TZ)
+        now_ict = to_ict(now_override or datetime.now(tz=ICT_TZ))
         sess = detect_hose_session(now_ict)
         port = await dnse_adapter.sync_live_state(force=False)
         held = [h for h in port.holdings if h.total_qty > 0]
+        held_syms = {h.symbol.upper() for h in held}
+        for stale_sym in list(self._pending_sell_ts):
+            if stale_sym not in held_syms:
+                self._pending_sell_ts.pop(stale_sym, None)
         if not held:
             self.last_pulses = []
             self.last_updated_iso = now_ict.isoformat()
             return []
+
+        open_sell_syms: set[str] = set()
+        try:
+            raw_orders = dnse_adapter.get_orders(limit=50)
+            if isinstance(raw_orders, list):
+                for ord_item in raw_orders:
+                    if (
+                        getattr(ord_item, "side", None) == OrderSide.SELL
+                        and getattr(ord_item, "status", None) in (OrderStatus.PENDING, OrderStatus.UNKNOWN)
+                    ):
+                        open_sell_syms.add(str(getattr(ord_item, "symbol", "")).upper())
+        except Exception:
+            open_sell_syms = set()
 
         in_cont = sess in (MarketSession.MORNING_CONTINUOUS, MarketSession.AFTERNOON_CONTINUOUS)
         snaps: dict[str, dict[str, float]] = {}
@@ -182,9 +200,15 @@ class LiveHoldingPulseWatcher:
             item = evaluate_holding_live_trajectory(h, sn, dq, pk)
             results.append(item)
 
+            last_sell_at = self._pending_sell_ts.get(sym)
+            sell_in_flight = bool(
+                sym in open_sell_syms
+                or (last_sell_at is not None and (now_ict - last_sell_at).total_seconds() < 90.0)
+            )
             if (
                 in_cont
                 and live_trading_enabled
+                and not sell_in_flight
                 and dnse_adapter.has_valid_trading_token()
                 and item.action_recommendation in ("PROTECT_PROFIT_SELL_NOW", "FAST_CUT_LOSS_NOW")
                 and h.sellable_qty >= 100
@@ -210,7 +234,9 @@ class LiveHoldingPulseWatcher:
                     reason=f"LIVE_2S_{item.action_recommendation}: {item.summary_vi[:110]}",
                 )
                 rec = await dnse_adapter.submit_order(req)
-                if rec.status in (OrderStatus.PENDING, OrderStatus.FILLED):
+                if rec.status in (OrderStatus.PENDING, OrderStatus.UNKNOWN):
+                    self._pending_sell_ts[sym] = now_ict
+                if rec.status in (OrderStatus.PENDING, OrderStatus.FILLED, OrderStatus.UNKNOWN):
                     self._peaks.pop(sym, None)
 
         self.last_pulses = [r.model_dump(mode="json") for r in results]

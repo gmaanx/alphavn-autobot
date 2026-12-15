@@ -17,6 +17,8 @@ def test_500k_micro_budget_world_masters_autopilot_and_sell_advisor(tmp_path: Pa
         initial_cash_vnd=1_000_000_000.0,
         live_trading_enabled=False,
         default_universe=["HPG", "SSI", "SHB", "FPT"],
+        max_single_position_weight_pct=0.90,
+        max_total_exposure_pct=0.95,
     )
     app = create_app(settings, seed_on_startup=False)
     container = app.state.container

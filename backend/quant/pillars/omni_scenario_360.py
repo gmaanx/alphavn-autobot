@@ -60,6 +60,39 @@ POSITIVE_NEWS_WORDS: tuple[str, ...] = (
     "đăng ký mua",
 )
 
+NEGATION_MARKERS: tuple[str, ...] = (
+    "hủy kế hoạch",
+    "hủy phương án",
+    "dừng kế hoạch",
+    "dừng phương án",
+    "bác bỏ",
+    "phủ nhận",
+    "đính chính",
+    "tin đồn thất thiệt",
+    "không có kế hoạch",
+    "không bị hủy niêm yết",
+    "không hủy niêm yết",
+    "không bị đình chỉ",
+    "không phát hành thêm",
+    "thoát diện kiểm soát",
+    "đưa ra khỏi diện kiểm soát",
+    "ra khỏi diện kiểm soát",
+    "gỡ bỏ hạn chế",
+    "chấm dứt diện cảnh báo",
+)
+
+
+def _title_has_unnegated_keyword(title_lower: str, keywords: tuple[str, ...]) -> bool:
+    for kw in keywords:
+        idx = title_lower.find(kw)
+        if idx < 0:
+            continue
+        neg_win = title_lower[max(0, idx - 50) : idx + len(kw)]
+        if any(neg in neg_win for neg in NEGATION_MARKERS):
+            continue
+        return True
+    return False
+
 VN30_SET: set[str] = {
     "ACB", "BCM", "BID", "BVH", "CTG", "FPT", "GAS", "GVR", "HDB", "HPG",
     "LPB", "MBB", "MSN", "MWG", "PLX", "POW", "SAB", "SHB", "SSB", "SSI",
@@ -122,13 +155,86 @@ class OmniScenario360Engine:
             for item in (news_snap.held_ticker_news + news_snap.macro_and_market_news):
                 if sym in [m.upper() for m in item.matched_symbols] or f" {sym} " in f" {item.title.upper()} ":
                     matched_titles.append(item.title.lower())
-        joined_news = " | ".join(matched_titles)
 
-        c = df["close"].to_numpy(dtype=float) if (df is not None and len(df) >= 25) else np.array([20_000.0] * 30, dtype=float)
-        o = df["open"].to_numpy(dtype=float) if (df is not None and len(df) >= 25) else c.copy()
-        h = df["high"].to_numpy(dtype=float) if (df is not None and len(df) >= 25) else c * 1.01
-        l = df["low"].to_numpy(dtype=float) if (df is not None and len(df) >= 25) else c * 0.99
-        v = np.maximum(df["volume"].to_numpy(dtype=float), 1.0) if (df is not None and len(df) >= 25) else np.full(30, 1_000_000.0)
+        has_bars = bool(df is not None and len(df) >= 25)
+        has_snap = bool(snap and float(snap.get("price_vnd") or 0.0) > 0.0)
+        has_dilution = any(_title_has_unnegated_keyword(t, DILUTION_WORDS) for t in matched_titles)
+        bad_admin = admin_status_code.upper() in ("SUS", "DEL", "RES", "HALT", "CTRL", "WARN")
+        bad_audit_news = any(_title_has_unnegated_keyword(t, AUDIT_DISTRESS_WORDS) for t in matched_titles)
+
+        if not has_bars and not has_snap:
+            miss_branches: list[StockScenarioBranch] = []
+            entry_veto_m = True
+            emerg_exit_m = bool(has_dilution or bad_admin or bad_audit_news)
+            if has_dilution:
+                miss_branches.append(
+                    StockScenarioBranch(
+                        scenario_code="S1_EX_RIGHTS_DILUTION",
+                        scenario_title_vi="Bẫy Chia Cổ Tức Giấy / Phát Hành Thêm",
+                        risk_level="CRITICAL_VETO_EXIT",
+                        probability_pct=92.0,
+                        action_directive="HARD_VETO_OR_EXIT_NOW",
+                        detail_vi="Phát hiện tin xác nhận phát hành thêm/chia cổ phiếu thưởng chưa bị phủ nhận -> Cấm mua & thoát trước ngày GDKHQ.",
+                    )
+                )
+            else:
+                miss_branches.append(
+                    StockScenarioBranch(
+                        scenario_code="S1_EX_RIGHTS_DILUTION",
+                        scenario_title_vi="Rủi Ro Pha Loãng & Chôn Vốn Quyền Mua",
+                        risk_level="CAUTION_YELLOW",
+                        probability_pct=0.0,
+                        action_directive="TIGHTEN_STOP_HALF",
+                        detail_vi="Chưa có dữ liệu nến/giá thực tế để hoàn tất thẩm định; không phát hiện tin phát hành thêm xác thực.",
+                    )
+                )
+            if bad_admin or bad_audit_news:
+                miss_branches.append(
+                    StockScenarioBranch(
+                        scenario_code="S2_FUNDAMENTAL_AUDIT_HEALTH",
+                        scenario_title_vi="Sức Khỏe BCTC, Kiểm Toán & Cấu Trúc Xu Hướng",
+                        risk_level="CRITICAL_VETO_EXIT",
+                        probability_pct=90.0,
+                        action_directive="HARD_VETO_OR_EXIT_NOW",
+                        detail_vi="Phát hiện cảnh báo kiểm toán/diện kiểm soát/hủy niêm yết xác thực -> Khóa cứng mua & thoát vị thế.",
+                    )
+                )
+            else:
+                miss_branches.append(
+                    StockScenarioBranch(
+                        scenario_code="S2_FUNDAMENTAL_AUDIT_HEALTH",
+                        scenario_title_vi="Sức Khỏe BCTC, Kiểm Toán & Cấu Trúc Xu Hướng",
+                        risk_level="CAUTION_YELLOW",
+                        probability_pct=0.0,
+                        action_directive="TIGHTEN_STOP_HALF",
+                        detail_vi="Thiếu dữ liệu nến lịch sử (<25 phiên) và giá bảng điện — chưa đủ bằng chứng đánh giá xu hướng.",
+                    )
+                )
+            verdict_m = (
+                "⛔ BÁO ĐỘNG ĐỎ 360° (0/100): Phát hiện rủi ro sự kiện/kiểm toán nghiêm trọng dù thiếu bảng giá!"
+                if emerg_exit_m
+                else "⚠️ THIẾU DỮ LIỆU 360° (INSUFFICIENT_DATA · 0/100): Không có nến lịch sử (>=25 phiên) và không có giá bảng điện — chặn mua mới cho tới khi có dữ liệu thực."
+            )
+            return OmniScenario360Report(
+                symbol=sym,
+                exchange=exch.value,
+                sector_name=sector_nm,
+                evaluated_at_iso=ref_now.isoformat(),
+                composite_360_score=0.0,
+                kelly_scenario_multiplier=0.0,
+                recommended_sleeve="INCOME_RESERVE",
+                entry_hard_veto=entry_veto_m,
+                held_emergency_exit=emerg_exit_m,
+                held_tighten_stop=True,
+                primary_verdict_vi=verdict_m,
+                scenarios=miss_branches,
+            )
+
+        c = df["close"].to_numpy(dtype=float) if has_bars else np.full(30, float(snap.get("price_vnd") or 20_000.0), dtype=float)
+        o = df["open"].to_numpy(dtype=float) if has_bars else c.copy()
+        h = df["high"].to_numpy(dtype=float) if has_bars else c * 1.01
+        l = df["low"].to_numpy(dtype=float) if has_bars else c * 0.99
+        v = np.maximum(df["volume"].to_numpy(dtype=float), 1.0) if has_bars else np.full(30, max(1.0, float(snap.get("volume_today") or 100_000.0)))
 
         px = float(snap.get("price_vnd") or c[-1])
         op = float(snap.get("open_vnd") or snap.get("ref_vnd") or o[-1])
@@ -163,15 +269,12 @@ class OmniScenario360Engine:
         emerg_exit = False
         tighten_sl = False
 
-        has_dilution = any(w in joined_news for w in DILUTION_WORDS)
         if has_dilution:
             entry_veto, emerg_exit, score, k_mult = True, True, score - 40.0, 0.0
             branches.append(StockScenarioBranch(scenario_code="S1_EX_RIGHTS_DILUTION", scenario_title_vi="Bẫy Chia Cổ Tức Giấy / Phát Hành Thêm", risk_level="CRITICAL_VETO_EXIT", probability_pct=92.0, action_directive="HARD_VETO_OR_EXIT_NOW", detail_vi="Phát hiện tin chốt quyền cổ phiếu thưởng/phát hành thêm gây chôn vốn nhiều tháng -> Cấm mua & thoát trước ngày GDKHQ."))
         else:
             branches.append(StockScenarioBranch(scenario_code="S1_EX_RIGHTS_DILUTION", scenario_title_vi="Rủi Ro Pha Loãng & Chôn Vốn Quyền Mua", risk_level="SAFE_GREEN", probability_pct=5.0, action_directive="ALLOW_HOLD_OR_BUY", detail_vi="Không có lịch phát hành thêm hay chia giấy chôn vốn."))
 
-        bad_admin = admin_status_code.upper() in ("SUS", "DEL", "RES", "HALT", "CTRL", "WARN")
-        bad_audit_news = any(w in joined_news for w in AUDIT_DISTRESS_WORDS)
         severe_collapse = (not is_cw) and len(c) >= 120 and px < high_250 * 0.40 and px < low_60 * 0.985
         stage4_downtrend = (not is_cw) and len(c) >= 120 and (px < high_250 * 0.65 or (px < ema50 * 0.93 and px < ema200 * 0.95))
         if bad_admin or bad_audit_news or severe_collapse:
@@ -184,7 +287,7 @@ class OmniScenario360Engine:
                 emerg_exit = True
             branches.append(StockScenarioBranch(scenario_code="S2_FUNDAMENTAL_AUDIT_HEALTH", scenario_title_vi="Sức Khỏe BCTC & Chốt Chặn Kênh Suy Thoái Stage-4", risk_level="CRITICAL_VETO_EXIT", probability_pct=86.0, action_directive="HARD_VETO_OR_EXIT_NOW", detail_vi=f"Đang ở Kênh Suy Thoái Stage-4 ({dd_pct:.1f}% từ đỉnh năm / dưới EMA50 & EMA200) -> CẤM MUA MỚI, siết chặt đáy bảo vệ {low_60:,.0f}đ!"))
         else:
-            pos_cat = any(w in joined_news for w in POSITIVE_NEWS_WORDS)
+            pos_cat = any(_title_has_unnegated_keyword(t, POSITIVE_NEWS_WORDS) for t in matched_titles)
             if pos_cat:
                 score, k_mult = score + 8.0, k_mult * 1.08
             branches.append(StockScenarioBranch(scenario_code="S2_FUNDAMENTAL_AUDIT_HEALTH", scenario_title_vi="Sức Khỏe BCTC & Chuẩn Xu Hướng Tăng Stage-2", risk_level="SUPER_BULLISH" if pos_cat else "SAFE_GREEN", probability_pct=85.0 if pos_cat else 12.0, action_directive="ALLOW_HOLD_OR_BUY", detail_vi="Có tin xúc tác lợi nhuận/trúng thầu tích cực & giữ vững cấu trúc." if pos_cat else "Niêm yết chuẩn NRM, giữ vững cấu trúc trên ngưỡng Stage-4 (> -35% từ đỉnh năm)."))

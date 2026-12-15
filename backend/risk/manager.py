@@ -350,19 +350,8 @@ class HardRiskManager:
                     reason=f"Insufficient cash: requires {required_cash:,.0f} VND, available {cash_vnd:,.0f} VND",
                 )
             if nav_vnd > 0:
-                is_concentrated_flywheel = nav_vnd < 28_000_000.0 or (
-                    nav_vnd < 35_000_000.0 and (order.allow_odd_lot or self.config.allow_odd_lot or is_covered_warrant_symbol(order.symbol))
-                )
-                effective_single_cap = (
-                    max(self.config.max_single_position_weight_pct, 0.99)
-                    if is_concentrated_flywheel
-                    else (max(self.config.max_single_position_weight_pct, 0.65) if nav_vnd < 80_000_000.0 else self.config.max_single_position_weight_pct)
-                )
-                effective_total_cap = (
-                    max(self.config.max_total_exposure_pct, 0.99)
-                    if is_concentrated_flywheel
-                    else (max(self.config.max_total_exposure_pct, 0.92) if nav_vnd < 80_000_000.0 else self.config.max_total_exposure_pct)
-                )
+                effective_single_cap = self.config.max_single_position_weight_pct
+                effective_total_cap = self.config.max_total_exposure_pct
                 if (current_symbol_market_value_vnd + notional) / nav_vnd > effective_single_cap + 1e-6:
                     return RiskGateEvaluation(
                         allowed=False,

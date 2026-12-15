@@ -1,7 +1,7 @@
 import asyncio
 from datetime import datetime, timedelta
 import json
-from typing import Any
+from typing import Any, Callable
 
 import pandas as pd
 from pydantic import BaseModel
@@ -25,6 +25,7 @@ from backend.brokers.dnse.withdrawal_vault import evaluate_withdrawal_vault_plan
 from backend.core.distributed_lock import DistributedHeartbeatLock
 from backend.core.models import (
     Exchange,
+    ExecutionMode,
     MarketSession,
     OrderRecord,
     OrderRequest,
@@ -110,6 +111,7 @@ class LiveAutoTradingBot(AutoBotBuyExecutionMixin, AutoBotVaultNewsMixin):
         alert_client: NtfyAlertClient,
         ws_hub: WebSocketHub,
         market_intel: MarketIntelligenceService | None = None,
+        is_live_active_fn: Callable[[], bool] | None = None,
     ) -> None:
         self.settings = settings
         self.duckdb_store = duckdb_store
@@ -123,6 +125,7 @@ class LiveAutoTradingBot(AutoBotBuyExecutionMixin, AutoBotVaultNewsMixin):
         self.alert_client = alert_client
         self.ws_hub = ws_hub
         self.market_intel = market_intel or MarketIntelligenceService(state_store=state_store)
+        self._is_live_active_fn = is_live_active_fn
 
         default_on = bool(settings.live_trading_enabled and dnse_adapter.has_credentials())
         self._enabled: bool = default_on
@@ -255,6 +258,13 @@ class LiveAutoTradingBot(AutoBotBuyExecutionMixin, AutoBotVaultNewsMixin):
         self._task = None
         self._pulse_task = None
 
+    def _is_live_execution_authorized(self) -> bool:
+        if not self.settings.live_trading_enabled:
+            return False
+        if self._is_live_active_fn is not None and not self._is_live_active_fn():
+            return False
+        return True
+
     async def _live_holding_pulse_worker(self) -> None:
         await asyncio.sleep(1.5)
         while True:
@@ -266,7 +276,7 @@ class LiveAutoTradingBot(AutoBotBuyExecutionMixin, AutoBotVaultNewsMixin):
                     await self.live_holding_watcher.run_pulse_tick(
                         dnse_adapter=self.dnse_adapter,
                         ws_hub=self.ws_hub,
-                        live_trading_enabled=bool(self.settings.live_trading_enabled and in_cont),
+                        live_trading_enabled=bool(self._is_live_execution_authorized() and in_cont),
                         now_override=now_ict,
                     )
                 await asyncio.sleep(2.0 if in_cont else 15.0)
@@ -279,7 +289,7 @@ class LiveAutoTradingBot(AutoBotBuyExecutionMixin, AutoBotVaultNewsMixin):
         await asyncio.sleep(2.0)
         while True:
             try:
-                if self._enabled and self.settings.live_trading_enabled and self.dnse_adapter.has_credentials():
+                if self._enabled and self._is_live_execution_authorized() and self.dnse_adapter.has_credentials():
                     await self.run_cycle(manual_trigger=False)
                 now_ict = datetime.now(tz=ICT_TZ)
                 self._next_scan_at = now_ict + timedelta(seconds=self._interval_seconds)
@@ -354,10 +364,17 @@ class LiveAutoTradingBot(AutoBotBuyExecutionMixin, AutoBotVaultNewsMixin):
             in_continuous = sess in (MarketSession.MORNING_CONTINUOUS, MarketSession.AFTERNOON_CONTINUOUS)
 
             if self.distributed_lock.is_configured:
+                raw_exp = getattr(self.dnse_adapter, "_trading_token_expires_at", None)
+                if isinstance(raw_exp, datetime):
+                    exp_epoch = float(raw_exp.timestamp())
+                elif isinstance(raw_exp, (int, float)):
+                    exp_epoch = float(raw_exp)
+                else:
+                    exp_epoch = 0.0
                 await self.distributed_lock.acquire_or_refresh_primary_lock(
                     ttl_seconds=90,
                     trading_token=getattr(self.dnse_adapter, "_trading_token", "") or "",
-                    trading_token_expires_epoch=float(getattr(self.dnse_adapter, "_trading_token_expires_at", 0.0) or 0.0),
+                    trading_token_expires_epoch=exp_epoch,
                 )
 
             await self.refresh_live_dnse_bars(force=manual_trigger)
@@ -629,6 +646,10 @@ class LiveAutoTradingBot(AutoBotBuyExecutionMixin, AutoBotVaultNewsMixin):
                     f"{top_q_txt} · {SESSION_LABELS_VI.get(sess, sess.value)} — "
                     f"Tự động thực thi ngay khi sàn vào giờ (09:15–11:30 & 13:00–14:30)!"
                 )
+            elif not self._is_live_execution_authorized():
+                self._last_action_vi = (
+                    "Chế độ PAPER / khóa giao dịch thật đang bật — Robot chỉ quan sát dữ liệu, không gửi lệnh sang Entrade X."
+                )
             elif self.risk_manager.kill_switch_active:
                 self._last_action_vi = "Đang khóa bảo vệ khẩn cấp (Kill Switch) — Robot tạm ngừng mua mới."
             elif not self.dnse_adapter.has_valid_trading_token():
@@ -686,7 +707,7 @@ class LiveAutoTradingBot(AutoBotBuyExecutionMixin, AutoBotVaultNewsMixin):
                 pending_syms = {
                     o.symbol.upper()
                     for o in (live_orders + self.state_store.list_orders(limit=30))
-                    if o.status == OrderStatus.PENDING and o.order_id not in cancelled_stale_ids and to_ict(o.created_at).date() == now_ict.date()
+                    if o.status in (OrderStatus.PENDING, OrderStatus.UNKNOWN) and o.order_id not in cancelled_stale_ids and to_ict(o.created_at).date() == now_ict.date()
                 }
                 existing_stops = await self.dnse_adapter.fetch_stop_orders()
                 grouped_stops: dict[str, list[Any]] = {}
@@ -1148,23 +1169,24 @@ class LiveAutoTradingBot(AutoBotBuyExecutionMixin, AutoBotVaultNewsMixin):
                         )
 
                 held_now_set = {h.symbol.upper() for h in portfolio.holdings if h.total_qty > 0}
-                auto_rep = await asyncio.to_thread(
-                    build_autonomous_execution_queue,
-                    deployable_cash_today,
-                    portfolio.nav_vnd,
-                    self._goal_mode,
-                    plan.campaign_1m,
-                    plan.barbell_plan,
-                    plan.best_pick,
-                    held_now_set | pending_syms,
-                    bars_by_sym,
-                    vni_df,
-                    rt_snaps,
-                    self.state_store,
-                    portfolio.holdings,
-                    board_lat_ms,
-                    True,
-                )
+                if sold_this_cycle or bool(cancelled_stale_ids) or bool(pending_syms):
+                    auto_rep = await asyncio.to_thread(
+                        build_autonomous_execution_queue,
+                        deployable_cash_today,
+                        portfolio.nav_vnd,
+                        self._goal_mode,
+                        plan.campaign_1m,
+                        plan.barbell_plan,
+                        plan.best_pick,
+                        held_now_set | pending_syms,
+                        bars_by_sym,
+                        vni_df,
+                        rt_snaps,
+                        self.state_store,
+                        portfolio.holdings,
+                        board_lat_ms,
+                        True,
+                    )
                 self._last_queue_preview = [c.model_dump(mode="json") for c in auto_rep.execution_queue[:4]]
                 self._last_apex_telemetry = auto_rep.apex_telemetry.model_dump(mode="json") if auto_rep.apex_telemetry else None
                 self._last_topup_bundle = auto_rep.t25_topup_bundle.model_dump(mode="json") if auto_rep.t25_topup_bundle else None

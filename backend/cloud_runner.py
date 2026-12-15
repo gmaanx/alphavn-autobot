@@ -78,12 +78,13 @@ async def run_serverless_cycle(
     armed_stops: list[str] = []
     verified_stops: list[str] = []
     if container.dnse_adapter.has_credentials():
-        portfolio = await container.dnse_adapter.get_portfolio_summary()
-        existing_stops = await container.dnse_adapter.list_stop_orders()
+        portfolio = await container.dnse_adapter.sync_live_state(force=True)
+        existing_stops = await container.dnse_adapter.fetch_stop_orders()
         protected_syms = {
             st.symbol.upper()
             for st in existing_stops
-            if st.side == "SELL" and st.status.lower() not in ("cancelled", "expired", "rejected", "filled")
+            if str(getattr(st.side, "value", st.side)).upper() == "SELL"
+            and st.status.lower() not in ("cancelled", "expired", "rejected", "filled")
         }
         for hold in portfolio.holdings:
             g1_qty, _ = split_sellable_quantities(hold.sellable_qty)
@@ -94,7 +95,7 @@ async def run_serverless_cycle(
                 verified_stops.append(f"{sym_u} ({g1_qty} cp)")
                 continue
             if settings.live_trading_enabled and container.dnse_adapter.has_valid_trading_token():
-                exch = resolve_symbol_exchange(sym_u, container.duckdb_store)
+                exch = resolve_symbol_exchange(sym_u)
                 is_cw = is_covered_warrant_symbol(sym_u)
                 base_px = hold.avg_cost_vnd if hold.avg_cost_vnd > 0 else hold.market_price_vnd
                 stop_px = round_price_to_tick(base_px * (0.885 if is_cw else 0.945), exch, direction="down", is_cw=is_cw)

@@ -10,6 +10,7 @@ from backend.core.database import is_micro_capital_odd_lot_enabled, is_pure_g1_n
 from backend.core.local_profile import load_user_profile
 from backend.core.models import (
     Exchange,
+    ExecutionMode,
     OrderRecord,
     OrderRequest,
     OrderSide,
@@ -24,6 +25,22 @@ from backend.quant.capital_tiers import evaluate_anti_micro_profit_gate
 
 
 class AutoBotBuyExecutionMixin:
+    def _can_submit_automatic_buy(self, portfolio: PortfolioSummary) -> bool:
+        if not self.settings.live_trading_enabled:
+            return False
+        live_fn = getattr(self, "_is_live_active_fn", None)
+        if callable(live_fn) and not live_fn():
+            return False
+        if self.risk_manager.kill_switch_active:
+            return False
+        if self.risk_manager.config.execution_mode != ExecutionMode.FULL_AUTO:
+            return False
+        if portfolio.execution_mode != ExecutionMode.FULL_AUTO:
+            return False
+        if str(getattr(self.settings, "execution_mode", "FULL_AUTO")).upper() != ExecutionMode.FULL_AUTO.value:
+            return False
+        return True
+
     async def _execute_autonomous_buy_queue(
         self,
         auto_rep: AutonomousWealthReport,
@@ -37,9 +54,11 @@ class AutoBotBuyExecutionMixin:
         now_ict: datetime,
         executed_orders: list[OrderRecord],
     ) -> float:
+        if not self._can_submit_automatic_buy(portfolio):
+            return deployable_cash_today
 
         has_pending_buy = any(
-            o.status == OrderStatus.PENDING and o.side == OrderSide.BUY for o in live_orders
+            o.status in (OrderStatus.PENDING, OrderStatus.UNKNOWN) and o.side == OrderSide.BUY for o in live_orders
         )
         held_cw_count = sum(
             1 for h in portfolio.holdings if is_covered_warrant_symbol(h.symbol) and h.total_qty > 0
@@ -50,6 +69,10 @@ class AutoBotBuyExecutionMixin:
         bought_equity_cycle = False
         if not has_pending_buy and deployable_cash_today >= 6_000.0:
             for cand in auto_rep.execution_queue:
+                if not self._can_submit_automatic_buy(portfolio):
+                    break
+                if str(getattr(cand, "t25_certainty_tier", "") or "").upper() == "WATCH_ONLY":
+                    continue
                 if pure_g1_mode and (cand.asset_kind == "COVERED_WARRANT" or is_covered_warrant_symbol(cand.symbol)):
                     continue
                 if bought_equity_cycle and cand.asset_kind == "EQUITY":
@@ -73,6 +96,8 @@ class AutoBotBuyExecutionMixin:
                 bid1_vol = float(fresh_q.get("best_bid_1_vol") or 0.0)
                 f_net_rt = float(fresh_q.get("foreign_net_vnd") or 0.0)
                 check_px = rt_ask if rt_ask > 0 else rt_match
+                if not fresh_q or check_px <= 0.0:
+                    continue
                 if check_px > 0:
                     if check_px > cand.entry_price_vnd * 1.032:
                         continue
@@ -134,6 +159,8 @@ class AutoBotBuyExecutionMixin:
                         timestamp=now_ict,
                         reason=f"V21_APEX_{cand.source_engine} ({cand.bullish_legends_count}/{cand.total_legends}L · g* +{cand.kelly_log_growth_g_star_pct:.2f}%)",
                     )
+                    if not self._can_submit_automatic_buy(portfolio):
+                        break
                     cw_rec = await self.dnse_adapter.submit_order(cw_req)
                     if cw_rec.status in (OrderStatus.PENDING, OrderStatus.FILLED):
                         executed_orders.append(cw_rec)
@@ -154,18 +181,19 @@ class AutoBotBuyExecutionMixin:
                         if sym_df is not None
                         else None
                     )
-                    ai_dec = "APPROVE"
-                    if sig is not None:
-                        try:
-                            ai_env = await asyncio.wait_for(
-                                self.ai_analyst.evaluate_signal(sig, vnindex_df=vni_df),
-                                timeout=8.0,
-                            )
-                            if ai_env is not None:
-                                ai_dec = ai_env.verdict.decision
-                        except Exception:
-                            ai_dec = "APPROVE"
-                    if ai_dec == "VETO":
+                    if sig is None:
+                        continue
+                    ai_dec = "WAIT"
+                    try:
+                        ai_env = await asyncio.wait_for(
+                            self.ai_analyst.evaluate_signal(sig, vnindex_df=vni_df),
+                            timeout=8.0,
+                        )
+                        if ai_env is not None and getattr(ai_env, "verdict", None) is not None:
+                            ai_dec = str(ai_env.verdict.decision).upper().strip()
+                    except Exception:
+                        ai_dec = "UNAVAILABLE"
+                    if ai_dec != "APPROVE":
                         continue
 
                     micro_odd_buy = (
@@ -261,6 +289,8 @@ class AutoBotBuyExecutionMixin:
                         timestamp=now_ict,
                         reason=f"{reason_tag}_{cand.source_engine} ({cand.bullish_legends_count}/{cand.total_legends}L · g* +{cand.kelly_log_growth_g_star_pct:.2f}%)",
                     )
+                    if not self._can_submit_automatic_buy(portfolio):
+                        break
                     buy_rec = await self.dnse_adapter.submit_order(buy_req)
                     if buy_rec.status in (OrderStatus.PENDING, OrderStatus.FILLED):
                         save_holding_sleeve(self.state_store, cand.symbol, cand.sleeve_tag)

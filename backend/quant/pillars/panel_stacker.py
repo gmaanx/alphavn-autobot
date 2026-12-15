@@ -147,9 +147,8 @@ class CrossSectionalPanelStacker(PanelPredictMixin):
 
         leaf_sz = min(45, max(15, len(tr_df) // 30))
         lgb_child = min(130, max(20, len(tr_df) // 25))
-        if len(np.unique(y_tr_win)) < 2 and len(y_tr_win) >= 2:
-            y_tr_win = y_tr_win.copy()
-            y_tr_win[0] = 1 - int(y_tr_win[0])
+        if len(np.unique(y_tr_win)) < 2:
+            return self._summary
         log_clf = LogisticRegression(C=0.20, class_weight="balanced", max_iter=300, random_state=42).fit(x_tr, y_tr_win)
         lgbm_clf = LGBMClassifier(
             n_estimators=105, learning_rate=0.035, num_leaves=9, max_depth=4, min_child_samples=lgb_child,
@@ -165,36 +164,63 @@ class CrossSectionalPanelStacker(PanelPredictMixin):
             class_weight="balanced", random_state=42, n_jobs=2,
         ).fit(x_tr, y_tr_win)
 
-        exp_lgbm = LGBMClassifier(
-            n_estimators=130, learning_rate=0.045, num_leaves=19, max_depth=5, min_child_samples=35,
-            subsample=0.80, colsample_bytree=0.75, reg_alpha=1.2, reg_lambda=2.2,
-            class_weight="balanced", random_state=101, n_jobs=2, verbosity=-1,
-        ).fit(x_tr, y_tr_exp if len(np.unique(y_tr_exp)) >= 2 else y_tr_win)
-        spr_lgbm = LGBMClassifier(
-            n_estimators=125, learning_rate=0.045, num_leaves=19, max_depth=5, min_child_samples=35,
-            subsample=0.80, colsample_bytree=0.75, reg_alpha=1.2, reg_lambda=2.2,
-            class_weight="balanced", random_state=202, n_jobs=2, verbosity=-1,
-        ).fit(x_tr, y_tr_spr if len(np.unique(y_tr_spr)) >= 2 else y_tr_win)
-        super10_lgbm = LGBMClassifier(
-            n_estimators=140, learning_rate=0.045, num_leaves=21, max_depth=5, min_child_samples=35,
-            subsample=0.80, colsample_bytree=0.75, reg_alpha=1.2, reg_lambda=2.2,
-            class_weight="balanced", random_state=303, n_jobs=2, verbosity=-1,
-        ).fit(x_tr, y_tr_sup10 if len(np.unique(y_tr_sup10)) >= 2 else y_tr_win)
-        moonshot50_lgbm = LGBMClassifier(
-            n_estimators=140, learning_rate=0.040, num_leaves=19, max_depth=5, min_child_samples=35,
-            subsample=0.80, colsample_bytree=0.75, reg_alpha=1.5, reg_lambda=2.5,
-            class_weight="balanced", random_state=505, n_jobs=2, verbosity=-1,
-        ).fit(x_tr_moon, y_tr_moon if len(np.unique(y_tr_moon)) >= 2 else y_tr_win)
+        exp_prior = float(np.mean(y_tr_exp)) if len(y_tr_exp) > 0 else 0.0
+        spr_prior = float(np.mean(y_tr_spr)) if len(y_tr_spr) > 0 else 0.0
+        sup10_prior = float(np.mean(y_tr_sup10)) if len(y_tr_sup10) > 0 else 0.0
+        moon50_prior = float(np.mean(y_tr_moon)) if len(y_tr_moon) > 0 else 0.0
 
+        exp_lgbm = (
+            LGBMClassifier(
+                n_estimators=130, learning_rate=0.045, num_leaves=19, max_depth=5, min_child_samples=35,
+                subsample=0.80, colsample_bytree=0.75, reg_alpha=1.2, reg_lambda=2.2,
+                class_weight="balanced", random_state=101, n_jobs=2, verbosity=-1,
+            ).fit(x_tr, y_tr_exp)
+            if len(np.unique(y_tr_exp)) >= 2
+            else None
+        )
+        spr_lgbm = (
+            LGBMClassifier(
+                n_estimators=125, learning_rate=0.045, num_leaves=19, max_depth=5, min_child_samples=35,
+                subsample=0.80, colsample_bytree=0.75, reg_alpha=1.2, reg_lambda=2.2,
+                class_weight="balanced", random_state=202, n_jobs=2, verbosity=-1,
+            ).fit(x_tr, y_tr_spr)
+            if len(np.unique(y_tr_spr)) >= 2
+            else None
+        )
+        super10_lgbm = (
+            LGBMClassifier(
+                n_estimators=140, learning_rate=0.045, num_leaves=21, max_depth=5, min_child_samples=35,
+                subsample=0.80, colsample_bytree=0.75, reg_alpha=1.2, reg_lambda=2.2,
+                class_weight="balanced", random_state=303, n_jobs=2, verbosity=-1,
+            ).fit(x_tr, y_tr_sup10)
+            if len(np.unique(y_tr_sup10)) >= 2
+            else None
+        )
+        moonshot50_lgbm = (
+            LGBMClassifier(
+                n_estimators=140, learning_rate=0.040, num_leaves=19, max_depth=5, min_child_samples=35,
+                subsample=0.80, colsample_bytree=0.75, reg_alpha=1.5, reg_lambda=2.5,
+                class_weight="balanced", random_state=505, n_jobs=2, verbosity=-1,
+            ).fit(x_tr_moon, y_tr_moon)
+            if (len(x_tr_moon) == len(y_tr_moon) and len(np.unique(y_tr_moon)) >= 2)
+            else None
+        )
+
+        p_cal_exp = exp_lgbm.predict_proba(x_cal)[:, 1] if exp_lgbm is not None else np.full(len(x_cal), exp_prior)
+        p_cal_spr = spr_lgbm.predict_proba(x_cal)[:, 1] if spr_lgbm is not None else np.full(len(x_cal), spr_prior)
         base_cal_list = [
             log_clf.predict_proba(x_cal)[:, 1],
             lgbm_clf.predict_proba(x_cal)[:, 1],
             hgb_clf.predict_proba(x_cal)[:, 1],
             et_clf.predict_proba(x_cal)[:, 1],
-            exp_lgbm.predict_proba(x_cal)[:, 1],
-            spr_lgbm.predict_proba(x_cal)[:, 1],
+            p_cal_exp,
+            p_cal_spr,
         ]
-        prior_weights = np.array([0.12, 0.16, 0.16, 0.38, 0.10, 0.08], dtype=float)
+        prior_weights = np.array(
+            [0.12, 0.16, 0.16, 0.38, 0.10 if exp_lgbm is not None else 0.0, 0.08 if spr_lgbm is not None else 0.0],
+            dtype=float,
+        )
+        prior_weights = prior_weights / max(1e-8, float(np.sum(prior_weights)))
         if len(np.unique(y_cal_win)) >= 2:
             skill_scores = [
                 max(0.01, (float(roc_auc_score(y_cal_win, cp)) - 0.48) * 2.5 + float(average_precision_score(y_cal_win, cp)) * 0.8)
@@ -215,7 +241,11 @@ class CrossSectionalPanelStacker(PanelPredictMixin):
         else:
             cal_iso_prob = cal_raw_prob
 
-        exp_weights = np.array([0.04, 0.24, 0.24, 0.08, 0.32, 0.08], dtype=float)
+        exp_weights = np.array(
+            [0.04, 0.24, 0.24, 0.08, 0.32 if exp_lgbm is not None else 0.0, 0.08 if spr_lgbm is not None else 0.0],
+            dtype=float,
+        )
+        exp_weights = exp_weights / max(1e-8, float(np.sum(exp_weights)))
         non_conf_scores = np.abs(y_cal_win.astype(float) - cal_iso_prob)
         n_cal = len(non_conf_scores)
         alpha_lvl = 0.10
@@ -226,8 +256,8 @@ class CrossSectionalPanelStacker(PanelPredictMixin):
         p_te_lgb = lgbm_clf.predict_proba(x_te)[:, 1]
         p_te_hgb = hgb_clf.predict_proba(x_te)[:, 1]
         p_te_et = et_clf.predict_proba(x_te)[:, 1]
-        p_te_exp_base = exp_lgbm.predict_proba(x_te)[:, 1]
-        p_te_spr_base = spr_lgbm.predict_proba(x_te)[:, 1]
+        p_te_exp_base = exp_lgbm.predict_proba(x_te)[:, 1] if exp_lgbm is not None else np.full(len(x_te), exp_prior)
+        p_te_spr_base = spr_lgbm.predict_proba(x_te)[:, 1] if spr_lgbm is not None else np.full(len(x_te), spr_prior)
 
         p_te_meta_raw = np.column_stack([p_te_log, p_te_lgb, p_te_hgb, p_te_et, p_te_exp_base, p_te_spr_base]) @ stack_weights
         if hasattr(platt_cal, "coef_") and float(platt_cal.coef_[0][0]) > 0:
@@ -283,12 +313,16 @@ class CrossSectionalPanelStacker(PanelPredictMixin):
             reverse=True,
         )[:12]
 
-        p_te_sup10 = super10_lgbm.predict_proba(x_te)[:, 1]
+        p_te_sup10 = super10_lgbm.predict_proba(x_te)[:, 1] if super10_lgbm is not None else np.full(len(x_te), sup10_prior)
         oos_sup10_hit = float(np.mean(y_te_sup10[np.argsort(p_te_sup10)[-top_k_te:]]) * 100.0)
         x_te_moon_eval = x_te[te_moon_mask] if int(np.sum(te_moon_mask)) >= 20 else x_te
-        p_te_moon = moonshot50_lgbm.predict_proba(x_te_moon_eval)[:, 1]
+        p_te_moon = (
+            moonshot50_lgbm.predict_proba(x_te_moon_eval)[:, 1]
+            if moonshot50_lgbm is not None
+            else np.full(len(x_te_moon_eval), moon50_prior)
+        )
         top_k_moon = max(10, int(len(p_te_moon) * 0.05))
-        oos_moon50_hit = float(np.mean(y_te_moon[np.argsort(p_te_moon)[-top_k_moon:]]) * 100.0)
+        oos_moon50_hit = float(np.mean(y_te_moon[np.argsort(p_te_moon)[-top_k_moon:]]) * 100.0) if len(y_te_moon) > 0 else 0.0
 
         summary = PanelMLTrainingSummary(
             trained_at=datetime.now(tz=ICT_TZ).isoformat(),
@@ -327,6 +361,10 @@ class CrossSectionalPanelStacker(PanelPredictMixin):
             "spr_lgbm": spr_lgbm,
             "super10_lgbm": super10_lgbm,
             "moonshot50_lgbm": moonshot50_lgbm,
+            "exp_prior": exp_prior,
+            "spr_prior": spr_prior,
+            "super10_prior": sup10_prior,
+            "moonshot50_prior": moon50_prior,
             "stack_weights": stack_weights,
             "exp_weights": exp_weights,
             "platt_cal": platt_cal,

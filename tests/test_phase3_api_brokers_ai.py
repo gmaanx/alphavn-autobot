@@ -119,7 +119,13 @@ async def test_dnse_lightspeed_hmac_and_hard_safety_lock(
     assert locked_order.status == OrderStatus.REJECTED
     assert "LIVE_TRADING_ENABLED=false" in locked_order.reason
 
-    live_settings = settings.model_copy(update={"live_trading_enabled": True})
+    live_settings = settings.model_copy(
+        update={
+            "live_trading_enabled": True,
+            "max_single_position_weight_pct": 0.90,
+            "max_total_exposure_pct": 0.95,
+        }
+    )
     live_app = create_app(live_settings, seed_on_startup=False)
     live_container = live_app.state.container
     captured_posts: list[tuple[str, dict[str, object] | None, bool]] = []

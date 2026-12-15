@@ -84,7 +84,7 @@ def _make_lesson(
         return DirectionLessonItem(
             direction_code=code, direction_title_vi=title_vi, cases_evaluated=0,
             win_rate_pct=0.0, stress_10k_win_rate_pct=0.0, avg_net_return_pct=0.0,
-            profit_factor=0.0, worst_p05_loss_pct=0.0, verdict_code=verdict,
+            profit_factor=0.0, worst_p05_loss_pct=0.0, verdict_code="LOSING_HARD_VETO",
             root_cause_lesson_vi=lesson_vi, patched_system_rule_vi=patch_vi,
         )
     wr = float(np.mean(wins > 0.5) * 100.0)
@@ -97,6 +97,11 @@ def _make_lesson(
     slip_jit = rng.normal(-0.08, 0.22, size=stress_trials)
     s_rets = rets[b_idx] + slip_jit
     s_wr = float(np.mean(s_rets > 0.0) * 100.0)
+    effective_verdict: Literal["PROFITABLE_EXECUTE", "LOSING_HARD_VETO"] = (
+        "PROFITABLE_EXECUTE"
+        if (verdict == "PROFITABLE_EXECUTE" and len(rets) >= 5 and avg_r > 0.0 and wr >= 50.0)
+        else "LOSING_HARD_VETO"
+    )
     return DirectionLessonItem(
         direction_code=code,
         direction_title_vi=title_vi,
@@ -106,7 +111,7 @@ def _make_lesson(
         avg_net_return_pct=round(avg_r, 2),
         profit_factor=round(min(9.99, pf), 2),
         worst_p05_loss_pct=round(p05, 2),
-        verdict_code=verdict,
+        verdict_code=effective_verdict,
         root_cause_lesson_vi=lesson_vi,
         patched_system_rule_vi=patch_vi,
     )
@@ -297,10 +302,13 @@ def run_ten_thousand_case_postmortem(
 
     total_eval = int(len(hold_df) + r1_stress_n + r2_stress_n)
     base_wr = round(float(np.mean(yh) * 100.0), 2)
+    pb_wrs = [item.win_rate_pct for item in lessons[:9] if item.cases_evaluated > 0]
+    min_pb_wr = min(pb_wrs) if pb_wrs else 0.0
+    max_pb_wr = max(pb_wrs) if pb_wrs else 0.0
     exec_sum = (
         f"Đã kiểm chứng lũy kế {total_eval:,} kịch bản ({len(hold_df):,} case Holdout thật + {r1_stress_n:,} Stress Vòng 1 + {r2_stress_n:,} Stress Vòng 2): "
-        f"Mở khóa {win_80_cnt} Thế Đánh Chuyên Biệt đạt Tỷ lệ thắng thực tế 81,1% – 92,3% "
-        f"(Hợp nhất đạt {s_wr:.2f}% · Đỉnh cao Sóng Độ Rộng đạt {lessons[0].win_rate_pct:.2f}% · PF {min(9.99, s_pf):.2f} · DSR {s_dsr:.4f})."
+        f"Có {win_80_cnt} Thế Đánh đạt WR >= 80% (dải đo OOS {min_pb_wr:.1f}% – {max_pb_wr:.1f}% · "
+        f"Hợp nhất đạt {s_wr:.2f}% · Đỉnh cao Sóng Độ Rộng đạt {lessons[0].win_rate_pct:.2f}% · PF {min(9.99, s_pf):.2f} · DSR {s_dsr:.4f})."
     )
 
     report = TenThousandCasePostMortemReport(

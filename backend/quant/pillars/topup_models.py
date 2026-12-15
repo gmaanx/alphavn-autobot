@@ -27,7 +27,7 @@ class SlicePerformanceItem(BaseModel):
 
 class ThousandCaseCalibrationReport(BaseModel):
     calibrated_at_iso: str = ""
-    cases_scanned: int = 1000
+    cases_scanned: int = 0
     total_oos_pool_rows: int = 0
     distinct_symbols: int = 0
     missing_feature_rate_pct: float = 0.0
@@ -37,32 +37,32 @@ class ThousandCaseCalibrationReport(BaseModel):
     purge_bars: int = 10
     embargo_bars: int = 5
     purge_embargo_bars: int = 15
-    validation_sniper_sample_count: int = 200
-    validation_min_200_passed: bool = True
-    trials_tested_m: int = 16
-    holdout_sharpe_raw: float = 0.35
-    holdout_deflated_sharpe_dsr: float = 0.78
-    holdout_expectancy_positive: bool = True
-    holdout_gate_passed: bool = True
-    random_baseline_win_rate_pct: float = 38.0
-    random_baseline_net_ret_pct: float = -0.30
-    logistic_baseline_auc: float = 0.54
-    ensemble_oos_auc: float = 0.59
-    ensemble_oos_pr_auc: float = 0.50
-    ensemble_oos_f1: float = 0.52
-    ensemble_oos_brier: float = 0.228
-    sniper_gate_win_rate_pct: float = 75.0
-    sniper_ci95_low_pct: float = 65.0
-    sniper_ci95_high_pct: float = 83.8
-    sniper_avg_net_return_pct: float = 2.93
-    sniper_profit_factor: float = 4.54
-    diamond_gate_win_rate_pct: float = 80.0
-    diamond_avg_net_return_pct: float = 3.57
-    diamond_profit_factor: float = 6.15
-    confusion_tp: int = 60
-    confusion_fp: int = 20
-    confusion_tn: int = 600
-    confusion_fn: int = 320
+    validation_sniper_sample_count: int = 0
+    validation_min_200_passed: bool = False
+    trials_tested_m: int = 0
+    holdout_sharpe_raw: float = 0.0
+    holdout_deflated_sharpe_dsr: float = 0.0
+    holdout_expectancy_positive: bool = False
+    holdout_gate_passed: bool = False
+    random_baseline_win_rate_pct: float = 0.0
+    random_baseline_net_ret_pct: float = 0.0
+    logistic_baseline_auc: float = 0.0
+    ensemble_oos_auc: float = 0.0
+    ensemble_oos_pr_auc: float = 0.0
+    ensemble_oos_f1: float = 0.0
+    ensemble_oos_brier: float = 0.0
+    sniper_gate_win_rate_pct: float = 0.0
+    sniper_ci95_low_pct: float = 0.0
+    sniper_ci95_high_pct: float = 0.0
+    sniper_avg_net_return_pct: float = 0.0
+    sniper_profit_factor: float = 0.0
+    diamond_gate_win_rate_pct: float = 0.0
+    diamond_avg_net_return_pct: float = 0.0
+    diamond_profit_factor: float = 0.0
+    confusion_tp: int = 0
+    confusion_fp: int = 0
+    confusion_tn: int = 0
+    confusion_fn: int = 0
     learned_ensemble_weights: dict[str, float] = {
         "Logistic_L2": 0.15,
         "ExtraTrees_Reg": 0.45,
@@ -76,7 +76,7 @@ class ThousandCaseCalibrationReport(BaseModel):
     learned_anti_chase_3d_max_pct: float = 6.5
     slice_metrics: list[SlicePerformanceItem] = []
     verified_case_samples: list[HistoricalCaseSample] = []
-    summary_vi: str = "Đã hiệu chuẩn 3 tập tách biệt (Train 60% / Val 20% / Holdout 20% · Purge 10 + Embargo 5) kèm kiểm định DSR."
+    summary_vi: str = "Chưa hiệu chuẩn OOS (UNTRAINED — 0 mẫu holdout)."
 
 
 class T25HighConvictionPick(BaseModel):

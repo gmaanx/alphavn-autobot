@@ -106,7 +106,7 @@ def evaluate_single_symbol_multi_ai(
 
     ensemble_prob = 0.45 * prob_lgbm + 0.30 * prob_linear + 0.25 * prob_forest
     spread_std = float(np.std([prob_lgbm, prob_linear, prob_forest]))
-    consensus_pct = float(np.clip((1.0 - spread_std * 2.8) * 100.0, 20.0, 99.0))
+    consensus_pct = float(np.clip((1.0 - spread_std * 2.8) * 100.0, 20.0, 99.0)) if models_fitted else 0.0
 
     as_of_dt = latest_row["ts"].to_pydatetime()
     alpha_signal: AlphaSignal = build_signal_from_row(

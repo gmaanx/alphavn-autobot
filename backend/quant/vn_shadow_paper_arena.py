@@ -372,12 +372,12 @@ class VNShadowPaperArena:
             if col_d:
                 bar_date = str(df[col_d].iloc[-1])[:10]
 
-        last_px = float(snap.get("last_vnd") or snap.get("match_price_vnd") or bar_close or 0.0)
+        last_px = float(snap.get("price_vnd") or snap.get("last_vnd") or snap.get("match_price_vnd") or bar_close or 0.0)
         if last_px <= 0.0:
             return 0.0, 0.0, 0.0, 0.0, 0.0, bar_date
         tick = float(get_tick_size(last_px, exch, is_cw=False))
-        bid1 = float(snap.get("bid_1_vnd") or 0.0)
-        ask1 = float(snap.get("ask_1_vnd") or 0.0)
+        bid1 = float(snap.get("best_bid_1_vnd") or snap.get("bid_1_vnd") or 0.0)
+        ask1 = float(snap.get("best_ask_1_vnd") or snap.get("ask_1_vnd") or 0.0)
         if bid1 <= 0.0 or ask1 <= 0.0 or ask1 < bid1:
             bid1 = round_price_to_tick(max(tick, last_px - tick), exch, direction="down")
             ask1 = round_price_to_tick(last_px + tick, exch, direction="up")

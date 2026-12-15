@@ -385,13 +385,16 @@ class ThousandCaseAutoTuneAndTopUpEngine(TopUpPlanMixin):
         s_pf = float(np.sum(s_rets[s_rets > 0]) / max(0.1, abs(float(np.sum(s_rets[s_rets <= 0]))))) if len(s_rets) > 0 else 1.0
 
         trial_sr_std = float(np.std(trial_sharpes, ddof=1)) if len(trial_sharpes) >= 3 else None
-        holdout_sr, holdout_dsr = compute_deflated_sharpe_ratio(
-            s_rets if len(s_rets) >= 8 else ret_cases,
-            num_trials=trials_m,
-            trial_sr_std=trial_sr_std,
-        )
-        holdout_exp_pos = bool(s_avg_r > 0.0)
-        holdout_gate_ok = bool(val_min_200_ok and holdout_dsr >= 0.65 and holdout_exp_pos)
+        if len(s_rets) >= 8:
+            holdout_sr, holdout_dsr = compute_deflated_sharpe_ratio(
+                s_rets,
+                num_trials=trials_m,
+                trial_sr_std=trial_sr_std,
+            )
+        else:
+            holdout_sr, holdout_dsr = 0.0, 0.0
+        holdout_exp_pos = bool(len(s_rets) >= 8 and s_avg_r > 0.0)
+        holdout_gate_ok = bool(val_min_200_ok and len(s_rets) >= 8 and holdout_dsr >= 0.65 and holdout_exp_pos)
 
         boot_wrs = [
             float(np.mean(rng.choice(s_wins, size=len(s_wins), replace=True)) * 100.0)
@@ -598,7 +601,17 @@ class ThousandCaseAutoTuneAndTopUpEngine(TopUpPlanMixin):
         if not bars_by_symbol:
             return {}
         now_m = time.monotonic()
-        sig_h = f"{len(bars_by_symbol)}:{sum(len(v) for v in list(bars_by_symbol.values())[:10])}"
+        sig_parts: list[str] = [str(id(self._bundle))]
+        for s_k in sorted(bars_by_symbol.keys()):
+            d_k = bars_by_symbol[s_k]
+            n_r = len(d_k) if d_k is not None else 0
+            l_ts = str(d_k["ts"].iloc[-1]) if (n_r > 0 and "ts" in d_k.columns) else ""
+            l_cl = f"{float(d_k['close'].iloc[-1]):.2f}" if (n_r > 0 and "close" in d_k.columns) else ""
+            sig_parts.append(f"{s_k}:{n_r}:{l_ts}:{l_cl}")
+        if vnindex_df is not None and len(vnindex_df) > 0:
+            v_ts = str(vnindex_df["ts"].iloc[-1]) if "ts" in vnindex_df.columns else ""
+            sig_parts.append(f"VNI:{len(vnindex_df)}:{v_ts}")
+        sig_h = "|".join(sig_parts)
         with self._lock:
             c_ts, c_h, c_res = self._live_score_cache
             if (now_m - c_ts) < 30.0 and c_h == sig_h and c_res:

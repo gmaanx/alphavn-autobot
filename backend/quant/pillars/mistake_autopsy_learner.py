@@ -102,7 +102,7 @@ class MistakeAutopsyLearner:
         }
         lessons = list(rep.recent_lessons)
 
-        open_buy_by_sym: dict[str, tuple[float, str]] = {}
+        open_lots_by_sym: dict[str, list[dict[str, float | int | str]]] = {}
         changed = bool(len(cooldowns) != len(rep.active_cooldown_symbols))
 
         for o in orders:
@@ -110,50 +110,75 @@ class MistakeAutopsyLearner:
                 continue
             sym = o.symbol.upper().strip()
             px = float(o.fill_price_vnd or o.requested_price_vnd or 0.0)
-            if px <= 0.0:
+            qty_ord = int(getattr(o, "quantity", 0) or 0)
+            if px <= 0.0 or qty_ord <= 0:
                 continue
             if o.side == OrderSide.BUY:
-                open_buy_by_sym[sym] = (px, _extract_engine_tag(o.reason or ""))
-            elif o.side == OrderSide.SELL and o.order_id not in seen_sells:
-                buy_info = open_buy_by_sym.get(sym)
+                open_lots_by_sym.setdefault(sym, []).append(
+                    {"qty": qty_ord, "price": px, "engine": _extract_engine_tag(o.reason or "")}
+                )
+            elif o.side == OrderSide.SELL:
+                lot_queue = open_lots_by_sym.get(sym) or []
+                rem_sell = qty_ord
+                matched_qty = 0
+                matched_cost = 0.0
+                eng_qty_weights: dict[str, int] = {}
+                while rem_sell > 0 and lot_queue:
+                    head = lot_queue[0]
+                    avail = int(head["qty"])
+                    take = min(rem_sell, avail)
+                    matched_qty += take
+                    matched_cost += take * float(head["price"])
+                    e_k = str(head["engine"])
+                    eng_qty_weights[e_k] = eng_qty_weights.get(e_k, 0) + take
+                    head["qty"] = avail - take
+                    rem_sell -= take
+                    if int(head["qty"]) <= 0:
+                        lot_queue.pop(0)
+                if o.order_id in seen_sells:
+                    continue
                 seen_sells.add(o.order_id)
                 changed = True
-                if buy_info is None:
+                if matched_qty <= 0:
                     continue
-                buy_px, eng_tag = buy_info
+                buy_px = matched_cost / float(matched_qty)
+                eng_tag = max(eng_qty_weights.items(), key=lambda kv: kv[1])[0]
                 net_ret = (((px * 0.9984) / max(1.0, buy_px * 1.0003)) - 1.0) * 100.0
                 rep.total_closed_deals += 1
                 cur_m = float(mults.get(eng_tag, 1.0))
                 closed_dt = to_ict(o.updated_at or o.created_at)
-                if net_ret < -0.35:
+                if net_ret < 0.0:
                     rep.loss_deals += 1
-                    mults[eng_tag] = round(max(0.65, cur_m * (0.80 if net_ret <= -3.0 else 0.88)), 4)
-                    cd_dt = closed_dt + timedelta(days=10)
-                    if cd_dt > ref_now:
-                        cooldowns[sym] = cd_dt.isoformat()
-                    if net_ret <= -2.8:
-                        m_code: MistakeCodeV26 = "M1_HEAVY_STOP_LOSS_TRAP"
-                        l_vi = f"Cắt lỗ {sym} ({net_ret:+.2f}%) -> Cách ly 7 phiên chống mua gỡ & hạ trọng số nhánh {eng_tag}."
-                    elif net_ret <= -0.9:
-                        m_code = "M2_BULL_TRAP_REVERSAL"
-                        l_vi = f"Dính bẫy đảo chiều {sym} ({net_ret:+.2f}%) -> Khóa mua đuổi {sym} 7 phiên & siết chuẩn {eng_tag}."
+                    if net_ret <= -0.35:
+                        mults[eng_tag] = round(max(0.65, cur_m * (0.80 if net_ret <= -3.0 else 0.88)), 4)
+                        cd_dt = closed_dt + timedelta(days=10)
+                        if cd_dt > ref_now:
+                            cooldowns[sym] = cd_dt.isoformat()
+                        if net_ret <= -2.8:
+                            m_code: MistakeCodeV26 = "M1_HEAVY_STOP_LOSS_TRAP"
+                            l_vi = f"Cắt lỗ {sym} ({net_ret:+.2f}%) -> Cách ly 7 phiên chống mua gỡ & hạ trọng số nhánh {eng_tag}."
+                        elif net_ret <= -0.9:
+                            m_code = "M2_BULL_TRAP_REVERSAL"
+                            l_vi = f"Dính bẫy đảo chiều {sym} ({net_ret:+.2f}%) -> Khóa mua đuổi {sym} 7 phiên & siết chuẩn {eng_tag}."
+                        else:
+                            m_code = "M3_DEAD_MONEY_FEE_DECAY"
+                            l_vi = f"Bào mòn phí tiền chết {sym} ({net_ret:+.2f}%) -> Cách ly mã yếu & giảm ưu tiên {eng_tag}."
+                        lessons.insert(
+                            0,
+                            MistakeLessonItem(
+                                sell_order_id=o.order_id,
+                                symbol=sym,
+                                source_engine=eng_tag,
+                                closed_at_iso=closed_dt.isoformat(),
+                                net_return_pct=round(net_ret, 2),
+                                mistake_code=m_code,
+                                cooldown_until_iso=cd_dt.isoformat(),
+                                lesson_vi=l_vi,
+                            ),
+                        )
                     else:
-                        m_code = "M3_DEAD_MONEY_FEE_DECAY"
-                        l_vi = f"Bào mòn phí tiền chết {sym} ({net_ret:+.2f}%) -> Cách ly mã yếu & giảm ưu tiên {eng_tag}."
-                    lessons.insert(
-                        0,
-                        MistakeLessonItem(
-                            sell_order_id=o.order_id,
-                            symbol=sym,
-                            source_engine=eng_tag,
-                            closed_at_iso=closed_dt.isoformat(),
-                            net_return_pct=round(net_ret, 2),
-                            mistake_code=m_code,
-                            cooldown_until_iso=cd_dt.isoformat(),
-                            lesson_vi=l_vi,
-                        ),
-                    )
-                else:
+                        mults[eng_tag] = round(cur_m, 4)
+                elif net_ret > 0.0:
                     rep.win_deals += 1
                     boost = 1.09 if net_ret >= 6.0 else (1.05 if net_ret >= 1.5 else 1.01)
                     mults[eng_tag] = round(min(1.28, cur_m * boost), 4)
@@ -188,27 +213,28 @@ class MistakeAutopsyLearner:
         sym = symbol.upper().strip()
         eng_tag = _extract_engine_tag(source_engine)
         rep.total_closed_deals += 1
-        if net_return_pct < -0.35:
+        if net_return_pct < 0.0:
             rep.loss_deals += 1
-            cd_iso = (ref_now + timedelta(days=10)).isoformat()
-            rep.active_cooldown_symbols[sym] = cd_iso
-            cur_m = float(rep.engine_bayesian_multipliers.get(eng_tag, 1.0))
-            rep.engine_bayesian_multipliers[eng_tag] = round(max(0.65, cur_m * 0.84), 4)
-            rep.recent_lessons.insert(
-                0,
-                MistakeLessonItem(
-                    sell_order_id=f"SIM-{int(ref_now.timestamp())}",
-                    symbol=sym,
-                    source_engine=eng_tag,
-                    closed_at_iso=ref_now.isoformat(),
-                    net_return_pct=round(net_return_pct, 2),
-                    mistake_code="M1_HEAVY_STOP_LOSS_TRAP" if net_return_pct <= -2.8 else "M2_BULL_TRAP_REVERSAL",
-                    cooldown_until_iso=cd_iso,
-                    lesson_vi=f"Ghi nhớ bài học thua {sym} ({net_return_pct:+.2f}%) -> Cách ly 7 phiên & phạt trọng số {eng_tag}.",
-                ),
-            )
-            rep.recent_lessons = rep.recent_lessons[:15]
-        else:
+            if net_return_pct <= -0.35:
+                cd_iso = (ref_now + timedelta(days=10)).isoformat()
+                rep.active_cooldown_symbols[sym] = cd_iso
+                cur_m = float(rep.engine_bayesian_multipliers.get(eng_tag, 1.0))
+                rep.engine_bayesian_multipliers[eng_tag] = round(max(0.65, cur_m * 0.84), 4)
+                rep.recent_lessons.insert(
+                    0,
+                    MistakeLessonItem(
+                        sell_order_id=f"SIM-{int(ref_now.timestamp())}",
+                        symbol=sym,
+                        source_engine=eng_tag,
+                        closed_at_iso=ref_now.isoformat(),
+                        net_return_pct=round(net_return_pct, 2),
+                        mistake_code="M1_HEAVY_STOP_LOSS_TRAP" if net_return_pct <= -2.8 else "M2_BULL_TRAP_REVERSAL",
+                        cooldown_until_iso=cd_iso,
+                        lesson_vi=f"Ghi nhớ bài học thua {sym} ({net_return_pct:+.2f}%) -> Cách ly 7 phiên & phạt trọng số {eng_tag}.",
+                    ),
+                )
+                rep.recent_lessons = rep.recent_lessons[:15]
+        elif net_return_pct > 0.0:
             rep.win_deals += 1
             cur_m = float(rep.engine_bayesian_multipliers.get(eng_tag, 1.0))
             rep.engine_bayesian_multipliers[eng_tag] = round(min(1.28, cur_m * 1.06), 4)
