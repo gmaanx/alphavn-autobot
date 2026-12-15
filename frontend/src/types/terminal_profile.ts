@@ -65,6 +65,7 @@ export interface UserProfileConfig {
   goal_target_vnd: number;
   monthly_topup_vnd: number;
   anti_micro_profit_enabled: boolean;
+  auto_scale_risk_by_tier?: boolean;
   min_net_upside_pct: number;
   allow_cw_high_velocity: boolean;
   lan_access_enabled: boolean;
@@ -119,6 +120,7 @@ export interface ProfileUpdatePayload {
   goal_target_vnd?: number;
   monthly_topup_vnd?: number;
   anti_micro_profit_enabled?: boolean;
+  auto_scale_risk_by_tier?: boolean;
   min_net_upside_pct?: number;
   allow_cw_high_velocity?: boolean;
   lan_access_enabled?: boolean;

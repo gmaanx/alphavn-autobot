@@ -51,6 +51,7 @@ def terminal(tmp_path, monkeypatch, clock):
         daily_drawdown_kill_pct=0.05,
         max_single_position_weight_pct=0.20,
         max_total_exposure_pct=0.80,
+        auto_scale_risk_by_tier=False,
         default_universe=["FPT"],
         allow_odd_lot_new_buy=False,
     )
@@ -581,3 +582,49 @@ def test_t0_cushion_branch_uses_adtv20_vnd(monkeypatch, tmp_path):
     )
     t0_cands = [c for c in rep.execution_queue if c.source_engine == "V27_T0_INTRADAY_CUSHION"]
     assert len(t0_cands) == 1
+
+
+def test_auto_scale_risk_by_tier_explicit_opt_in(clock):
+    from backend.core.models import OrderRequest
+    from backend.core.vn_rules import SettlementBook
+    from backend.risk.manager import HardRiskManager, RiskConfig
+
+    rm_strict = HardRiskManager(config=RiskConfig(auto_scale_risk_by_tier=False))
+    order_micro = OrderRequest(
+        symbol="MSB",
+        side=OrderSide.BUY,
+        quantity=100,
+        price_vnd=15_500.0,
+        reference_price_vnd=15_500.0,
+        stop_loss_vnd=14_500.0,
+        timestamp=clock,
+    )
+    strict_gate = rm_strict.validate_direct_order(order_micro, 1_570_000.0, 1_570_000.0, 0.0, 0.0, SettlementBook(), clock)
+    assert not strict_gate.allowed
+
+    rm_auto = HardRiskManager(config=RiskConfig(auto_scale_risk_by_tier=True))
+    auto_micro = rm_auto.validate_direct_order(order_micro, 1_570_000.0, 1_570_000.0, 0.0, 0.0, SettlementBook(), clock)
+    assert auto_micro.allowed
+
+    order_retail_ok = OrderRequest(
+        symbol="FPT",
+        side=OrderSide.BUY,
+        quantity=500,
+        price_vnd=20_000.0,
+        reference_price_vnd=20_000.0,
+        stop_loss_vnd=19_000.0,
+        timestamp=clock,
+    )
+    assert rm_auto.validate_direct_order(order_retail_ok, 20_000_000.0, 20_000_000.0, 0.0, 0.0, SettlementBook(), clock).allowed
+
+    order_retail_over = OrderRequest(
+        symbol="FPT",
+        side=OrderSide.BUY,
+        quantity=700,
+        price_vnd=20_000.0,
+        reference_price_vnd=20_000.0,
+        stop_loss_vnd=19_000.0,
+        timestamp=clock,
+    )
+    assert not rm_auto.validate_direct_order(order_retail_over, 20_000_000.0, 20_000_000.0, 0.0, 0.0, SettlementBook(), clock).allowed
+

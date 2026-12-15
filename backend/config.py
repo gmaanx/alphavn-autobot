@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     max_single_position_weight_pct: float = Field(default=0.20, gt=0, le=1.0)
     max_total_exposure_pct: float = Field(default=0.85, gt=0, le=1.0)
     daily_drawdown_kill_pct: float = Field(default=0.03, gt=0, le=0.25)
+    auto_scale_risk_by_tier: bool = False
 
     buy_fee_pct: float = Field(default=0.0003, ge=0)
     sell_fee_pct: float = Field(default=0.0003, ge=0)

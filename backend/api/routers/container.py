@@ -92,6 +92,7 @@ class TerminalContainer:
                 max_single_position_weight_pct=settings.max_single_position_weight_pct,
                 max_total_exposure_pct=settings.max_total_exposure_pct,
                 daily_drawdown_kill_pct=settings.daily_drawdown_kill_pct,
+                auto_scale_risk_by_tier=settings.auto_scale_risk_by_tier,
                 min_conviction_score=52.0 if live_default_ready else 62.0,
                 execution_mode=ExecutionMode(settings.execution_mode),
                 ai_veto_blocks_auto_execution=settings.ai_veto_blocks_auto_execution,

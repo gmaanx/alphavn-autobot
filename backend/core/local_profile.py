@@ -53,6 +53,7 @@ class UserProfileConfig(BaseModel):
     goal_target_vnd: float = Field(default=0.0, ge=0.0)
     monthly_topup_vnd: float = Field(default=0.0, ge=0.0)
     anti_micro_profit_enabled: bool = True
+    auto_scale_risk_by_tier: bool = False
     min_net_upside_pct: float = Field(default=0.0, ge=0.0, le=50.0)
     allow_cw_high_velocity: bool = False
     lan_access_enabled: bool = False
@@ -184,6 +185,8 @@ def hydrate_settings_from_vault(
     profile = load_user_profile(state_store, settings=settings)
     if profile.lan_access_enabled:
         settings.allow_lan_access = True
+    if profile.auto_scale_risk_by_tier:
+        settings.auto_scale_risk_by_tier = True
     return profile
 
 

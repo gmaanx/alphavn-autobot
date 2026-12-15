@@ -57,6 +57,7 @@ export function SetupSettingsModal({
   const [goalVnd, setGoalVnd] = useState(50_000_000);
   const [monthlyTopup, setMonthlyTopup] = useState(0);
   const [antiMicro, setAntiMicro] = useState(true);
+  const [autoScaleTier, setAutoScaleTier] = useState(false);
   const [minUpside, setMinUpside] = useState(0);
   const [allowCw, setAllowCw] = useState(false);
   const [lanAccess, setLanAccess] = useState(false);
@@ -95,6 +96,7 @@ export function SetupSettingsModal({
     setGoalVnd(p.goal_target_vnd || Math.round((p.default_paper_capital_vnd || 20_000_000) * 1.5));
     setMonthlyTopup(p.monthly_topup_vnd || 0);
     setAntiMicro(p.anti_micro_profit_enabled);
+    setAutoScaleTier(Boolean(p.auto_scale_risk_by_tier));
     setMinUpside(p.min_net_upside_pct || 0);
     setAllowCw(p.allow_cw_high_velocity);
     setLanAccess(p.lan_access_enabled);
@@ -173,6 +175,7 @@ export function SetupSettingsModal({
         goal_target_vnd: goalVnd,
         monthly_topup_vnd: monthlyTopup,
         anti_micro_profit_enabled: antiMicro,
+        auto_scale_risk_by_tier: autoScaleTier,
         min_net_upside_pct: minUpside,
         allow_cw_high_velocity: allowCw,
         lan_access_enabled: lanAccess,
@@ -401,6 +404,20 @@ export function SetupSettingsModal({
                   type="checkbox"
                   checked={antiMicro}
                   onChange={(e) => setAntiMicro(e.target.checked)}
+                />
+              </label>
+
+              <label className="flex cursor-pointer items-center justify-between rounded-2xl bg-elevated px-3.5 py-2.5">
+                <div>
+                  <div className="font-medium text-ink">Auto-Scale Risk Caps by Capital Tier</div>
+                  <div className="text-[11px] text-muted">
+                    Auto-adjust max position &amp; drawdown as NAV grows (&lt;5M: 100% G1 · 5M–30M: 55% · 30M–150M: 35% · 150M+: 22%)
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={autoScaleTier}
+                  onChange={(e) => setAutoScaleTier(e.target.checked)}
                 />
               </label>
 

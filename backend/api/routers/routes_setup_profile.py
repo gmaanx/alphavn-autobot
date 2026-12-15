@@ -54,6 +54,7 @@ class ProfileUpdatePayload(BaseModel):
     goal_target_vnd: float | None = Field(default=None, ge=0.0)
     monthly_topup_vnd: float | None = Field(default=None, ge=0.0)
     anti_micro_profit_enabled: bool | None = None
+    auto_scale_risk_by_tier: bool | None = None
     min_net_upside_pct: float | None = Field(default=None, ge=0.0, le=50.0)
     allow_cw_high_velocity: bool | None = None
     lan_access_enabled: bool | None = None
@@ -150,7 +151,10 @@ def register_setup_and_profile_routes(router: APIRouter, container: TerminalCont
                 container.dnse_adapter._resolved_account_no = container.settings.dnse_account_no.strip()
 
         tier = resolve_capital_tier(updated.default_paper_capital_vnd)
-        container.risk_manager.config.max_single_position_weight_pct = tier.max_single_position_weight_pct
+        container.settings.auto_scale_risk_by_tier = updated.auto_scale_risk_by_tier
+        container.risk_manager.config.auto_scale_risk_by_tier = updated.auto_scale_risk_by_tier
+        if updated.auto_scale_risk_by_tier:
+            container.risk_manager.config.max_single_position_weight_pct = tier.max_single_position_weight_pct
 
         if payload.apply_paper_capital_now and container.active_broker_mode == "PAPER":
             container.paper_broker.reset_account(

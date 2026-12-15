@@ -20,6 +20,7 @@ from backend.core.vn_rules import (
     to_ict,
     validate_order_against_vn_rules,
 )
+from backend.quant.capital_tiers import resolve_capital_tier
 from backend.quant.signals import AlphaSignal
 
 
@@ -28,6 +29,7 @@ class RiskConfig(BaseModel):
     max_single_position_weight_pct: float = Field(default=0.20, gt=0.0, le=1.0)
     max_total_exposure_pct: float = Field(default=0.85, gt=0.0, le=1.0)
     daily_drawdown_kill_pct: float = Field(default=0.03, gt=0.0, le=0.25)
+    auto_scale_risk_by_tier: bool = False
     min_conviction_score: float = Field(default=65.0, ge=0.0, le=100.0)
     execution_mode: ExecutionMode = ExecutionMode.SEMI_AUTO
     ai_veto_blocks_auto_execution: bool = True
@@ -109,6 +111,34 @@ class HardRiskManager:
             self._day_high_nav_vnd = current_nav_vnd
             self._latest_drawdown_pct = 0.0
 
+    def resolve_effective_caps(self, nav_vnd: float) -> tuple[float, float, float]:
+        if not self.config.auto_scale_risk_by_tier or nav_vnd <= 0.0:
+            return (
+                self.config.max_single_position_weight_pct,
+                self.config.max_total_exposure_pct,
+                self.config.daily_drawdown_kill_pct,
+            )
+        tier = resolve_capital_tier(nav_vnd)
+        total_by_tier = {
+            "MICRO_STARTER": 1.0,
+            "RETAIL_STANDARD": 0.98,
+            "GROWTH_ACTIVE": 0.92,
+            "CORE_PORTFOLIO": 0.88,
+            "HIGH_NAV": 0.85,
+        }
+        dd_by_tier = {
+            "MICRO_STARTER": 0.07,
+            "RETAIL_STANDARD": 0.06,
+            "GROWTH_ACTIVE": 0.05,
+            "CORE_PORTFOLIO": 0.04,
+            "HIGH_NAV": 0.03,
+        }
+        return (
+            float(tier.max_single_position_weight_pct),
+            float(total_by_tier.get(tier.tier_code, 0.85)),
+            float(dd_by_tier.get(tier.tier_code, 0.03)),
+        )
+
     def update_intraday_nav(self, nav_vnd: float, as_of: datetime | None = None) -> tuple[float, bool]:
         ict_now = to_ict(as_of or datetime.now(tz=ICT_TZ))
         trading_day = ict_now.date()
@@ -122,14 +152,15 @@ class HardRiskManager:
             self._latest_drawdown_pct = 0.0
             return 0.0, False
 
+        _, _, effective_dd_kill = self.resolve_effective_caps(max(nav_vnd, self._day_high_nav_vnd))
         dd_pct = max(0.0, (self._day_high_nav_vnd - nav_vnd) / self._day_high_nav_vnd)
         self._latest_drawdown_pct = dd_pct
         newly_tripped = False
-        if dd_pct >= self.config.daily_drawdown_kill_pct and not self._kill_switch_active:
+        if dd_pct >= effective_dd_kill and not self._kill_switch_active:
             self._kill_switch_active = True
             self._kill_switch_reason = (
                 f"Intraday equity drawdown {dd_pct * 100:.2f}% breached limit "
-                f"{self.config.daily_drawdown_kill_pct * 100:.2f}%"
+                f"{effective_dd_kill * 100:.2f}%"
             )
             newly_tripped = True
         return dd_pct, newly_tripped
@@ -161,10 +192,11 @@ class HardRiskManager:
 
         qty_by_risk = int(risk_budget // per_share_risk)
 
-        max_symbol_notional = max(0.0, nav_vnd * self.config.max_single_position_weight_pct - current_symbol_market_value_vnd)
+        eff_single_cap, eff_total_cap, _ = self.resolve_effective_caps(nav_vnd)
+        max_symbol_notional = max(0.0, nav_vnd * eff_single_cap - current_symbol_market_value_vnd)
         qty_by_symbol_cap = int(max_symbol_notional // entry_price_vnd)
 
-        max_portfolio_notional = max(0.0, nav_vnd * self.config.max_total_exposure_pct - current_total_market_value_vnd)
+        max_portfolio_notional = max(0.0, nav_vnd * eff_total_cap - current_total_market_value_vnd)
         qty_by_portfolio_cap = int(max_portfolio_notional // entry_price_vnd)
 
         unit_cash_cost = entry_price_vnd * (1.0 + self.friction.buy_fee_pct + self.friction.slippage_bps / 10_000.0)
@@ -350,8 +382,7 @@ class HardRiskManager:
                     reason=f"Insufficient cash: requires {required_cash:,.0f} VND, available {cash_vnd:,.0f} VND",
                 )
             if nav_vnd > 0:
-                effective_single_cap = self.config.max_single_position_weight_pct
-                effective_total_cap = self.config.max_total_exposure_pct
+                effective_single_cap, effective_total_cap, _ = self.resolve_effective_caps(nav_vnd)
                 if (current_symbol_market_value_vnd + notional) / nav_vnd > effective_single_cap + 1e-6:
                     return RiskGateEvaluation(
                         allowed=False,
